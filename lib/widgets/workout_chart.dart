@@ -197,18 +197,28 @@ class WorkoutChartState extends State<WorkoutChart>
     return (_tLeft + x / _pps).clamp(s.tMin, s.tMax).toDouble();
   }
 
-  Offset? _dblPos;
+  // Double tap detected by hand: a GestureDetector double-tap recognizer
+  // would delay single taps and compete with panning.
+  DateTime? _lastTap;
+  Offset? _lastTapPos;
 
   void _onTap(TapUpDetails d) {
     final t = _timeAtX(d.localPosition.dx);
-    if (t != null) widget.onTapTime?.call(t);
-  }
-
-  void _onDoubleTap() {
-    final p = _dblPos;
-    if (p == null) return;
-    final t = _timeAtX(p.dx);
-    if (t != null) widget.onDoubleTapTime?.call(t);
+    if (t == null) return;
+    final now = DateTime.now();
+    final prev = _lastTap;
+    final prevPos = _lastTapPos;
+    if (prev != null &&
+        prevPos != null &&
+        now.difference(prev).inMilliseconds < 350 &&
+        (d.localPosition - prevPos).distance < 40) {
+      _lastTap = null;
+      widget.onDoubleTapTime?.call(t);
+    } else {
+      _lastTap = now;
+      _lastTapPos = d.localPosition;
+      widget.onTapTime?.call(t);
+    }
   }
 
   @override
@@ -247,8 +257,6 @@ class WorkoutChartState extends State<WorkoutChart>
               onScaleUpdate: _onScaleUpdate,
               onScaleEnd: _onScaleEnd,
               onTapUp: _onTap,
-              onDoubleTapDown: (d) => _dblPos = d.localPosition,
-              onDoubleTap: _onDoubleTap,
               child: CustomPaint(
                 size: Size.infinite,
                 painter: _ChartPainter(
@@ -566,8 +574,9 @@ class _ChartPainter extends CustomPainter {
     while (b2 < series.length - 1 && v[b2].isNaN) {
       b2++;
     }
-    final solid = Path();
-    final gaps = Path();
+    final runs = <List<Offset>>[];
+    final gaps = <List<Offset>>[];
+    var run = <Offset>[];
     Offset? last;
     double? lastT;
     for (var i = a2; i <= b2; i++) {
@@ -575,39 +584,47 @@ class _ChartPainter extends CustomPainter {
       if (val.isNaN) continue;
       final t = series.t[i];
       final p = Offset(xT(t), y(val));
-      if (last == null) {
-        solid.moveTo(p.dx, p.dy);
-      } else {
+      if (last != null) {
         final hole = (i > 0 && v[i - 1].isNaN) || (t - lastT! > 15);
         if (hole) {
-          gaps
-            ..moveTo(last.dx, last.dy)
-            ..lineTo(p.dx, p.dy);
-          solid.moveTo(p.dx, p.dy);
-        } else {
-          solid.lineTo(p.dx, p.dy);
+          gaps.add([last, p]);
+          if (run.length > 1) runs.add(run);
+          run = <Offset>[];
         }
       }
+      run.add(p);
       last = p;
       lastT = t;
     }
+    if (run.length > 1) runs.add(run);
+
     final sp = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = w
       ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
-    if (dashedAll) {
-      _dashed(c, solid, sp, 6, 4);
-    } else {
-      c.drawPath(solid, sp);
+    final solid = Path();
+    for (final r in runs) {
+      if (dashedAll) {
+        _dashInto(solid, r, 6, 4);
+      } else {
+        solid.addPolygon(r, false);
+      }
     }
-    final gp = Paint()
-      ..color = gapColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = w
-      ..isAntiAlias = true;
-    _dashed(c, gaps, gp, 5, 4);
+    c.drawPath(solid, sp);
+    if (gaps.isNotEmpty) {
+      final gp = Paint()
+        ..color = gapColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = w
+        ..isAntiAlias = true;
+      final gpath = Path();
+      for (final g in gaps) {
+        _dashInto(gpath, g, 5, 4);
+      }
+      c.drawPath(gpath, gp);
+    }
   }
 
   void _cadence(Canvas c) {
@@ -619,23 +636,39 @@ class _ChartPainter extends CustomPainter {
     final m = zones.hrMax.toDouble();
     if (m < hrLo || m > hrHi) return;
     final y = yHr(m);
-    final path = Path()
-      ..moveTo(plot.left, y)
-      ..lineTo(plot.right, y);
+    final path = Path();
+    _dashInto(path, [Offset(plot.left, y), Offset(plot.right, y)], 9, 5);
     final paint = Paint()
       ..color = hrColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.4;
-    _dashed(c, path, paint, 9, 5);
+    c.drawPath(path, paint);
     _text(c, 'макс ${zones.hrMax}', Offset(plot.left + 4, y - 13), hrColor, 9.5, bold: true);
   }
 
-  static void _dashed(Canvas c, Path src, Paint paint, double on, double off) {
-    for (final m in src.computeMetrics()) {
-      var d = 0.0;
-      while (d < m.length) {
-        c.drawPath(m.extractPath(d, math.min(d + on, m.length)), paint);
-        d += on + off;
+  /// Appends a dashed version of polyline [pts] to [out] (cheap: no PathMetrics).
+  static void _dashInto(Path out, List<Offset> pts, double on, double off) {
+    var drawing = true;
+    var left = on; // length left in the current dash/gap
+    for (var k = 1; k < pts.length; k++) {
+      var a = pts[k - 1];
+      final b = pts[k];
+      var segLen = (b - a).distance;
+      if (segLen == 0) continue;
+      final dir = (b - a) / segLen;
+      if (drawing) out.moveTo(a.dx, a.dy);
+      while (segLen > 0) {
+        final step = math.min(left, segLen);
+        final nxt = a + dir * step;
+        if (drawing) out.lineTo(nxt.dx, nxt.dy);
+        a = nxt;
+        segLen -= step;
+        left -= step;
+        if (left <= 0) {
+          drawing = !drawing;
+          left = drawing ? on : off;
+          if (drawing) out.moveTo(a.dx, a.dy);
+        }
       }
     }
   }
@@ -684,11 +717,7 @@ class _ChartPainter extends CustomPainter {
 
   void _units(Canvas c) {
     _tag(c, 'уд/мин', Offset(plot.left + 30, plot.top + 2), hrColor, Colors.white);
-    final tp = TextPainter(
-      text: const TextSpan(
-          text: 'мин/км', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700)),
-      textDirection: TextDirection.ltr,
-    )..layout();
+    final tp = _tp('мин/км', paceColor, 9.5, true);
     _tag(c, 'мин/км', Offset(plot.right - tp.width - 10, plot.top + 2), paceColor, Colors.white);
   }
 
@@ -765,8 +794,17 @@ class _ChartPainter extends CustomPainter {
 
   // ---- text helpers --------------------------------------------------------
 
-  void _text(Canvas c, String s, Offset o, Color color, double size,
-      {bool bold = false, bool center = false, bool right = false, bool vcenter = false}) {
+  static final Map<String, TextPainter> _tpCache = {};
+  static final Paint _fill = Paint();
+  static final Paint _stroke = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 0.8;
+
+  static TextPainter _tp(String s, Color color, double size, bool bold) {
+    final key = '$s|${color.value}|$size|$bold';
+    final hit = _tpCache[key];
+    if (hit != null) return hit;
+    if (_tpCache.length > 4000) _tpCache.clear();
     final tp = TextPainter(
       text: TextSpan(
         text: s,
@@ -775,6 +813,12 @@ class _ChartPainter extends CustomPainter {
       ),
       textDirection: TextDirection.ltr,
     )..layout();
+    return _tpCache[key] = tp;
+  }
+
+  void _text(Canvas c, String s, Offset o, Color color, double size,
+      {bool bold = false, bool center = false, bool right = false, bool vcenter = false}) {
+    final tp = _tp(s, color, size, bold);
     var dx = o.dx;
     var dy = o.dy;
     if (center) dx -= tp.width / 2;
@@ -784,21 +828,12 @@ class _ChartPainter extends CustomPainter {
   }
 
   void _tag(Canvas c, String s, Offset o, Color fg, Color bg, {bool center = false}) {
-    final tp = TextPainter(
-      text: TextSpan(
-          text: s, style: TextStyle(color: fg, fontSize: 9.5, fontWeight: FontWeight.w700)),
-      textDirection: TextDirection.ltr,
-    )..layout();
+    final tp = _tp(s, fg, 9.5, true);
     final w = tp.width + 6, h = tp.height + 2;
     final x = center ? o.dx - w / 2 : o.dx;
     final r = RRect.fromRectAndRadius(Rect.fromLTWH(x, o.dy, w, h), const Radius.circular(3));
-    c.drawRRect(r, Paint()..color = bg.withOpacity(0.9));
-    c.drawRRect(
-        r,
-        Paint()
-          ..color = fg
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.8);
+    c.drawRRect(r, _fill..color = bg.withOpacity(0.9));
+    c.drawRRect(r, _stroke..color = fg);
     tp.paint(c, Offset(x + 3, o.dy + 1));
   }
 
