@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../l10n.dart';
 import '../models/hr_zones.dart';
 import '../models/palette.dart';
 import '../models/workout_point.dart';
@@ -59,6 +60,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
   List<RecentItem> _recent = [];
   String? _error;
   bool _loading = false;
+  bool _leftOff = false;
+  bool _rightOff = false;
 
   Palette get _pal => Palette.of(Theme.of(context).brightness == Brightness.dark);
 
@@ -90,8 +93,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final z = await SettingsStore.loadZones();
     final sat = await SettingsStore.loadSatellite();
     final rec = await SettingsStore.loadRecent();
+    final (lo, ro) = await SettingsStore.loadScales();
     if (!mounted) return;
     setState(() {
+      _leftOff = lo;
+      _rightOff = ro;
       _zones = z;
       _satellite = sat;
       _recent = rec.where((r) => File(r.path).existsSync()).toList();
@@ -181,8 +187,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
             path: keep,
             key: key,
             title: _titleOf(d),
-            info: '${(d.totalDistanceM / 1000).toStringAsFixed(2).replaceAll('.', ',')} км · '
-                '${fmtHms(d.durationSec)} · ${s.laps.length} кр.',
+            info: '${fmtKm(d.totalDistanceM)} km · ${fmtHms(d.durationSec)} · ${s.laps.length} L',
           ));
       while (list.length > 20) {
         final x = list.removeLast();
@@ -238,12 +243,44 @@ class _ViewerScreenState extends State<ViewerScreen> {
     }
   }
 
-  void _onSelect(ViewRange? r) {
+  void _onSelect(ViewRange? r, {bool refit = true}) {
     final wasNull = _sel == null;
     setState(() {
       _sel = r;
-      if (r == null || wasNull) _fitToken++;
+      if (refit && (r == null || wasNull)) _fitToken++;
     });
+  }
+
+  /// Selection made on the map: show it on the chart too.
+  void _onMapSelectEnd() {
+    final sel = _sel;
+    if (sel == null) return;
+    if (sel.t1 - sel.t0 < 3) {
+      _onSelect(null, refit: false);
+      return;
+    }
+    _chartKey.currentState?.showRange(sel.t0, sel.t1);
+  }
+
+  void _toggleScale(bool left) {
+    setState(() {
+      if (left) {
+        _leftOff = !_leftOff;
+      } else {
+        _rightOff = !_rightOff;
+      }
+    });
+    SettingsStore.saveScales(_leftOff, _rightOff);
+  }
+
+  /// Total distance, total time and (time of the working laps).
+  String _totals(WorkoutData d, ProcessedSeries s) {
+    var work = 0.0;
+    for (final l in s.laps) {
+      if (!_excluded.contains(l.index)) work += l.timeSec;
+    }
+    final base = '${fmtKm(d.totalDistanceM)} ${tr('км', 'km')} · ${fmtHms(d.durationSec)}';
+    return s.laps.isEmpty || _excluded.isEmpty ? base : '$base (${fmtHms(work)})';
   }
 
   Future<void> _toggleLap(LapStats l) async {
@@ -276,6 +313,16 @@ class _ViewerScreenState extends State<ViewerScreen> {
           onToggle: (l) async {
             await _toggleLap(l);
             setSheet(() {});
+          },
+          onShowRange: (a, b) {
+            Navigator.pop(ctx);
+            _chartKey.currentState?.showRange(a, b);
+            setState(() {
+              _sel = ViewRange(a, b);
+              _cursorT = a;
+              if (_data?.hasGps ?? false) _mapOpen = true;
+              _fitToken++;
+            });
           },
           onLap: (l) {
             Navigator.pop(ctx);
@@ -319,20 +366,28 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   // ---- title -----------------------------------------------------------------
 
-  static const _wd = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
-  static const _mon = [
+  static const _wdRu = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+  static const _wdEn = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  static const _monRu = [
     'янв', 'фев', 'мар', 'апр', 'май', 'июн',
     'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'
+  ];
+  static const _monEn = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
   ];
 
   static String _titleOf(WorkoutData d) {
     final st = d.startTime?.toLocal();
     if (st == null) return d.sourceName;
-    final en = d.points.last.timestamp?.toLocal() ?? st;
+    final fin = d.points.last.timestamp?.toLocal() ?? st;
     String two(int v) => v.toString().padLeft(2, '0');
     String hm(DateTime x) => '${two(x.hour)}:${two(x.minute)}';
-    return '${_wd[st.weekday - 1]} ${two(st.day)} ${_mon[st.month - 1]} ${st.year} '
-        '${hm(st)}-${hm(en)}';
+    final en = Lang.en.value;
+    final wd = (en ? _wdEn : _wdRu)[st.weekday - 1];
+    final mon = (en ? _monEn : _monRu)[st.month - 1];
+    return '$wd ${two(st.day)} $mon ${st.year} '
+        '${hm(st)}-${hm(fin)}';
   }
 
   // ---- build -------------------------------------------------------------------
@@ -345,48 +400,66 @@ class _ViewerScreenState extends State<ViewerScreen> {
     return Scaffold(
       backgroundColor: pal.bg,
       appBar: AppBar(
-        toolbarHeight: 46,
+        toolbarHeight: _data == null ? 46 : 54,
         backgroundColor: pal.appBar,
         surfaceTintColor: Colors.transparent,
         titleSpacing: 12,
         title: FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
-          child: Text(_data == null ? 'RUNKEE' : _titleOf(_data!),
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.title)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(_data == null ? 'RUNKEE' : _titleOf(_data!),
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.title)),
+              if (_data != null && s != null)
+                Text(_totals(_data!, s),
+                    style: TextStyle(
+                        fontSize: 14, fontWeight: FontWeight.w600, color: pal.title.withOpacity(0.85))),
+            ],
+          ),
         ),
         actions: [
           if (s != null)
             IconButton(
-              tooltip: 'Круги',
-              icon: Icon(Icons.table_rows_outlined, color: pal.title),
+              tooltip: tr('Круги', 'Laps'),
+              icon: Icon(Icons.analytics_rounded, color: pal.pace, size: 26),
               onPressed: _showLaps,
             ),
           IconButton(
-            tooltip: 'Зоны пульса',
-            icon: const Icon(Icons.favorite, color: Color(0xFFE53935)),
-            onPressed: _editZones,
-          ),
-          IconButton(
-            tooltip: 'Открыть файл',
+            tooltip: tr('Открыть файл', 'Open file'),
             icon: Icon(Icons.folder_open, color: pal.title),
             onPressed: _openFile,
           ),
           PopupMenuButton<int>(
             icon: Icon(Icons.more_vert, color: pal.title),
             onSelected: (v) {
+              if (v == 0) _editZones();
               if (v == 1) _showRecent();
               if (v == 2) SettingsStore.setDark(!dark);
+              if (v == 3) SettingsStore.setLang(!Lang.en.value);
             },
             itemBuilder: (_) => [
-              const PopupMenuItem(
+              PopupMenuItem(
+                  value: 0,
+                  child: ListTile(
+                      leading: const Icon(Icons.favorite, color: Color(0xFFE53935)),
+                      title: Text(tr('Зоны пульса', 'HR zones')))),
+              PopupMenuItem(
                   value: 1,
-                  child: ListTile(leading: Icon(Icons.history), title: Text('Последние'))),
+                  child: ListTile(
+                      leading: const Icon(Icons.history),
+                      title: Text(tr('Последние', 'Recent')))),
               PopupMenuItem(
                   value: 2,
                   child: ListTile(
                       leading: Icon(dark ? Icons.light_mode : Icons.dark_mode),
-                      title: Text(dark ? 'Дневная тема' : 'Ночная тема'))),
+                      title: Text(dark ? tr('Дневная тема', 'Light theme') : tr('Ночная тема', 'Night theme')))),
+              PopupMenuItem(
+                  value: 3,
+                  child: ListTile(
+                      leading: const Icon(Icons.translate),
+                      title: Text(Lang.en.value ? 'Русский' : 'English'))),
             ],
           ),
         ],
@@ -421,6 +494,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
       selection: _sel,
       onSelect: _onSelect,
       excluded: _excluded,
+      leftOff: _leftOff,
+      rightOff: _rightOff,
+      onToggleScale: _toggleScale,
     );
 
     Widget main = chart;
@@ -438,9 +514,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
             cursorT: _cursorT,
             fitToken: _fitToken,
             satellite: _satellite,
-            title: '${_sel != null ? 'Выделено' : 'Участок'} ${fmtHms(a)}–${fmtHms(b)}',
+            title: '${_sel != null ? tr('Выделено', 'Selected') : tr('Участок', 'Segment')} '
+                '${fmtHms(a)}–${fmtHms(b)}',
             onClose: () => setState(() => _mapOpen = false),
             onPickTime: _onPickTime,
+            onSelect: (r) => _onSelect(r, refit: false),
+            onSelectEnd: _onMapSelectEnd,
+            follow: _sel == null,
             onToggleSatellite: () {
               setState(() => _satellite = !_satellite);
               SettingsStore.saveSatellite(_satellite);
@@ -522,7 +602,8 @@ class _Readout extends StatelessWidget {
         color: pal.surface,
         alignment: Alignment.center,
         child: Text(
-          'Нажатие — курсор, двойное — карта, долгое + протяжка — участок',
+          tr('Нажатие — курсор, двойное — карта, долгое + протяжка — участок',
+              'Tap — cursor, double tap — map, long press + drag — segment'),
           style: TextStyle(fontSize: 11.5, color: pal.muted),
           overflow: TextOverflow.ellipsis,
         ),
@@ -540,14 +621,13 @@ class _Readout extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
-            if (lap != null) _item('К${lap.index}', pal.text, pal),
+            if (lap != null) _item('${tr('К', 'L')}${lap.index}', pal.text, pal),
             _item(fmtHms(tt), pal.text, pal),
-            _item((series.dist[i] / 1000).toStringAsFixed(2).replaceAll('.', ','), pal.text, pal,
-                'км'),
-            _item(hr.isNaN ? '–' : '${hr.round()}', pal.hr, pal, 'уд'),
-            _item(fmtPace(pace), pal.pace, pal, '/км'),
-            if (!cad.isNaN) _item('${cad.round()}', pal.cad, pal, 'шаг'),
-            _item('${series.ele[i].round()}', pal.ele, pal, 'м'),
+            _item(fmtKm(series.dist[i]), pal.text, pal, tr('км', 'km')),
+            _item(hr.isNaN ? '–' : '${hr.round()}', pal.hr, pal, tr('уд', 'bpm')),
+            _item(fmtPace(pace), pal.pace, pal, tr('/км', '/km')),
+            if (!cad.isNaN) _item('${cad.round()}', pal.cad, pal, tr('шаг', 'spm')),
+            _item('${series.ele[i].round()}', pal.eleText, pal, tr('м', 'm')),
           ],
         ),
       ),
@@ -577,14 +657,13 @@ class _SelectionBar extends StatelessWidget {
                 const SizedBox(width: 4),
                 Icon(Icons.straighten, size: 16, color: pal.pace),
                 _item(fmtHms(l.timeSec), pal.text, pal),
-                _item((l.distanceM / 1000).toStringAsFixed(2).replaceAll('.', ','), pal.text, pal,
-                    'км'),
-                _item(l.pace == null ? '–' : fmtPace(l.pace!), pal.pace, pal, '/км'),
-                _item(l.avgHr?.round().toString() ?? '–', pal.hr, pal, 'ср'),
-                _item(l.maxHr?.round().toString() ?? '–', pal.hr, pal, 'макс'),
-                if (l.avgCad != null) _item('${l.avgCad!.round()}', pal.cad, pal, 'шаг'),
-                _item('↑${l.ascentM?.round() ?? 0} ↓${l.descentM?.round() ?? 0}', pal.ele, pal,
-                    'м'),
+                _item(fmtKm(l.distanceM), pal.text, pal, tr('км', 'km')),
+                _item(l.pace == null ? '–' : fmtPace(l.pace!), pal.pace, pal, tr('/км', '/km')),
+                _item(l.avgHr?.round().toString() ?? '–', pal.hr, pal, tr('ср', 'avg')),
+                _item(l.maxHr?.round().toString() ?? '–', pal.hr, pal, tr('макс', 'max')),
+                if (l.avgCad != null) _item('${l.avgCad!.round()}', pal.cad, pal, tr('шаг', 'spm')),
+                _item('↑${l.ascentM?.round() ?? 0} ↓${l.descentM?.round() ?? 0}', pal.eleText, pal,
+                    tr('м', 'm')),
               ]),
             ),
           ),
@@ -627,20 +706,6 @@ class _Controls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // working laps only (non-working laps such as the walk home are left out)
-    var km = 0.0, sec = 0.0;
-    if (series.laps.isNotEmpty) {
-      for (final l in series.laps) {
-        if (excluded.contains(l.index)) continue;
-        km += l.distanceM / 1000;
-        sec += l.timeSec;
-      }
-    } else {
-      km = data.totalDistanceM / 1000;
-      sec = data.durationSec;
-    }
-    final label = '${excluded.isNotEmpty ? 'раб. ' : ''}'
-        '${km.toStringAsFixed(2).replaceAll('.', ',')} км · ${fmtHms(sec)}';
     Widget b(IconData i, String tip, VoidCallback? f) => IconButton(
           tooltip: tip,
           visualDensity: VisualDensity.compact,
@@ -655,24 +720,16 @@ class _Controls extends StatelessWidget {
         child: SizedBox(
           height: 44,
           child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              const SizedBox(width: 8),
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(label,
-                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: pal.text)),
-                ),
-              ),
-              b(Icons.zoom_out, 'Отдалить', onZoomOut),
-              b(Icons.filter_center_focus, 'Обычный масштаб (10 с = 20 px)', onReset),
-              b(Icons.zoom_in, 'Приблизить', onZoomIn),
-              b(Icons.fit_screen, 'Вся тренировка', onFitAll),
+              b(Icons.zoom_out, tr('Отдалить', 'Zoom out'), onZoomOut),
+              b(Icons.filter_center_focus, tr('Обычный масштаб', 'Normal scale'), onReset),
+              b(Icons.zoom_in, tr('Приблизить', 'Zoom in'), onZoomIn),
+              b(Icons.fit_screen, tr('Вся тренировка', 'Whole workout'), onFitAll),
               if (cadenceAvailable)
-                b(showCadence ? Icons.directions_run : Icons.directions_walk, 'Каденс',
+                b(showCadence ? Icons.directions_run : Icons.directions_walk, tr('Каденс', 'Cadence'),
                     () => onCadence(!showCadence)),
-              b(Icons.map_outlined, 'Карта', onMap),
+              b(Icons.map_outlined, tr('Карта', 'Map'), onMap),
             ],
           ),
         ),
@@ -692,7 +749,7 @@ class _RecentList extends StatelessWidget {
     if (items.isEmpty) {
       return Padding(
         padding: const EdgeInsets.all(24),
-        child: Text('Пока пусто', style: TextStyle(color: pal.muted)),
+        child: Text(tr('Пока пусто', 'Nothing yet'), style: TextStyle(color: pal.muted)),
       );
     }
     return ListView.separated(
@@ -736,9 +793,13 @@ class _Empty extends StatelessWidget {
         Icon(Icons.timeline, size: 56, color: pal.muted),
         const SizedBox(height: 10),
         Text(
-          'Открой FIT с часов (или GPX / CSV, можно в ZIP).\n'
-          'Можно и через «Поделиться» / «Открыть с помощью» → RUNKEE.\n'
-          'Готовые PNG тоже открываются.',
+          tr(
+              'Открой FIT с часов (или GPX / CSV, можно в ZIP).\n'
+                  'Можно и через «Поделиться» / «Открыть с помощью» → RUNKEE.\n'
+                  'Готовые PNG тоже открываются.',
+              'Open a FIT file from the watch (or GPX / CSV, ZIP is fine).\n'
+                  'Or use Share / Open with → RUNKEE.\n'
+                  'Ready-made PNG charts open too.'),
           textAlign: TextAlign.center,
           style: TextStyle(color: pal.text),
         ),
@@ -750,7 +811,7 @@ class _Empty extends StatelessWidget {
         FilledButton.icon(
           onPressed: onOpen,
           icon: const Icon(Icons.folder_open),
-          label: const Text('Открыть файл'),
+          label: Text(tr('Открыть файл', 'Open file')),
         ),
         const SizedBox(height: 16),
         if (recent.isNotEmpty)
@@ -758,7 +819,7 @@ class _Empty extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-              child: Text('Последние',
+              child: Text(tr('Последние', 'Recent'),
                   style: TextStyle(fontWeight: FontWeight.w800, color: pal.title, fontSize: 15)),
             ),
           ),

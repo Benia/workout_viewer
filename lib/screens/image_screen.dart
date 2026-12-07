@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
+import '../l10n.dart';
 
 /// Viewer for ready-made PNG/JPG charts: fit to height, scroll sideways,
 /// pinch to zoom.
@@ -34,7 +35,7 @@ class ImageScreen extends StatelessWidget {
               filterQuality: FilterQuality.medium,
               errorBuilder: (_, e, __) => Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text('Не удалось открыть: $e'),
+                child: Text('${tr('Не удалось открыть', 'Cannot open')}: $e'),
               ),
             ),
           ),

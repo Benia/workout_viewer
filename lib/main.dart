@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'l10n.dart';
 import 'screens/viewer_screen.dart';
 import 'services/settings_store.dart';
 
@@ -13,6 +14,7 @@ Future<void> main() async {
     DeviceOrientation.landscapeRight,
   ]);
   await SettingsStore.loadDark();
+  await SettingsStore.loadLang();
   runApp(const RunkeeApp());
 }
 
@@ -22,9 +24,14 @@ class RunkeeApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const seed = Color(0xFF1565C0);
-    return ValueListenableBuilder<bool>(
-      valueListenable: SettingsStore.darkMode,
-      builder: (_, dark, __) => MaterialApp(
+    return ListenableBuilder(
+      listenable: Listenable.merge([SettingsStore.darkMode, Lang.en]),
+      builder: (_, __) => _app(SettingsStore.darkMode.value, seed),
+    );
+  }
+
+  Widget _app(bool dark, Color seed) {
+    return MaterialApp(
         title: 'RUNKEE',
         debugShowCheckedModeBanner: false,
         themeMode: dark ? ThemeMode.dark : ThemeMode.light,
@@ -35,13 +42,13 @@ class RunkeeApp extends StatelessWidget {
         ),
         darkTheme: ThemeData(
           colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.dark)
-              .copyWith(surface: const Color(0xFF3D3D3D)),
-          scaffoldBackgroundColor: const Color(0xFF333333),
+              .copyWith(surface: const Color(0xFF1F1F1F)),
+          scaffoldBackgroundColor: const Color(0xFF151515),
           useMaterial3: true,
           appBarTheme: const AppBarTheme(centerTitle: false),
         ),
-        home: const ViewerScreen(),
-      ),
+        // non-const on purpose: rebuilds the screen when the language changes
+        home: ViewerScreen(),
     );
   }
 }

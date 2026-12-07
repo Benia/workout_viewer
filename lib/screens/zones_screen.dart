@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../models/hr_zones.dart';
 import '../services/settings_store.dart';
+import '../l10n.dart';
 
 class ZonesScreen extends StatefulWidget {
   final HrZones initial;
@@ -69,17 +70,17 @@ class _ZonesScreenState extends State<ZonesScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Зоны пульса')),
+      appBar: AppBar(title: Text(tr('Зоны пульса', 'HR zones'))),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('Верхние границы зон (уд/мин):', style: TextStyle(fontSize: 15)),
+          Text(tr('Верхние границы зон (уд/мин):', 'Zone upper limits (bpm):'), style: const TextStyle(fontSize: 15)),
           const SizedBox(height: 8),
-          _field('Z1 до (не включая верх Z2)', z1),
-          _field('Z2 до', z2),
-          _field('Z3 до', z3),
-          _field('Z4 до (выше = Z5)', z4),
-          _field('ЧСС макс (пунктир на графике)', mx),
+          _field(tr('Z1 до (не включая верх Z2)', 'Z1 up to'), z1),
+          _field(tr('Z2 до', 'Z2 up to'), z2),
+          _field(tr('Z3 до', 'Z3 up to'), z3),
+          _field(tr('Z4 до (выше = Z5)', 'Z4 up to (above = Z5)'), z4),
+          _field(tr('ЧСС макс (пунктир на графике)', 'Max HR (dashed line)'), mx),
           const SizedBox(height: 12),
           Text(
             'Z1 < ${z1.text.isEmpty ? "…" : z1.text}\n'
@@ -90,7 +91,7 @@ class _ZonesScreenState extends State<ZonesScreen> {
             style: const TextStyle(height: 1.4),
           ),
           const SizedBox(height: 20),
-          FilledButton(onPressed: _save, child: const Text('Сохранить')),
+          FilledButton(onPressed: _save, child: Text(tr('Сохранить', 'Save'))),
         ],
       ),
     );

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../l10n.dart';
 import '../models/hr_zones.dart';
 
 class SettingsStore {
@@ -58,6 +59,30 @@ class SettingsStore {
     darkMode.value = v;
     final p = await SharedPreferences.getInstance();
     await p.setBool('dark', v);
+  }
+
+  // ---- language -----------------------------------------------------------
+  static Future<void> loadLang() async {
+    final p = await SharedPreferences.getInstance();
+    Lang.en.value = p.getBool('lang_en') ?? false;
+  }
+
+  static Future<void> setLang(bool en) async {
+    Lang.en.value = en;
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('lang_en', en);
+  }
+
+  // ---- collapsed scales -----------------------------------------------------
+  static Future<(bool, bool)> loadScales() async {
+    final p = await SharedPreferences.getInstance();
+    return (p.getBool('scale_l_off') ?? false, p.getBool('scale_r_off') ?? false);
+  }
+
+  static Future<void> saveScales(bool leftOff, bool rightOff) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('scale_l_off', leftOff);
+    await p.setBool('scale_r_off', rightOff);
   }
 
   // ---- non-working laps per workout -------------------------------------

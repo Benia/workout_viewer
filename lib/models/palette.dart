@@ -25,6 +25,11 @@ class Palette {
   final Color appBar;
   final Color title;
   final List<Color> zones; // Z1..Z5
+  final Color eleText;
+  final Color up;
+  final Color down;
+  final Color timeAxis;
+  final Color distAxis;
 
   const Palette({
     required this.dark,
@@ -50,6 +55,11 @@ class Palette {
     required this.appBar,
     required this.title,
     required this.zones,
+    required this.eleText,
+    required this.up,
+    required this.down,
+    required this.timeAxis,
+    required this.distAxis,
   });
 
   static const light = Palette(
@@ -82,38 +92,49 @@ class Palette {
       Color(0xFFF5D3A8),
       Color(0xFFF4C4C4),
     ],
+    eleText: Color(0xFF4E342E),
+    up: Color(0xFFD32F2F),
+    down: Color(0xFF2E7D32),
+    timeAxis: Color(0xFF1B5E20),
+    distAxis: Color(0xFF6A1B9A),
   );
 
+  // close to the Claude app dark look
   static const night = Palette(
     dark: true,
-    bg: Color(0xFF333333),
-    surface: Color(0xFF3D3D3D),
-    text: Color(0xFFE6E6E6),
-    muted: Color(0xFFA0A0A0),
-    grid10: Color(0x1AFFFFFF),
-    gridMin: Color(0x66FFFFFF),
-    zoneLine: Color(0x33FFFFFF),
-    zoneDigit: Color(0x33FFFFFF),
+    bg: Color(0xFF151515),
+    surface: Color(0xFF1F1F1F),
+    text: Color(0xFFE8E6E3),
+    muted: Color(0xFF9A9893),
+    grid10: Color(0x14FFFFFF),
+    gridMin: Color(0x55FFFFFF),
+    zoneLine: Color(0x26FFFFFF),
+    zoneDigit: Color(0x2EFFFFFF),
     lap: Color(0xFFCFD8DC),
-    tagBg: Color(0xFF2B2B2B),
-    overviewBg: Color(0xFF2B2B2B),
-    cursor: Color(0xFFFFFFFF),
+    tagBg: Color(0xFF1F1F1F),
+    overviewBg: Color(0xFF1C1C1C),
+    cursor: Color(0xFFF0F0F0),
     hr: Color(0xFFFF6B6B),
     pace: Color(0xFF64B5F6),
     cad: Color(0xFF81C784),
-    ele: Color(0xFFC8A882),
+    ele: Color(0xFFB08F6E),
     hrGap: Color(0xFFFFD54F),
     selection: Color(0x3364B5F6),
-    excluded: Color(0x80202020),
-    appBar: Color(0xFF263445),
+    excluded: Color(0x99000000),
+    appBar: Color(0xFF1C2330),
     title: Color(0xFFA9C8F0),
     zones: [
-      Color(0xFF3B4452),
-      Color(0xFF3E4A34),
-      Color(0xFF4F4831),
-      Color(0xFF574330),
-      Color(0xFF573838),
+      Color(0xFF252B33),
+      Color(0xFF283023),
+      Color(0xFF332E22),
+      Color(0xFF382B22),
+      Color(0xFF382525),
     ],
+    eleText: Color(0xFFD7B899),
+    up: Color(0xFFFF6B6B),
+    down: Color(0xFF81C784),
+    timeAxis: Color(0xFF81C784),
+    distAxis: Color(0xFFCE93D8),
   );
 
   static Palette of(bool dark) => dark ? night : light;

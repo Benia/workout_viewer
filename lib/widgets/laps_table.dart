@@ -1,13 +1,17 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
+import '../l10n.dart';
 import '../models/hr_zones.dart';
 import '../models/palette.dart';
 import '../services/series_processor.dart';
 import 'workout_chart.dart' show fmtHms, fmtPace;
 
 /// Lap table filling the whole width.
-/// Tap a row -> [onLap]; long press -> toggle "non-working" ([onToggle]).
-class LapsTable extends StatelessWidget {
+/// Tap a row -> [onLap]. Tap the round mark -> working / non-working.
+/// Long press + drag -> select several laps; [onShowRange] shows them.
+class LapsTable extends StatefulWidget {
   final ProcessedSeries series;
   final HrZones zones;
   final Palette pal;
@@ -15,6 +19,7 @@ class LapsTable extends StatelessWidget {
   final Set<int> excluded;
   final ValueChanged<LapStats> onLap;
   final ValueChanged<LapStats> onToggle;
+  final void Function(double t0, double t1) onShowRange;
 
   const LapsTable({
     super.key,
@@ -23,15 +28,33 @@ class LapsTable extends StatelessWidget {
     required this.pal,
     required this.onLap,
     required this.onToggle,
+    required this.onShowRange,
     required this.excluded,
     this.selected,
   });
 
-  static const _flex = [5, 8, 10, 8, 8, 8, 7, 6, 6];
+  @override
+  State<LapsTable> createState() => _LapsTableState();
+}
+
+class _LapsTableState extends State<LapsTable> {
+  static const _rowH = 38.0;
+  static const _flex = [4, 4, 7, 9, 7, 7, 7, 6, 5, 5];
+
+  final _scroll = ScrollController();
+  int? _a, _b; // selected lap rows (0-based)
+
+  Palette get pal => widget.pal;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   Color _zoneColor(double? hr) {
     if (hr == null) return Colors.transparent;
-    final b = zones.bands;
+    final b = widget.zones.bands;
     for (var k = 0; k < b.length; k++) {
       if (hr >= b[k].low && hr < b[k].high) return pal.zones[k];
     }
@@ -50,31 +73,105 @@ class LapsTable extends StatelessWidget {
       );
 
   Widget _pill(double? hr, TextStyle st) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
         decoration: BoxDecoration(
           color: _zoneColor(hr),
           borderRadius: BorderRadius.circular(4),
         ),
         child: Text(hr?.round().toString() ?? '–',
-            style: st.copyWith(color: pal.hr, fontWeight: FontWeight.w800)),
+            style: st.copyWith(color: pal.hr, fontWeight: FontWeight.w700)),
       );
+
+  int _rowAt(double dy) {
+    final n = widget.series.laps.length;
+    final i = ((dy + _scroll.offset) / _rowH).floor();
+    return i.clamp(0, n - 1);
+  }
+
+  String _km(double m) {
+    final s = (m / 1000).toStringAsFixed(2);
+    return Lang.en.value ? s : s.replaceAll('.', ',');
+  }
+
+  Widget _summary() {
+    final laps = widget.series.laps;
+    final lo = math.min(_a!, _b!), hi = math.max(_a!, _b!);
+    final first = laps[lo], last = laps[hi];
+    var dist = 0.0, time = 0.0;
+    for (var k = lo; k <= hi; k++) {
+      dist += laps[k].distanceM;
+      time += laps[k].timeSec;
+    }
+    final st = widget.series.rangeStats(first.startSec, last.endSec);
+    final pace = dist > 20 ? (time / 60) / (dist / 1000) : null;
+    final ts = TextStyle(fontSize: 13, color: pal.text);
+    Widget it(String v, Color c) => Padding(
+          padding: const EdgeInsets.only(right: 10),
+          child: Text(v, style: ts.copyWith(color: c, fontWeight: FontWeight.w700)),
+        );
+    return Container(
+      color: pal.selection,
+      padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
+      child: Row(children: [
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              it('${tr('К', 'L')}${first.index}–${last.index}', pal.text),
+              it('${_km(dist)} ${tr('км', 'km')}', pal.text),
+              it(fmtHms(time), pal.text),
+              it(pace == null ? '–' : fmtPace(pace), pal.pace),
+              it('${st.avgHr?.round() ?? '–'}/${st.maxHr?.round() ?? '–'}', pal.hr),
+              if (st.avgCad != null) it('${st.avgCad!.round()}', pal.cad),
+              it('↑${st.ascentM?.round() ?? 0} ↓${st.descentM?.round() ?? 0}', pal.eleText),
+            ]),
+          ),
+        ),
+        TextButton(
+          onPressed: () => widget.onShowRange(first.startSec, last.endSec),
+          child: Text(tr('Показать', 'Show')),
+        ),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          icon: Icon(Icons.close, size: 18, color: pal.text),
+          onPressed: () => setState(() => _a = _b = null),
+        ),
+      ]),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final laps = series.laps;
-    if (laps.isEmpty) return const Center(child: Text('Нет кругов'));
-    final hs = TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.text);
-    final cs = TextStyle(fontSize: 15, color: pal.text);
-    const heads = ['№', 'км', 'время', 'темп', 'ЧСС ср', 'макс', 'кад', '↑м', '↓м'];
+    final laps = widget.series.laps;
+    if (laps.isEmpty) return Center(child: Text(tr('Нет кругов', 'No laps')));
+    final hs = TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: pal.text);
+    final cs = TextStyle(fontSize: 13, color: pal.text);
+    final heads = [
+      '',
+      '№',
+      tr('км', 'km'),
+      tr('время', 'time'),
+      tr('темп', 'pace'),
+      tr('ЧСС ср', 'HR avg'),
+      tr('макс', 'max'),
+      tr('кад', 'cad'),
+      '↑${tr('м', 'm')}',
+      '↓${tr('м', 'm')}',
+    ];
+    final lo = _a == null ? -1 : math.min(_a!, _b!);
+    final hi = _a == null ? -1 : math.max(_a!, _b!);
 
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
           child: Text(
-            (series.lapsFromDevice ? '' : 'В файле нет кругов — отрезки по 1 км. ') +
-                'Долгое нажатие на строку — круг рабочий / не рабочий.',
-            style: TextStyle(fontSize: 12, color: pal.muted),
+            (widget.series.lapsFromDevice
+                    ? ''
+                    : tr('В файле нет кругов — отрезки по 1 км. ', 'No laps in file — 1 km splits. ')) +
+                tr('● — рабочий круг (нажми, чтобы переключить). Долгое нажатие + протяжка — выделить несколько.',
+                    '● — working lap (tap to toggle). Long press + drag — select several.'),
+            style: TextStyle(fontSize: 11.5, color: pal.muted),
           ),
         ),
         Padding(
@@ -82,59 +179,64 @@ class LapsTable extends StatelessWidget {
           child: Row(children: [
             for (var k = 0; k < heads.length; k++)
               _cell(k, Text(heads[k], style: hs),
-                  align: k == 0 ? Alignment.centerLeft : Alignment.centerRight),
+                  align: k <= 1 ? Alignment.centerLeft : Alignment.centerRight),
           ]),
         ),
-        Divider(height: 10, color: pal.muted.withOpacity(0.4)),
+        Divider(height: 8, color: pal.muted.withOpacity(0.4)),
         Expanded(
-          child: ListView.separated(
-            itemCount: laps.length,
-            separatorBuilder: (_, __) => Divider(height: 1, color: pal.muted.withOpacity(0.25)),
-            itemBuilder: (_, k) {
-              final l = laps[k];
-              final off = excluded.contains(l.index);
-              final row = Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
-                child: Row(children: [
-                  _cell(0, Text('${l.index}', style: hs), align: Alignment.centerLeft),
-                  _cell(1,
-                      Text((l.distanceM / 1000).toStringAsFixed(2).replaceAll('.', ','), style: cs)),
-                  _cell(2, Text(fmtHms(l.timeSec), style: cs)),
+          child: GestureDetector(
+            onLongPressStart: (d) => setState(() => _a = _b = _rowAt(d.localPosition.dy)),
+            onLongPressMoveUpdate: (d) => setState(() => _b = _rowAt(d.localPosition.dy)),
+            child: ListView.builder(
+              controller: _scroll,
+              itemExtent: _rowH,
+              itemCount: laps.length,
+              itemBuilder: (_, k) {
+                final l = laps[k];
+                final off = widget.excluded.contains(l.index);
+                final inSel = k >= lo && k <= hi;
+                final row = Row(children: [
                   _cell(
-                      3,
+                      0,
+                      GestureDetector(
+                        onTap: () => widget.onToggle(l),
+                        child: Icon(off ? Icons.radio_button_unchecked : Icons.circle,
+                            size: 16, color: off ? pal.muted : pal.cad),
+                      ),
+                      align: Alignment.center),
+                  _cell(1, Text('${l.index}', style: hs), align: Alignment.centerLeft),
+                  _cell(2, Text(_km(l.distanceM), style: cs)),
+                  _cell(3, Text(fmtHms(l.timeSec), style: cs)),
+                  _cell(
+                      4,
                       Text(l.pace == null ? '–' : fmtPace(l.pace!),
-                          style: cs.copyWith(color: pal.pace, fontWeight: FontWeight.w700))),
-                  _cell(4, _pill(l.avgHr, cs)),
-                  _cell(5, _pill(l.maxHr, cs)),
-                  _cell(6, Text(l.avgCad?.round().toString() ?? '–',
-                      style: cs.copyWith(color: pal.cad))),
-                  _cell(7, Text(l.ascentM?.round().toString() ?? '–', style: cs)),
-                  _cell(8, Text(l.descentM?.round().toString() ?? '–', style: cs)),
-                ]),
-              );
-              return Material(
-                color: selected == l.index ? pal.selection : Colors.transparent,
-                child: InkWell(
-                  onTap: () => onLap(l),
-                  onLongPress: () => onToggle(l),
-                  child: off
-                      ? Stack(children: [
-                          Opacity(opacity: 0.35, child: row),
-                          Positioned.fill(
-                            child: Align(
-                              alignment: Alignment.center,
-                              child: Text('не рабочий',
-                                  style: TextStyle(
-                                      fontSize: 11, color: pal.muted, fontWeight: FontWeight.w700)),
-                            ),
-                          ),
-                        ])
-                      : row,
-                ),
-              );
-            },
+                          style: cs.copyWith(color: pal.pace, fontWeight: FontWeight.w600))),
+                  _cell(5, _pill(l.avgHr, cs)),
+                  _cell(6, _pill(l.maxHr, cs)),
+                  _cell(7,
+                      Text(l.avgCad?.round().toString() ?? '–', style: cs.copyWith(color: pal.cad))),
+                  _cell(8, Text(l.ascentM?.round().toString() ?? '–', style: cs)),
+                  _cell(9, Text(l.descentM?.round().toString() ?? '–', style: cs)),
+                ]);
+                return Container(
+                  decoration: BoxDecoration(
+                    color: inSel
+                        ? pal.selection
+                        : (widget.selected == l.index ? pal.selection.withOpacity(0.12) : null),
+                    border: Border(
+                        bottom: BorderSide(color: pal.muted.withOpacity(0.2), width: 0.5)),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: InkWell(
+                    onTap: () => widget.onLap(l),
+                    child: Opacity(opacity: off ? 0.4 : 1, child: row),
+                  ),
+                );
+              },
+            ),
           ),
         ),
+        if (_a != null) _summary(),
       ],
     );
   }

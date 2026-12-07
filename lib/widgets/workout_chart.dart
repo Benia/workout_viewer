@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
+import '../l10n.dart';
 import '../models/hr_zones.dart';
 import '../models/palette.dart';
 import '../services/series_processor.dart';
@@ -22,7 +23,8 @@ class _L {
   static const font = 10.0;
   static final double left = _w('190') + 2 * gap;
   static final double right = _w('10:00') + 2 * gap;
-  static const top = 18.0; // room for the unit captions above the scales
+  static const top = 6.0;
+  static const collapsed = 7.0; // width of a folded scale
   static const bottom = 34.0;
 
   static double _w(String s) {
@@ -49,6 +51,9 @@ class WorkoutChart extends StatefulWidget {
   final ViewRange? selection;
   final ValueChanged<ViewRange?>? onSelect;
   final Set<int> excluded;
+  final bool leftOff;
+  final bool rightOff;
+  final ValueChanged<bool>? onToggleScale; // true = left scale
 
   const WorkoutChart({
     super.key,
@@ -63,6 +68,9 @@ class WorkoutChart extends StatefulWidget {
     this.selection,
     this.onSelect,
     this.excluded = const {},
+    this.leftOff = false,
+    this.rightOff = false,
+    this.onToggleScale,
   });
 
   @override
@@ -86,6 +94,9 @@ class WorkoutChartState extends State<WorkoutChart>
   late final AnimationController _fling;
 
   ProcessedSeries get s => widget.series;
+  double get _lw => widget.leftOff ? _L.collapsed : _L.left;
+  double get _rw => widget.rightOff ? _L.collapsed : _L.right;
+  double _boxW = 300;
   double get _span => _plotW / _pps;
   double get _minPps => _plotW / math.max(1.0, s.tMax - s.tMin);
 
@@ -176,7 +187,7 @@ class WorkoutChartState extends State<WorkoutChart>
     _fling.stop();
     _pointers = d.pointerCount;
     _startPps = _pps;
-    _focalT = _tLeft + (d.localFocalPoint.dx - _L.left) / _pps;
+    _focalT = _tLeft + (d.localFocalPoint.dx - _lw) / _pps;
   }
 
   void _onScaleUpdate(ScaleUpdateDetails d) {
@@ -184,7 +195,7 @@ class WorkoutChartState extends State<WorkoutChart>
     if (d.pointerCount >= 2) {
       final sc = d.horizontalScale > 0 ? d.horizontalScale : d.scale;
       _pps = (_startPps * sc).clamp(_minPps, maxPps).toDouble();
-      _tLeft = _focalT - (d.localFocalPoint.dx - _L.left) / _pps;
+      _tLeft = _focalT - (d.localFocalPoint.dx - _lw) / _pps;
     } else {
       _tLeft -= d.focalPointDelta.dx / _pps;
     }
@@ -201,7 +212,7 @@ class WorkoutChartState extends State<WorkoutChart>
   }
 
   double? _timeAtX(double dx) {
-    final x = dx - _L.left;
+    final x = dx - _lw;
     if (x < 0 || x > _plotW) return null;
     return (_tLeft + x / _pps).clamp(s.tMin, s.tMax).toDouble();
   }
@@ -220,7 +231,7 @@ class WorkoutChartState extends State<WorkoutChart>
   void _onLongMove(LongPressMoveUpdateDetails d) {
     final a = _selA;
     if (a == null) return;
-    final x = (d.localPosition.dx - _L.left).clamp(0.0, _plotW);
+    final x = (d.localPosition.dx - _lw).clamp(0.0, _plotW);
     final t = (_tLeft + x / _pps).clamp(s.tMin, s.tMax).toDouble();
     widget.onSelect?.call(ViewRange(math.min(a, t), math.max(a, t)));
   }
@@ -237,7 +248,17 @@ class WorkoutChartState extends State<WorkoutChart>
   Offset? _lastTapPos;
 
   void _onTap(TapUpDetails d) {
-    final t = _timeAtX(d.localPosition.dx);
+    // tap on a scale folds / unfolds it
+    final dx = d.localPosition.dx;
+    if (dx < math.max(_lw, 14.0)) {
+      widget.onToggleScale?.call(true);
+      return;
+    }
+    if (dx > _boxW - math.max(_rw, 14.0)) {
+      widget.onToggleScale?.call(false);
+      return;
+    }
+    final t = _timeAtX(dx);
     if (t == null) return;
     final now = DateTime.now();
     final prev = _lastTap;
@@ -258,7 +279,8 @@ class WorkoutChartState extends State<WorkoutChart>
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (ctx, box) {
-      final w = box.maxWidth - _L.left - _L.right;
+      _boxW = box.maxWidth;
+      final w = box.maxWidth - _lw - _rw;
       if (!_laidOut || (w - _plotW).abs() > 0.5) {
         final newW = math.max(50.0, w);
         if (_laidOut) {
@@ -284,6 +306,8 @@ class WorkoutChartState extends State<WorkoutChart>
             cursorT: widget.cursorT,
             onSeek: centerOn,
             pal: widget.palette,
+            left: _lw,
+            right: _rw,
           ),
           Expanded(
             child: GestureDetector(
@@ -307,6 +331,9 @@ class WorkoutChartState extends State<WorkoutChart>
                   pal: widget.palette,
                   selection: widget.selection,
                   excluded: widget.excluded,
+                  left: _lw,
+                  right: _rw,
+                  en: Lang.en.value,
                 ),
               ),
             ),
@@ -326,6 +353,7 @@ class _Overview extends StatelessWidget {
   final double? cursorT;
   final ValueChanged<double> onSeek;
   final Palette pal;
+  final double left, right;
 
   const _Overview({
     required this.series,
@@ -333,6 +361,8 @@ class _Overview extends StatelessWidget {
     required this.t1,
     required this.onSeek,
     required this.pal,
+    required this.left,
+    required this.right,
     this.cursorT,
   });
 
@@ -340,8 +370,8 @@ class _Overview extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (ctx, box) {
       double tAt(double dx) {
-        final w = box.maxWidth - _L.left - _L.right;
-        final u = ((dx - _L.left) / w).clamp(0.0, 1.0);
+        final w = box.maxWidth - left - right;
+        final u = ((dx - left) / w).clamp(0.0, 1.0);
         return series.tMin + u * (series.tMax - series.tMin);
       }
 
@@ -351,7 +381,7 @@ class _Overview extends StatelessWidget {
         onHorizontalDragUpdate: (d) => onSeek(tAt(d.localPosition.dx)),
         child: CustomPaint(
           size: Size(box.maxWidth, 30),
-          painter: _OverviewPainter(series, t0, t1, cursorT, pal),
+          painter: _OverviewPainter(series, t0, t1, cursorT, pal, left, right),
         ),
       );
     });
@@ -363,11 +393,12 @@ class _OverviewPainter extends CustomPainter {
   final double t0, t1;
   final double? cursorT;
   final Palette pal;
-  _OverviewPainter(this.s, this.t0, this.t1, this.cursorT, this.pal);
+  final double left, right;
+  _OverviewPainter(this.s, this.t0, this.t1, this.cursorT, this.pal, this.left, this.right);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final r = Rect.fromLTRB(_L.left, 3, size.width - _L.right, size.height - 3);
+    final r = Rect.fromLTRB(left, 3, size.width - right, size.height - 3);
     canvas.drawRect(r, Paint()..color = pal.overviewBg);
     final span = math.max(1.0, s.tMax - s.tMin);
     double x(double t) => r.left + (t - s.tMin) / span * r.width;
@@ -420,7 +451,7 @@ class _OverviewPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _OverviewPainter o) =>
-      o.t0 != t0 || o.t1 != t1 || o.cursorT != cursorT || o.s != s || o.pal != pal;
+      o.t0 != t0 || o.t1 != t1 || o.cursorT != cursorT || o.s != s || o.pal != pal || o.left != left || o.right != right;
 }
 
 // ---------------------------------------------------------------------------
@@ -435,6 +466,8 @@ class _ChartPainter extends CustomPainter {
   final Palette pal;
   final ViewRange? selection;
   final Set<int> excluded;
+  final double left, right;
+  final bool en;
 
   _ChartPainter({
     required this.series,
@@ -444,9 +477,14 @@ class _ChartPainter extends CustomPainter {
     required this.pps,
     required this.pal,
     required this.excluded,
+    required this.left,
+    required this.right,
+    required this.en,
     this.selection,
     this.cursorT,
   });
+
+  final List<Rect> _placed = [];
 
   Color get hrColor => pal.hr;
   Color get paceColor => pal.pace;
@@ -468,7 +506,8 @@ class _ChartPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (series.length < 2) return;
-    plot = Rect.fromLTRB(_L.left, _L.top, size.width - _L.right, size.height - _L.bottom);
+    plot = Rect.fromLTRB(left, _L.top, size.width - right, size.height - _L.bottom);
+    _placed.clear();
     t1 = t0 + plot.width / pps;
     _ranges();
 
@@ -492,7 +531,6 @@ class _ChartPainter extends CustomPainter {
     canvas.restore();
 
     _axes(canvas, size);
-    _units(canvas, size);
   }
 
   void _excludedLaps(Canvas c) {
@@ -504,7 +542,7 @@ class _ChartPainter extends CustomPainter {
       final r = Rect.fromLTRB(xT(l.startSec), plot.top, xT(l.endSec), plot.bottom);
       c.drawRect(r, p);
       final cx = (math.max(r.left, plot.left) + math.min(r.right, plot.right)) / 2;
-      _text(c, 'не рабочий', Offset(cx, plot.top + 22), pal.muted, 11, center: true, bold: true);
+      _text(c, tr('не рабочий', 'not working'), Offset(cx, plot.top + 22), pal.muted, 11, center: true);
     }
   }
 
@@ -635,7 +673,7 @@ class _ChartPainter extends CustomPainter {
       if (l.startSec < t0 - 1 || l.startSec > t1 + 1) continue;
       final x = xT(l.startSec);
       if (l.index > 1) c.drawLine(Offset(x, plot.top), Offset(x, plot.bottom), p);
-      _tag(c, 'К${l.index}', Offset(x + 3, plot.top + 2), pal.lap, pal.tagBg);
+      _tag(c, '${tr('К', 'L')}${l.index}', Offset(x + 3, plot.top + 2), pal.lap, pal.tagBg, force: true);
     }
   }
 
@@ -722,7 +760,7 @@ class _ChartPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.4;
     c.drawPath(path, paint);
-    _text(c, 'макс ${zones.hrMax}', Offset(plot.left + 4, y - 13), hrColor, 9.5, bold: true);
+    _text(c, '${tr('макс', 'max')} ${zones.hrMax}', Offset(plot.left + 4, y - 13), hrColor, 9.5);
   }
 
   /// Appends a dashed version of polyline [pts] to [out] (cheap: no PathMetrics).
@@ -777,7 +815,7 @@ class _ChartPainter extends CustomPainter {
       final h = series.hr[i];
       if (!h.isNaN && !near(hrX, x)) {
         final y = yHr(h.clamp(hrLo, hrHi).toDouble());
-        _tag(c, '${h.round()}', Offset(x, y - 15), hrColor, pal.tagBg, center: true);
+        _tag(c, '${h.round()}', Offset(x, y - 15), hrColor, pal.tagBg, center: true, preferUp: true);
       }
       final p = series.paceMin[i];
       if (p.isFinite && p < paceHi && !near(paceX, x)) {
@@ -786,7 +824,8 @@ class _ChartPainter extends CustomPainter {
       if (showCadence) {
         final cd = series.cad[i];
         if (!cd.isNaN) {
-          _tag(c, '${cd.round()}', Offset(x, yCad(cd) - 15), cadColor, pal.tagBg, center: true);
+          _tag(c, '${cd.round()}', Offset(x, yCad(cd) - 15), cadColor, pal.tagBg,
+              center: true, preferUp: true);
         }
       }
       final e = series.ele[i];
@@ -794,8 +833,12 @@ class _ChartPainter extends CustomPainter {
         final ia = series.indexNearTime(t - 8), ib = series.indexNearTime(t + 8);
         final de = series.ele[ib] - series.ele[ia];
         final arrow = de > 0.6 ? '↑' : (de < -0.6 ? '↓' : '');
-        _text(c, '${e.round()}$arrow', Offset(x, plot.bottom - 15), eleFill, 10.5,
-            center: true, bold: true);
+        final dig = _tp('${e.round()}', pal.eleText, 10, false);
+        final arr = arrow.isEmpty ? null : _tp(arrow, de > 0 ? pal.up : pal.down, 11, true);
+        final w = dig.width + (arr?.width ?? 0);
+        final y0 = plot.bottom - 15;
+        dig.paint(c, Offset(x - w / 2, y0));
+        arr?.paint(c, Offset(x - w / 2 + dig.width, y0 - 1));
       }
     }
   }
@@ -820,47 +863,35 @@ class _ChartPainter extends CustomPainter {
       if (prev != null && x - prev < 34) continue; // too dense at this zoom
       lastX[up] = x;
       final yy = y(val);
-      _tag(c, fmt(val), Offset(x, up ? yy - 17 : yy + 5), col, pal.tagBg,
-          center: true, strong: true);
+      _tag(c, fmt(val), Offset(x, up ? yy - 16 : yy + 4), col, pal.tagBg,
+          center: true, strong: true, force: true, preferUp: up);
       xs.add(x);
     }
     return xs;
   }
 
-  void _units(Canvas c, Size size) {
-    _text(c, 'уд/мин', Offset(_L.gap, 1), hrColor, 9.5, bold: true);
-    _text(c, 'мин/км', Offset(size.width - _L.gap, 1), paceColor, 9.5, bold: true, right: true);
-  }
-
-  void _cursor(Canvas c) {
-    final ct = cursorT;
-    if (ct == null || ct < t0 || ct > t1) return;
-    final x = xT(ct);
-    c.drawLine(Offset(x, plot.top), Offset(x, plot.bottom),
-        Paint()..color = pal.cursor..strokeWidth = 1.4);
-    final i = series.indexNearTime(ct);
-    void dot(double y, Color col) {
-      c.drawCircle(Offset(x, y), 5, Paint()..color = pal.tagBg);
-      c.drawCircle(Offset(x, y), 3.5, Paint()..color = col);
-    }
-
-    if (!series.hr[i].isNaN) dot(yHr(series.hr[i].clamp(hrLo, hrHi).toDouble()), hrColor);
-    if (series.paceMin[i].isFinite) dot(yPace(series.paceMin[i]), paceColor);
-    if (showCadence && !series.cad[i].isNaN) dot(yCad(series.cad[i]), cadColor);
-  }
-
   void _axes(Canvas c, Size size) {
-    // HR ticks (left)
-    for (var v = (hrLo / 10).ceil() * 10.0; v <= hrHi; v += 10) {
-      final y = yHr(v);
-      _text(c, '${v.round()}', Offset(_L.left - _L.gap, y), hrColor, _L.font,
-          right: true, vcenter: true);
+    // HR ticks (left) or a thin strip when folded
+    if (left > _L.collapsed) {
+      for (var v = (hrLo / 10).ceil() * 10.0; v <= hrHi; v += 10) {
+        final y = yHr(v);
+        _text(c, '${v.round()}', Offset(left - _L.gap, y), hrColor, _L.font,
+            right: true, vcenter: true);
+      }
+    } else {
+      c.drawRect(Rect.fromLTRB(1, plot.top, left - 2, plot.bottom),
+          Paint()..color = hrColor.withOpacity(0.45));
     }
     // pace ticks (right)
-    final pStep = (paceHi - paceLo) > 6 ? 1.0 : 0.5;
-    for (var p = (paceLo / pStep).ceil() * pStep; p <= paceHi; p += pStep) {
-      _text(c, _fmtPace(p), Offset(plot.right + _L.gap, yPace(p)), paceColor, _L.font,
-          vcenter: true);
+    if (right > _L.collapsed) {
+      final pStep = (paceHi - paceLo) > 6 ? 1.0 : 0.5;
+      for (var p = (paceLo / pStep).ceil() * pStep; p <= paceHi; p += pStep) {
+        _text(c, _fmtPace(p), Offset(plot.right + _L.gap, yPace(p)), paceColor, _L.font,
+            vcenter: true);
+      }
+    } else {
+      c.drawRect(Rect.fromLTRB(plot.right + 2, plot.top, size.width - 1, plot.bottom),
+          Paint()..color = paceColor.withOpacity(0.45));
     }
 
     // time row
@@ -875,7 +906,8 @@ class _ChartPainter extends CustomPainter {
     for (var t = (t0 / ts).ceil() * ts; t <= t1; t += ts) {
       final x = xT(t);
       final major = t % 60 == 0;
-      _text(c, _fmtHms(t), Offset(x, plot.bottom + 3), major ? pal.pace : pal.muted, 10,
+      _text(c, _fmtHms(t), Offset(x, plot.bottom + 3),
+          major ? pal.timeAxis : pal.timeAxis.withOpacity(0.7), 10,
           center: true, bold: major);
     }
 
@@ -897,8 +929,9 @@ class _ChartPainter extends CustomPainter {
       if (t == null || t < t0 || t > t1) continue;
       final x = xT(t);
       final whole = (km - km.round()).abs() < 1e-6;
-      _text(c, '${km.toStringAsFixed(ds < 0.1 ? 2 : (whole ? 0 : 1)).replaceAll('.', ',')} км',
-          Offset(x, plot.bottom + 18), whole ? pal.pace : pal.muted, 10,
+      _text(c,
+          '${km.toStringAsFixed(ds < 0.1 ? 2 : (whole ? 0 : 1)).replaceAll('.', en ? '.' : ',')} ${tr('км', 'km')}',
+          Offset(x, plot.bottom + 18), whole ? pal.distAxis : pal.distAxis.withOpacity(0.7), 10,
           center: true, bold: whole);
     }
   }
@@ -938,21 +971,44 @@ class _ChartPainter extends CustomPainter {
     tp.paint(c, Offset(dx, dy));
   }
 
+  /// Value tag. Tags never overlap: a tag that would cover an earlier one is
+  /// moved up or down; if no free place is found it is skipped (unless [force]).
   void _tag(Canvas c, String s, Offset o, Color fg, Color bg,
-      {bool center = false, bool strong = false}) {
-    final tp = _tp(s, fg, strong ? 10.5 : 9.5, true);
+      {bool center = false,
+      bool strong = false,
+      bool force = false,
+      bool preferUp = false}) {
+    final tp = _tp(s, fg, 9.5, false);
     final w = tp.width + 6, h = tp.height + 2;
     var x = center ? o.dx - w / 2 : o.dx;
     // keep the whole tag inside the plot
     x = x.clamp(plot.left + 1, math.max(plot.left + 1, plot.right - w - 1)).toDouble();
-    final r = RRect.fromRectAndRadius(Rect.fromLTWH(x, o.dy, w, h), const Radius.circular(3));
+    final step = h + 2;
+    final tries = preferUp
+        ? [0.0, -step, -2 * step, step, 2 * step]
+        : [0.0, step, 2 * step, -step, -2 * step];
+    Rect? box;
+    for (final dy in tries) {
+      final cand = Rect.fromLTWH(x, o.dy + dy, w, h);
+      if (cand.top < plot.top || cand.bottom > plot.bottom) continue;
+      if (_placed.every((p) => !p.overlaps(cand))) {
+        box = cand;
+        break;
+      }
+    }
+    if (box == null) {
+      if (!force) return;
+      box = Rect.fromLTWH(x, o.dy, w, h);
+    }
+    _placed.add(box.inflate(1));
+    final r = RRect.fromRectAndRadius(box, const Radius.circular(3));
     c.drawRRect(r, _fill..color = bg.withOpacity(0.9));
     c.drawRRect(
         r,
         _stroke
           ..color = fg
-          ..strokeWidth = strong ? 1.6 : 0.8);
-    tp.paint(c, Offset(x + 3, o.dy + 1));
+          ..strokeWidth = strong ? 1.4 : 0.7);
+    tp.paint(c, Offset(box.left + 3, box.top + 1));
   }
 
   @override
@@ -965,7 +1021,10 @@ class _ChartPainter extends CustomPainter {
       old.showCadence != showCadence ||
       old.pal != pal ||
       old.selection != selection ||
-      old.excluded != excluded;
+      old.excluded != excluded ||
+      old.left != left ||
+      old.right != right ||
+      old.en != en;
 }
 
 String _fmtHms(double s) {
@@ -990,3 +1049,9 @@ String _fmtPace(double p) {
 
 String fmtHms(double s) => _fmtHms(s);
 String fmtPace(double p) => _fmtPace(p);
+
+/// Kilometres from metres: "1,23" in Russian, "1.23" in English.
+String fmtKm(double meters) {
+  final s = (meters / 1000).toStringAsFixed(2);
+  return Lang.en.value ? s : s.replaceAll('.', ',');
+}

@@ -5,6 +5,8 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../services/series_processor.dart';
+import 'workout_chart.dart' show ViewRange;
+import '../l10n.dart';
 
 /// Map of the track: whole route thin, the selected segment bold,
 /// a marker at the cursor. [fitToken] change => re-fit to the segment.
@@ -19,6 +21,11 @@ class TrackMap extends StatefulWidget {
   final VoidCallback? onClose;
   final String? title;
   final ValueChanged<double>? onPickTime;
+  /// Long press + drag on the map selects a stretch of the track.
+  final ValueChanged<ViewRange>? onSelect;
+  final VoidCallback? onSelectEnd;
+  /// Keep the segment in view while the chart is scrolled.
+  final bool follow;
 
   const TrackMap({
     super.key,
@@ -32,6 +39,9 @@ class TrackMap extends StatefulWidget {
     this.onClose,
     this.title,
     this.onPickTime,
+    this.onSelect,
+    this.onSelectEnd,
+    this.follow = true,
   });
 
   @override
@@ -54,7 +64,108 @@ class _TrackMapState extends State<TrackMap> {
   void didUpdateWidget(covariant TrackMap old) {
     super.didUpdateWidget(old);
     if (old.series != widget.series) _buildAll();
-    if (old.fitToken != widget.fitToken) _fitSegment();
+    if (old.fitToken != widget.fitToken) {
+      _fitSegment();
+    } else if (widget.follow &&
+        !_selecting &&
+        (old.segT0 != widget.segT0 || old.segT1 != widget.segT1)) {
+      _scheduleFollow();
+    }
+  }
+
+  // ---- follow the chart ------------------------------------------------------
+
+  bool _followQueued = false;
+
+  void _scheduleFollow() {
+    if (_followQueued) return;
+    _followQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _followQueued = false;
+      if (mounted) _follow();
+    });
+  }
+
+  /// Pan (or zoom out) only when the segment leaves the visible map.
+  void _follow() {
+    if (!_ready) return;
+    final seg = _segment();
+    if (seg.length < 2) return;
+    final b = LatLngBounds.fromPoints(seg);
+    final cam = _ctrl.camera;
+    final vis = cam.visibleBounds;
+    if (vis.containsBounds(b)) return;
+    final fitsW = (b.east - b.west) < (vis.east - vis.west) * 0.9;
+    final fitsH = (b.north - b.south) < (vis.north - vis.south) * 0.9;
+    if (fitsW && fitsH) {
+      _ctrl.move(b.center, cam.zoom);
+    } else {
+      _ctrl.fitCamera(CameraFit.bounds(
+          bounds: b, padding: const EdgeInsets.all(30), maxZoom: 18));
+    }
+  }
+
+  // ---- long press + drag selection ---------------------------------------------
+
+  bool _selecting = false;
+  double _selA = 0;
+  double _selB = 0;
+
+  double _dM(LatLng a, LatLng b) {
+    final cosLat = math.cos(a.latitude * math.pi / 180);
+    final dy = (a.latitude - b.latitude) * 111320;
+    final dx = (a.longitude - b.longitude) * 111320 * cosLat;
+    return math.sqrt(dx * dx + dy * dy);
+  }
+
+  /// Track time near [ll]: among points within 40 m the one closest in time
+  /// to [refT] (the loop is run several times); otherwise the nearest point.
+  double? _timeNear(LatLng ll, double refT) {
+    final s = widget.series;
+    var best = -1, near = -1;
+    var bestDt = double.infinity, nearD = double.infinity;
+    for (var k = 0; k < _all.length; k++) {
+      final d = _dM(ll, _all[k]);
+      if (d < nearD) {
+        nearD = d;
+        near = k;
+      }
+      if (d <= 40) {
+        final dt = (s.t[_idx[k]] - refT).abs();
+        if (dt < bestDt) {
+          bestDt = dt;
+          best = k;
+        }
+      }
+    }
+    final k = best >= 0 ? best : near;
+    return k < 0 ? null : s.t[_idx[k]];
+  }
+
+  void _onLongPress(LatLng ll) {
+    if (widget.onSelect == null) return;
+    final ref = widget.cursorT ?? (widget.segT0 + widget.segT1) / 2;
+    final t = _timeNear(ll, ref);
+    if (t == null) return;
+    _selecting = true;
+    _selA = t;
+    _selB = t;
+    widget.onSelect!(ViewRange(t, t));
+  }
+
+  void _onPointerMove(PointerMoveEvent e) {
+    if (!_selecting || !_ready) return;
+    final ll = _ctrl.camera.pointToLatLng(math.Point(e.localPosition.dx, e.localPosition.dy));
+    final t = _timeNear(ll, _selB);
+    if (t == null) return;
+    _selB = t;
+    widget.onSelect!(ViewRange(math.min(_selA, _selB), math.max(_selA, _selB)));
+  }
+
+  void _onPointerUp() {
+    if (!_selecting) return;
+    _selecting = false;
+    widget.onSelectEnd?.call();
   }
 
   void _buildAll() {
@@ -166,7 +277,7 @@ class _TrackMapState extends State<TrackMap> {
       return Container(
         color: Colors.black12,
         alignment: Alignment.center,
-        child: const Text('Нет GPS в файле', style: TextStyle(color: Colors.black54)),
+        child: Text(tr('Нет GPS в файле', 'No GPS in file'), style: const TextStyle(color: Colors.black54)),
       );
     }
     final seg = _segment();
@@ -175,7 +286,11 @@ class _TrackMapState extends State<TrackMap> {
 
     return Stack(
       children: [
-        FlutterMap(
+        Listener(
+          onPointerMove: _onPointerMove,
+          onPointerUp: (_) => _onPointerUp(),
+          onPointerCancel: (_) => _onPointerUp(),
+          child: FlutterMap(
           mapController: _ctrl,
           options: MapOptions(
             initialCameraFit: CameraFit.bounds(
@@ -189,6 +304,7 @@ class _TrackMapState extends State<TrackMap> {
             ),
             onMapReady: () => _ready = true,
             onTap: (_, ll) => _pick(ll),
+            onLongPress: (_, ll) => _onLongPress(ll),
           ),
           children: [
             sat
@@ -231,6 +347,7 @@ class _TrackMapState extends State<TrackMap> {
               ],
             ),
           ],
+        ),
         ),
         Positioned(
           left: 6,
