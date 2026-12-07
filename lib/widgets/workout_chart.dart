@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
 import '../models/hr_zones.dart';
+import '../models/palette.dart';
 import '../services/series_processor.dart';
 
 typedef TimeCallback = void Function(double elapsedSec);
@@ -21,7 +22,7 @@ class _L {
   static const font = 10.0;
   static final double left = _w('190') + 2 * gap;
   static final double right = _w('10:00') + 2 * gap;
-  static const top = 6.0;
+  static const top = 18.0; // room for the unit captions above the scales
   static const bottom = 34.0;
 
   static double _w(String s) {
@@ -44,6 +45,10 @@ class WorkoutChart extends StatefulWidget {
   final TimeCallback? onTapTime;
   final TimeCallback? onDoubleTapTime;
   final ValueNotifier<ViewRange>? viewport;
+  final Palette palette;
+  final ViewRange? selection;
+  final ValueChanged<ViewRange?>? onSelect;
+  final Set<int> excluded;
 
   const WorkoutChart({
     super.key,
@@ -54,6 +59,10 @@ class WorkoutChart extends StatefulWidget {
     this.onTapTime,
     this.onDoubleTapTime,
     this.viewport,
+    this.palette = Palette.light,
+    this.selection,
+    this.onSelect,
+    this.excluded = const {},
   });
 
   @override
@@ -197,6 +206,31 @@ class WorkoutChartState extends State<WorkoutChart>
     return (_tLeft + x / _pps).clamp(s.tMin, s.tMax).toDouble();
   }
 
+  // Long press + drag = select a segment.
+  double? _selA;
+
+  void _onLongStart(LongPressStartDetails d) {
+    _fling.stop();
+    final t = _timeAtX(d.localPosition.dx);
+    if (t == null) return;
+    _selA = t;
+    widget.onSelect?.call(ViewRange(t, t));
+  }
+
+  void _onLongMove(LongPressMoveUpdateDetails d) {
+    final a = _selA;
+    if (a == null) return;
+    final x = (d.localPosition.dx - _L.left).clamp(0.0, _plotW);
+    final t = (_tLeft + x / _pps).clamp(s.tMin, s.tMax).toDouble();
+    widget.onSelect?.call(ViewRange(math.min(a, t), math.max(a, t)));
+  }
+
+  void _onLongEnd(LongPressEndDetails d) {
+    final sel = widget.selection;
+    if (sel != null && sel.t1 - sel.t0 < 3) widget.onSelect?.call(null);
+    _selA = null;
+  }
+
   // Double tap detected by hand: a GestureDetector double-tap recognizer
   // would delay single taps and compete with panning.
   DateTime? _lastTap;
@@ -249,6 +283,7 @@ class WorkoutChartState extends State<WorkoutChart>
             t1: _tLeft + _span,
             cursorT: widget.cursorT,
             onSeek: centerOn,
+            pal: widget.palette,
           ),
           Expanded(
             child: GestureDetector(
@@ -257,6 +292,9 @@ class WorkoutChartState extends State<WorkoutChart>
               onScaleUpdate: _onScaleUpdate,
               onScaleEnd: _onScaleEnd,
               onTapUp: _onTap,
+              onLongPressStart: _onLongStart,
+              onLongPressMoveUpdate: _onLongMove,
+              onLongPressEnd: _onLongEnd,
               child: CustomPaint(
                 size: Size.infinite,
                 painter: _ChartPainter(
@@ -266,6 +304,9 @@ class WorkoutChartState extends State<WorkoutChart>
                   t0: _tLeft,
                   pps: _pps,
                   cursorT: widget.cursorT,
+                  pal: widget.palette,
+                  selection: widget.selection,
+                  excluded: widget.excluded,
                 ),
               ),
             ),
@@ -284,12 +325,14 @@ class _Overview extends StatelessWidget {
   final double t0, t1;
   final double? cursorT;
   final ValueChanged<double> onSeek;
+  final Palette pal;
 
   const _Overview({
     required this.series,
     required this.t0,
     required this.t1,
     required this.onSeek,
+    required this.pal,
     this.cursorT,
   });
 
@@ -308,7 +351,7 @@ class _Overview extends StatelessWidget {
         onHorizontalDragUpdate: (d) => onSeek(tAt(d.localPosition.dx)),
         child: CustomPaint(
           size: Size(box.maxWidth, 30),
-          painter: _OverviewPainter(series, t0, t1, cursorT),
+          painter: _OverviewPainter(series, t0, t1, cursorT, pal),
         ),
       );
     });
@@ -319,18 +362,19 @@ class _OverviewPainter extends CustomPainter {
   final ProcessedSeries s;
   final double t0, t1;
   final double? cursorT;
-  _OverviewPainter(this.s, this.t0, this.t1, this.cursorT);
+  final Palette pal;
+  _OverviewPainter(this.s, this.t0, this.t1, this.cursorT, this.pal);
 
   @override
   void paint(Canvas canvas, Size size) {
     final r = Rect.fromLTRB(_L.left, 3, size.width - _L.right, size.height - 3);
-    canvas.drawRect(r, Paint()..color = const Color(0xFFF7F5F2));
+    canvas.drawRect(r, Paint()..color = pal.overviewBg);
     final span = math.max(1.0, s.tMax - s.tMin);
     double x(double t) => r.left + (t - s.tMin) / span * r.width;
 
     // laps
     final lp = Paint()
-      ..color = const Color(0xFF555555)
+      ..color = pal.muted
       ..strokeWidth = 1;
     for (final l in s.laps.skip(1)) {
       canvas.drawLine(Offset(x(l.startSec), r.top), Offset(x(l.startSec), r.bottom), lp);
@@ -354,29 +398,29 @@ class _OverviewPainter extends CustomPainter {
     canvas.drawPath(
         path,
         Paint()
-          ..color = const Color(0xFFC0392B)
+          ..color = pal.hr
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1);
 
     final win = Rect.fromLTRB(
         x(t0).clamp(r.left, r.right).toDouble(), r.top, x(t1).clamp(r.left, r.right).toDouble(), r.bottom);
-    canvas.drawRect(win, Paint()..color = const Color(0x331565C0));
+    canvas.drawRect(win, Paint()..color = pal.pace.withOpacity(0.2));
     canvas.drawRect(
         win,
         Paint()
-          ..color = const Color(0xFF1565C0)
+          ..color = pal.pace
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.5);
     if (cursorT != null) {
       final cx = x(cursorT!);
       canvas.drawLine(Offset(cx, r.top), Offset(cx, r.bottom),
-          Paint()..color = Colors.black87..strokeWidth = 1.5);
+          Paint()..color = pal.cursor..strokeWidth = 1.5);
     }
   }
 
   @override
   bool shouldRepaint(covariant _OverviewPainter o) =>
-      o.t0 != t0 || o.t1 != t1 || o.cursorT != cursorT || o.s != s;
+      o.t0 != t0 || o.t1 != t1 || o.cursorT != cursorT || o.s != s || o.pal != pal;
 }
 
 // ---------------------------------------------------------------------------
@@ -388,6 +432,9 @@ class _ChartPainter extends CustomPainter {
   final double t0;
   final double pps;
   final double? cursorT;
+  final Palette pal;
+  final ViewRange? selection;
+  final Set<int> excluded;
 
   _ChartPainter({
     required this.series,
@@ -395,13 +442,16 @@ class _ChartPainter extends CustomPainter {
     required this.showCadence,
     required this.t0,
     required this.pps,
+    required this.pal,
+    required this.excluded,
+    this.selection,
     this.cursorT,
   });
 
-  static const hrColor = Color(0xFFC62828);
-  static const paceColor = Color(0xFF1565C0);
-  static const cadColor = Color(0xFF2E7D32);
-  static const eleFill = Color(0xFF8D6E4F);
+  Color get hrColor => pal.hr;
+  Color get paceColor => pal.pace;
+  Color get cadColor => pal.cad;
+  Color get eleFill => pal.ele;
 
   late Rect plot;
   late double t1;
@@ -422,25 +472,52 @@ class _ChartPainter extends CustomPainter {
     t1 = t0 + plot.width / pps;
     _ranges();
 
-    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFFE8E6E3));
+    canvas.drawRect(Offset.zero & size, Paint()..color = pal.bg);
 
     canvas.save();
     canvas.clipRect(plot);
     _zonesBg(canvas);
     _grid(canvas);
     _elevation(canvas);
+    _excludedLaps(canvas);
+    _selection(canvas);
     _laps(canvas);
     _hrMaxLine(canvas);
     if (showCadence) _cadence(canvas);
     _line(canvas, series.paceMin, yPace, paceColor, 2.0, gapColor: paceColor);
     _line(canvas, series.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), hrColor, 2.2,
-        gapColor: const Color(0xFFFFC400));
-    _units(canvas);
+        gapColor: pal.hrGap);
     _valueLabels(canvas);
     _cursor(canvas);
     canvas.restore();
 
     _axes(canvas, size);
+    _units(canvas, size);
+  }
+
+  void _excludedLaps(Canvas c) {
+    if (excluded.isEmpty) return;
+    final p = Paint()..color = pal.excluded;
+    for (final l in series.laps) {
+      if (!excluded.contains(l.index)) continue;
+      if (l.endSec < t0 || l.startSec > t1) continue;
+      final r = Rect.fromLTRB(xT(l.startSec), plot.top, xT(l.endSec), plot.bottom);
+      c.drawRect(r, p);
+      final cx = (math.max(r.left, plot.left) + math.min(r.right, plot.right)) / 2;
+      _text(c, 'не рабочий', Offset(cx, plot.top + 22), pal.muted, 11, center: true, bold: true);
+    }
+  }
+
+  void _selection(Canvas c) {
+    final sel = selection;
+    if (sel == null || sel.t1 < t0 || sel.t0 > t1) return;
+    final r = Rect.fromLTRB(xT(sel.t0), plot.top, xT(sel.t1), plot.bottom);
+    c.drawRect(r, Paint()..color = pal.selection);
+    final edge = Paint()
+      ..color = pal.pace
+      ..strokeWidth = 2;
+    c.drawLine(r.topLeft, r.bottomLeft, edge);
+    c.drawLine(r.topRight, r.bottomRight, edge);
   }
 
   void _ranges() {
@@ -465,14 +542,16 @@ class _ChartPainter extends CustomPainter {
   }
 
   void _zonesBg(Canvas c) {
-    for (final z in zones.bands) {
+    for (var k = 0; k < zones.bands.length; k++) {
+      final z = zones.bands[k];
       final top = yHr(math.min(z.high.toDouble(), hrHi));
       final bot = yHr(math.max(z.low.toDouble(), hrLo));
       if (bot <= top) continue;
-      c.drawRect(Rect.fromLTRB(plot.left, top, plot.right, bot), Paint()..color = z.color);
+      c.drawRect(Rect.fromLTRB(plot.left, top, plot.right, bot),
+          Paint()..color = pal.zones[math.min(k, pal.zones.length - 1)]);
     }
     final line = Paint()
-      ..color = Colors.black.withOpacity(0.18)
+      ..color = pal.zoneLine
       ..strokeWidth = 0.8;
     for (final z in zones.bands.skip(1)) {
       final y = yHr(z.low.toDouble());
@@ -485,7 +564,7 @@ class _ChartPainter extends CustomPainter {
       final bot = yHr(math.max(z.low.toDouble(), hrLo));
       if (bot - top < 14) continue;
       _text(c, '${k + 1}', Offset(plot.left + 14, (top + bot) / 2),
-          Colors.black.withOpacity(0.16), math.min(28.0, (bot - top) * 0.8),
+          pal.zoneDigit, math.min(28.0, (bot - top) * 0.8),
           bold: true, center: true);
     }
   }
@@ -494,7 +573,7 @@ class _ChartPainter extends CustomPainter {
     // 10-second lines (faint)
     if (pps * 10 >= 5) {
       final p = Paint()
-        ..color = Colors.black.withOpacity(0.09)
+        ..color = pal.grid10
         ..strokeWidth = 0.6;
       for (var t = (t0 / 10).ceil() * 10.0; t <= t1; t += 10) {
         if (t % 60 == 0) continue;
@@ -505,7 +584,7 @@ class _ChartPainter extends CustomPainter {
     // minute lines (strong)
     final mStep = pps * 60 >= 6 ? 60.0 : (pps * 300 >= 6 ? 300.0 : 600.0);
     final p = Paint()
-      ..color = Colors.black.withOpacity(0.42)
+      ..color = pal.gridMin
       ..strokeWidth = 1.2;
     for (var t = (t0 / mStep).ceil() * mStep; t <= t1; t += mStep) {
       final x = xT(t);
@@ -550,13 +629,13 @@ class _ChartPainter extends CustomPainter {
 
   void _laps(Canvas c) {
     final p = Paint()
-      ..color = const Color(0xFF263238)
+      ..color = pal.lap
       ..strokeWidth = 2;
     for (final l in series.laps) {
       if (l.startSec < t0 - 1 || l.startSec > t1 + 1) continue;
       final x = xT(l.startSec);
       if (l.index > 1) c.drawLine(Offset(x, plot.top), Offset(x, plot.bottom), p);
-      _tag(c, 'К${l.index}', Offset(x + 3, plot.top + 2), const Color(0xFF263238), Colors.white);
+      _tag(c, 'К${l.index}', Offset(x + 3, plot.top + 2), pal.lap, pal.tagBg);
     }
   }
 
@@ -682,43 +761,75 @@ class _ChartPainter extends CustomPainter {
         break;
       }
     }
+
+    // peaks and troughs first; grid labels avoid them
+    final hrX = _extremaLabels(c, series.hrExt, series.hr,
+        (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), hrColor, (v) => '${v.round()}',
+        invert: false);
+    final paceX = _extremaLabels(c, series.paceExt, series.paceMin, yPace, paceColor, _fmtPace,
+        invert: true, skip: (v) => v >= paceHi);
+    bool near(List<double> xs, double x) => xs.any((e) => (e - x).abs() < 40);
+
     for (var t = (t0 / step).ceil() * step; t <= t1; t += step) {
       final i = series.indexNearTime(t);
       if ((series.t[i] - t).abs() > 5) continue;
       final x = xT(t);
       final h = series.hr[i];
-      if (!h.isNaN) {
+      if (!h.isNaN && !near(hrX, x)) {
         final y = yHr(h.clamp(hrLo, hrHi).toDouble());
-        _tag(c, '${h.round()}', Offset(x, y - 15), hrColor, Colors.white, center: true);
+        _tag(c, '${h.round()}', Offset(x, y - 15), hrColor, pal.tagBg, center: true);
       }
       final p = series.paceMin[i];
-      if (p.isFinite && p < paceHi) {
-        _tag(c, _fmtPace(p), Offset(x, yPace(p) + 4), paceColor, Colors.white, center: true);
+      if (p.isFinite && p < paceHi && !near(paceX, x)) {
+        _tag(c, _fmtPace(p), Offset(x, yPace(p) + 4), paceColor, pal.tagBg, center: true);
       }
       if (showCadence) {
         final cd = series.cad[i];
         if (!cd.isNaN) {
-          _tag(c, '${cd.round()}', Offset(x, yCad(cd) - 15), cadColor, Colors.white,
-              center: true);
+          _tag(c, '${cd.round()}', Offset(x, yCad(cd) - 15), cadColor, pal.tagBg, center: true);
         }
       }
       final e = series.ele[i];
       if (!e.isNaN) {
         final ia = series.indexNearTime(t - 8), ib = series.indexNearTime(t + 8);
         final de = series.ele[ib] - series.ele[ia];
-        final col = de > 0.6
-            ? const Color(0xFFD32F2F)
-            : (de < -0.6 ? const Color(0xFF2E7D32) : const Color(0xFF1565C0));
-        _text(c, '${e.round()}', Offset(x, plot.bottom - 14), col, 10,
+        final arrow = de > 0.6 ? '↑' : (de < -0.6 ? '↓' : '');
+        _text(c, '${e.round()}$arrow', Offset(x, plot.bottom - 15), eleFill, 10.5,
             center: true, bold: true);
       }
     }
   }
 
-  void _units(Canvas c) {
-    _tag(c, 'уд/мин', Offset(plot.left + 30, plot.top + 2), hrColor, Colors.white);
-    final tp = _tp('мин/км', paceColor, 9.5, true);
-    _tag(c, 'мин/км', Offset(plot.right - tp.width - 10, plot.top + 2), paceColor, Colors.white);
+  /// Labels at local extrema in view. Returns their x positions.
+  /// [invert]: for pace a minimum value is drawn higher (faster).
+  List<double> _extremaLabels(Canvas c, List<int> ext, List<double> v,
+      double Function(double) y, Color col, String Function(double) fmt,
+      {required bool invert, bool Function(double)? skip}) {
+    final xs = <double>[];
+    final lastX = <bool, double>{};
+    for (final e in ext) {
+      final i = e.abs() - 1;
+      final t = series.t[i];
+      if (t < t0 || t > t1) continue;
+      final val = v[i];
+      if (val.isNaN || (skip != null && skip(val))) continue;
+      final x = xT(t);
+      final peak = e > 0;
+      final up = invert ? !peak : peak; // drawn on the upper side of the line
+      final prev = lastX[up];
+      if (prev != null && x - prev < 34) continue; // too dense at this zoom
+      lastX[up] = x;
+      final yy = y(val);
+      _tag(c, fmt(val), Offset(x, up ? yy - 17 : yy + 5), col, pal.tagBg,
+          center: true, strong: true);
+      xs.add(x);
+    }
+    return xs;
+  }
+
+  void _units(Canvas c, Size size) {
+    _text(c, 'уд/мин', Offset(_L.gap, 1), hrColor, 9.5, bold: true);
+    _text(c, 'мин/км', Offset(size.width - _L.gap, 1), paceColor, 9.5, bold: true, right: true);
   }
 
   void _cursor(Canvas c) {
@@ -726,10 +837,10 @@ class _ChartPainter extends CustomPainter {
     if (ct == null || ct < t0 || ct > t1) return;
     final x = xT(ct);
     c.drawLine(Offset(x, plot.top), Offset(x, plot.bottom),
-        Paint()..color = Colors.black87..strokeWidth = 1.4);
+        Paint()..color = pal.cursor..strokeWidth = 1.4);
     final i = series.indexNearTime(ct);
     void dot(double y, Color col) {
-      c.drawCircle(Offset(x, y), 5, Paint()..color = Colors.white);
+      c.drawCircle(Offset(x, y), 5, Paint()..color = pal.tagBg);
       c.drawCircle(Offset(x, y), 3.5, Paint()..color = col);
     }
 
@@ -764,7 +875,7 @@ class _ChartPainter extends CustomPainter {
     for (var t = (t0 / ts).ceil() * ts; t <= t1; t += ts) {
       final x = xT(t);
       final major = t % 60 == 0;
-      _text(c, _fmtHms(t), Offset(x, plot.bottom + 3), major ? Colors.black87 : Colors.black45, 10,
+      _text(c, _fmtHms(t), Offset(x, plot.bottom + 3), major ? pal.pace : pal.muted, 10,
           center: true, bold: major);
     }
 
@@ -787,7 +898,7 @@ class _ChartPainter extends CustomPainter {
       final x = xT(t);
       final whole = (km - km.round()).abs() < 1e-6;
       _text(c, '${km.toStringAsFixed(ds < 0.1 ? 2 : (whole ? 0 : 1)).replaceAll('.', ',')} км',
-          Offset(x, plot.bottom + 18), whole ? const Color(0xFF1565C0) : Colors.black54, 9,
+          Offset(x, plot.bottom + 18), whole ? pal.pace : pal.muted, 10,
           center: true, bold: whole);
     }
   }
@@ -827,13 +938,20 @@ class _ChartPainter extends CustomPainter {
     tp.paint(c, Offset(dx, dy));
   }
 
-  void _tag(Canvas c, String s, Offset o, Color fg, Color bg, {bool center = false}) {
-    final tp = _tp(s, fg, 9.5, true);
+  void _tag(Canvas c, String s, Offset o, Color fg, Color bg,
+      {bool center = false, bool strong = false}) {
+    final tp = _tp(s, fg, strong ? 10.5 : 9.5, true);
     final w = tp.width + 6, h = tp.height + 2;
-    final x = center ? o.dx - w / 2 : o.dx;
+    var x = center ? o.dx - w / 2 : o.dx;
+    // keep the whole tag inside the plot
+    x = x.clamp(plot.left + 1, math.max(plot.left + 1, plot.right - w - 1)).toDouble();
     final r = RRect.fromRectAndRadius(Rect.fromLTWH(x, o.dy, w, h), const Radius.circular(3));
     c.drawRRect(r, _fill..color = bg.withOpacity(0.9));
-    c.drawRRect(r, _stroke..color = fg);
+    c.drawRRect(
+        r,
+        _stroke
+          ..color = fg
+          ..strokeWidth = strong ? 1.6 : 0.8);
     tp.paint(c, Offset(x + 3, o.dy + 1));
   }
 
@@ -844,7 +962,10 @@ class _ChartPainter extends CustomPainter {
       old.pps != pps ||
       old.cursorT != cursorT ||
       old.zones != zones ||
-      old.showCadence != showCadence;
+      old.showCadence != showCadence ||
+      old.pal != pal ||
+      old.selection != selection ||
+      old.excluded != excluded;
 }
 
 String _fmtHms(double s) {

@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'screens/viewer_screen.dart';
+import 'services/settings_store.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
@@ -11,23 +12,36 @@ void main() {
     DeviceOrientation.landscapeLeft,
     DeviceOrientation.landscapeRight,
   ]);
-  runApp(const WorkoutApp());
+  await SettingsStore.loadDark();
+  runApp(const RunkeeApp());
 }
 
-class WorkoutApp extends StatelessWidget {
-  const WorkoutApp({super.key});
+class RunkeeApp extends StatelessWidget {
+  const RunkeeApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Workout Viewer',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFC0392B)),
-        useMaterial3: true,
-        appBarTheme: const AppBarTheme(centerTitle: false),
+    const seed = Color(0xFF1565C0);
+    return ValueListenableBuilder<bool>(
+      valueListenable: SettingsStore.darkMode,
+      builder: (_, dark, __) => MaterialApp(
+        title: 'RUNKEE',
+        debugShowCheckedModeBanner: false,
+        themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(seedColor: seed),
+          useMaterial3: true,
+          appBarTheme: const AppBarTheme(centerTitle: false),
+        ),
+        darkTheme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.dark)
+              .copyWith(surface: const Color(0xFF3D3D3D)),
+          scaffoldBackgroundColor: const Color(0xFF333333),
+          useMaterial3: true,
+          appBarTheme: const AppBarTheme(centerTitle: false),
+        ),
+        home: const ViewerScreen(),
       ),
-      home: const ViewerScreen(),
     );
   }
 }

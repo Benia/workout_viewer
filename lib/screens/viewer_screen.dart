@@ -1,10 +1,14 @@
+import 'dart:io';
 import 'dart:isolate';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../models/hr_zones.dart';
+import '../models/palette.dart';
 import '../models/workout_point.dart';
 import '../services/series_processor.dart';
 import '../services/settings_store.dart';
@@ -26,6 +30,8 @@ Future<_Loaded> _loadInIsolate(String path) => Isolate.run(() async {
       return _Loaded(d, SeriesProcessor.process(d));
     });
 
+const _imageExts = ['.png', '.jpg', '.jpeg', '.webp'];
+
 class ViewerScreen extends StatefulWidget {
   const ViewerScreen({super.key});
 
@@ -34,6 +40,8 @@ class ViewerScreen extends StatefulWidget {
 }
 
 class _ViewerScreenState extends State<ViewerScreen> {
+  static const _channel = MethodChannel('runkee/open');
+
   final _chartKey = GlobalKey<WorkoutChartState>();
   final _viewport = ValueNotifier<ViewRange>(const ViewRange(0, 1));
 
@@ -46,13 +54,30 @@ class _ViewerScreenState extends State<ViewerScreen> {
   int _fitToken = 0;
   double? _cursorT;
   int? _selLap;
+  ViewRange? _sel;
+  Set<int> _excluded = {};
+  List<RecentItem> _recent = [];
   String? _error;
   bool _loading = false;
+
+  Palette get _pal => Palette.of(Theme.of(context).brightness == Brightness.dark);
 
   @override
   void initState() {
     super.initState();
     _loadSettings();
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'openFile' && call.arguments is String) {
+        _openPath(call.arguments as String);
+      }
+      return null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        final path = await _channel.invokeMethod<String>('getInitialFile');
+        if (path != null) _openPath(path);
+      } catch (_) {}
+    });
   }
 
   @override
@@ -64,36 +89,51 @@ class _ViewerScreenState extends State<ViewerScreen> {
   Future<void> _loadSettings() async {
     final z = await SettingsStore.loadZones();
     final sat = await SettingsStore.loadSatellite();
+    final rec = await SettingsStore.loadRecent();
     if (!mounted) return;
     setState(() {
       _zones = z;
       _satellite = sat;
+      _recent = rec.where((r) => File(r.path).existsSync()).toList();
     });
   }
+
+  // ---- opening files -------------------------------------------------------
 
   Future<void> _openFile() async {
     setState(() => _error = null);
     final res = await FilePicker.platform.pickFiles(type: FileType.any, withData: false);
     final path = res?.files.single.path;
-    if (path == null) return;
-    final ext = p.extension(path).toLowerCase();
+    if (path != null) _openPath(path);
+  }
+
+  Future<void> _openPath(String path, {bool remember = true}) async {
     if (!mounted) return;
-    if (ext == '.png' || ext == '.jpg' || ext == '.jpeg' || ext == '.webp') {
+    final ext = p.extension(path).toLowerCase();
+    if (_imageExts.contains(ext)) {
       Navigator.push(context, MaterialPageRoute(builder: (_) => ImageScreen(path: path)));
       return;
     }
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final r = await _loadInIsolate(path);
+      final key = _keyOf(r.data);
+      final saved = await SettingsStore.loadExcluded(key);
       if (!mounted) return;
       setState(() {
         _data = r.data;
         _series = r.series;
         _cursorT = null;
         _selLap = null;
+        _sel = null;
         _mapOpen = false;
+        _excluded = saved ?? _guessNonWorking(r.series);
         _loading = false;
       });
+      if (remember) _remember(path, r.data, r.series);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -102,6 +142,60 @@ class _ViewerScreenState extends State<ViewerScreen> {
       });
     }
   }
+
+  String _keyOf(WorkoutData d) =>
+      d.startTime?.millisecondsSinceEpoch.toString() ?? d.sourceName;
+
+  /// Walking laps (start, way home) are marked non-working by default.
+  Set<int> _guessNonWorking(ProcessedSeries s) {
+    final out = <int>{};
+    for (final l in s.laps) {
+      final pace = l.pace;
+      final walk = pace == null || pace > 9.5;
+      final noRunCad = l.avgCad == null || l.avgCad! < 140;
+      if (walk && noRunCad) out.add(l.index);
+    }
+    return out;
+  }
+
+  Future<void> _remember(String path, WorkoutData d, ProcessedSeries s) async {
+    try {
+      final key = _keyOf(d);
+      final dir = Directory(p.join((await getApplicationDocumentsDirectory()).path, 'recent'));
+      await dir.create(recursive: true);
+      var keep = path;
+      if (!p.isWithin(dir.path, path)) {
+        keep = p.join(dir.path, '${DateTime.now().millisecondsSinceEpoch}_${p.basename(path)}');
+        await File(path).copy(keep);
+      }
+      final list = await SettingsStore.loadRecent();
+      for (final old in list.where((e) => e.key == key && e.path != keep)) {
+        try {
+          await File(old.path).delete();
+        } catch (_) {}
+      }
+      list.removeWhere((e) => e.key == key);
+      list.insert(
+          0,
+          RecentItem(
+            path: keep,
+            key: key,
+            title: _titleOf(d),
+            info: '${(d.totalDistanceM / 1000).toStringAsFixed(2).replaceAll('.', ',')} км · '
+                '${fmtHms(d.durationSec)} · ${s.laps.length} кр.',
+          ));
+      while (list.length > 20) {
+        final x = list.removeLast();
+        try {
+          await File(x.path).delete();
+        } catch (_) {}
+      }
+      await SettingsStore.saveRecent(list);
+      if (mounted) setState(() => _recent = list);
+    } catch (_) {}
+  }
+
+  // ---- interactions --------------------------------------------------------
 
   Future<void> _editZones() async {
     final r = await Navigator.push<HrZones>(
@@ -144,6 +238,23 @@ class _ViewerScreenState extends State<ViewerScreen> {
     }
   }
 
+  void _onSelect(ViewRange? r) {
+    final wasNull = _sel == null;
+    setState(() {
+      _sel = r;
+      if (r == null || wasNull) _fitToken++;
+    });
+  }
+
+  Future<void> _toggleLap(LapStats l) async {
+    final d = _data;
+    if (d == null) return;
+    final next = Set<int>.from(_excluded);
+    if (!next.remove(l.index)) next.add(l.index);
+    setState(() => _excluded = next);
+    await SettingsStore.saveExcluded(_keyOf(d), next);
+  }
+
   void _showLaps() {
     final s = _series;
     if (s == null) return;
@@ -153,29 +264,60 @@ class _ViewerScreenState extends State<ViewerScreen> {
       isScrollControlled: true,
       showDragHandle: true,
       useSafeArea: true,
+      backgroundColor: _pal.surface,
       constraints: BoxConstraints(maxHeight: h, minHeight: h, maxWidth: double.infinity),
-      builder: (_) => LapsTable(
-        series: s,
-        zones: _zones,
-        selected: _selLap,
-        onLap: (l) {
-          Navigator.pop(context);
-          _chartKey.currentState?.showRange(l.startSec, l.endSec);
-          setState(() {
-            _selLap = l.index;
-            _cursorT = l.startSec;
-            if (_data?.hasGps ?? false) _mapOpen = true;
-          });
-          // re-fit after the chart has published its new viewport
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) setState(() => _fitToken++);
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => LapsTable(
+          series: s,
+          zones: _zones,
+          pal: _pal,
+          selected: _selLap,
+          excluded: _excluded,
+          onToggle: (l) async {
+            await _toggleLap(l);
+            setSheet(() {});
+          },
+          onLap: (l) {
+            Navigator.pop(ctx);
+            _chartKey.currentState?.showRange(l.startSec, l.endSec);
+            setState(() {
+              _selLap = l.index;
+              _cursorT = l.startSec;
+              _sel = null;
+              if (_data?.hasGps ?? false) _mapOpen = true;
             });
-          });
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) setState(() => _fitToken++);
+              });
+            });
+          },
+        ),
+      ),
+    );
+  }
+
+  void _showRecent() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      backgroundColor: _pal.surface,
+      constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.8, maxWidth: double.infinity),
+      builder: (ctx) => _RecentList(
+        items: _recent,
+        pal: _pal,
+        onOpen: (r) {
+          Navigator.pop(ctx);
+          _openPath(r.path, remember: true);
         },
       ),
     );
   }
+
+  // ---- title -----------------------------------------------------------------
 
   static const _wd = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
   static const _mon = [
@@ -183,9 +325,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'
   ];
 
-  String _title() {
-    final d = _data;
-    if (d == null) return 'Workout Viewer';
+  static String _titleOf(WorkoutData d) {
     final st = d.startTime?.toLocal();
     if (st == null) return d.sourceName;
     final en = d.points.last.timestamp?.toLocal() ?? st;
@@ -195,25 +335,31 @@ class _ViewerScreenState extends State<ViewerScreen> {
         '${hm(st)}-${hm(en)}';
   }
 
+  // ---- build -------------------------------------------------------------------
+
   @override
   Widget build(BuildContext context) {
     final s = _series;
+    final pal = _pal;
+    final dark = pal.dark;
     return Scaffold(
-      backgroundColor: const Color(0xFFE8E6E3),
+      backgroundColor: pal.bg,
       appBar: AppBar(
         toolbarHeight: 46,
+        backgroundColor: pal.appBar,
+        surfaceTintColor: Colors.transparent,
+        titleSpacing: 12,
         title: FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
-          child: Text(_title(),
-              style: const TextStyle(
-                  fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0D2A5C))),
+          child: Text(_data == null ? 'RUNKEE' : _titleOf(_data!),
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.title)),
         ),
         actions: [
           if (s != null)
             IconButton(
               tooltip: 'Круги',
-              icon: const Icon(Icons.table_rows_outlined),
+              icon: Icon(Icons.table_rows_outlined, color: pal.title),
               onPressed: _showLaps,
             ),
           IconButton(
@@ -223,20 +369,43 @@ class _ViewerScreenState extends State<ViewerScreen> {
           ),
           IconButton(
             tooltip: 'Открыть файл',
-            icon: const Icon(Icons.folder_open),
+            icon: Icon(Icons.folder_open, color: pal.title),
             onPressed: _openFile,
+          ),
+          PopupMenuButton<int>(
+            icon: Icon(Icons.more_vert, color: pal.title),
+            onSelected: (v) {
+              if (v == 1) _showRecent();
+              if (v == 2) SettingsStore.setDark(!dark);
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                  value: 1,
+                  child: ListTile(leading: Icon(Icons.history), title: Text('Последние'))),
+              PopupMenuItem(
+                  value: 2,
+                  child: ListTile(
+                      leading: Icon(dark ? Icons.light_mode : Icons.dark_mode),
+                      title: Text(dark ? 'Дневная тема' : 'Ночная тема'))),
+            ],
           ),
         ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : s == null
-              ? _Empty(onOpen: _openFile, error: _error)
-              : _body(context, s),
+              ? _Empty(
+                  onOpen: _openFile,
+                  error: _error,
+                  recent: _recent,
+                  pal: pal,
+                  onRecent: (r) => _openPath(r.path),
+                )
+              : _body(context, s, pal),
     );
   }
 
-  Widget _body(BuildContext context, ProcessedSeries s) {
+  Widget _body(BuildContext context, ProcessedSeries s, Palette pal) {
     final landscape = MediaQuery.of(context).orientation == Orientation.landscape;
 
     final chart = WorkoutChart(
@@ -248,28 +417,36 @@ class _ViewerScreenState extends State<ViewerScreen> {
       onTapTime: _onTapTime,
       onDoubleTapTime: _onDoubleTapTime,
       viewport: _viewport,
+      palette: pal,
+      selection: _sel,
+      onSelect: _onSelect,
+      excluded: _excluded,
     );
 
     Widget main = chart;
     if (_mapOpen) {
       final map = ValueListenableBuilder<ViewRange>(
         valueListenable: _viewport,
-        builder: (_, vr, __) => TrackMap(
-          series: s,
-          segT0: vr.t0,
-          segT1: vr.t1,
-          cursorT: _cursorT,
-          fitToken: _fitToken,
-          satellite: _satellite,
-          title: 'Участок ${fmtHms(vr.t0.clamp(s.tMin, s.tMax).toDouble())}–'
-              '${fmtHms(vr.t1.clamp(s.tMin, s.tMax).toDouble())}',
-          onClose: () => setState(() => _mapOpen = false),
-          onPickTime: _onPickTime,
-          onToggleSatellite: () {
-            setState(() => _satellite = !_satellite);
-            SettingsStore.saveSatellite(_satellite);
-          },
-        ),
+        builder: (_, vr, __) {
+          final seg = _sel ?? vr;
+          final a = seg.t0.clamp(s.tMin, s.tMax).toDouble();
+          final b = seg.t1.clamp(s.tMin, s.tMax).toDouble();
+          return TrackMap(
+            series: s,
+            segT0: a,
+            segT1: b,
+            cursorT: _cursorT,
+            fitToken: _fitToken,
+            satellite: _satellite,
+            title: '${_sel != null ? 'Выделено' : 'Участок'} ${fmtHms(a)}–${fmtHms(b)}',
+            onClose: () => setState(() => _mapOpen = false),
+            onPickTime: _onPickTime,
+            onToggleSatellite: () {
+              setState(() => _satellite = !_satellite);
+              SettingsStore.saveSatellite(_satellite);
+            },
+          );
+        },
       );
       main = landscape
           ? Row(children: [
@@ -286,10 +463,19 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
     return Column(
       children: [
-        _Readout(series: s, t: _cursorT),
+        _Readout(series: s, t: _cursorT, pal: pal),
+        if (_sel != null)
+          _SelectionBar(
+            stats: s.rangeStats(_sel!.t0, _sel!.t1),
+            pal: pal,
+            onClose: () => _onSelect(null),
+          ),
         Expanded(child: main),
         _Controls(
           data: _data!,
+          series: s,
+          excluded: _excluded,
+          pal: pal,
           showCadence: _showCadence,
           cadenceAvailable: _data?.hasCadence ?? false,
           onCadence: (v) => setState(() => _showCadence = v),
@@ -309,11 +495,23 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 }
 
+// ---------------------------------------------------------------------------
+
+Widget _item(String v, Color c, Palette pal, [String? unit]) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      child: Text.rich(TextSpan(children: [
+        TextSpan(text: v, style: TextStyle(color: c, fontWeight: FontWeight.w800)),
+        if (unit != null)
+          TextSpan(text: ' $unit', style: TextStyle(color: pal.muted, fontSize: 10)),
+      ])),
+    );
+
 /// Values under the cursor.
 class _Readout extends StatelessWidget {
   final ProcessedSeries series;
   final double? t;
-  const _Readout({required this.series, this.t});
+  final Palette pal;
+  const _Readout({required this.series, required this.pal, this.t});
 
   @override
   Widget build(BuildContext context) {
@@ -321,42 +519,35 @@ class _Readout extends StatelessWidget {
     if (tt == null) {
       return Container(
         height: 30,
-        color: Colors.white,
+        color: pal.surface,
         alignment: Alignment.center,
-        child: const Text(
-          'Прокрутка — пальцем, зум — щипком, двойное нажатие — карта',
-          style: TextStyle(fontSize: 11.5, color: Colors.black54),
+        child: Text(
+          'Нажатие — курсор, двойное — карта, долгое + протяжка — участок',
+          style: TextStyle(fontSize: 11.5, color: pal.muted),
           overflow: TextOverflow.ellipsis,
         ),
       );
     }
     final i = series.indexNearTime(tt);
     final lap = series.lapAt(tt);
-    Widget item(String v, Color c, [String? unit]) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 5),
-          child: Text.rich(TextSpan(children: [
-            TextSpan(text: v, style: TextStyle(color: c, fontWeight: FontWeight.w800)),
-            if (unit != null)
-              TextSpan(text: ' $unit', style: const TextStyle(color: Colors.black45, fontSize: 10)),
-          ])),
-        );
     final hr = series.hr[i];
     final pace = series.paceMin[i];
     final cad = series.cad[i];
     return Container(
       height: 30,
-      color: Colors.white,
+      color: pal.surface,
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
-            if (lap != null) item('К${lap.index}', Colors.black87),
-            item(fmtHms(tt), Colors.black87),
-            item((series.dist[i] / 1000).toStringAsFixed(2).replaceAll('.', ','), Colors.black87, 'км'),
-            item(hr.isNaN ? '–' : '${hr.round()}', const Color(0xFFC62828), 'уд'),
-            item(fmtPace(pace), const Color(0xFF1565C0), '/км'),
-            if (!cad.isNaN) item('${cad.round()}', const Color(0xFF2E7D32), 'шаг'),
-            item('${series.ele[i].round()}', const Color(0xFF8D6E4F), 'м'),
+            if (lap != null) _item('К${lap.index}', pal.text, pal),
+            _item(fmtHms(tt), pal.text, pal),
+            _item((series.dist[i] / 1000).toStringAsFixed(2).replaceAll('.', ','), pal.text, pal,
+                'км'),
+            _item(hr.isNaN ? '–' : '${hr.round()}', pal.hr, pal, 'уд'),
+            _item(fmtPace(pace), pal.pace, pal, '/км'),
+            if (!cad.isNaN) _item('${cad.round()}', pal.cad, pal, 'шаг'),
+            _item('${series.ele[i].round()}', pal.ele, pal, 'м'),
           ],
         ),
       ),
@@ -364,8 +555,55 @@ class _Readout extends StatelessWidget {
   }
 }
 
+/// Figures of the long-press selection.
+class _SelectionBar extends StatelessWidget {
+  final LapStats stats;
+  final Palette pal;
+  final VoidCallback onClose;
+  const _SelectionBar({required this.stats, required this.pal, required this.onClose});
+
+  @override
+  Widget build(BuildContext context) {
+    final l = stats;
+    return Container(
+      height: 32,
+      color: pal.selection.withOpacity(0.35),
+      child: Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                const SizedBox(width: 4),
+                Icon(Icons.straighten, size: 16, color: pal.pace),
+                _item(fmtHms(l.timeSec), pal.text, pal),
+                _item((l.distanceM / 1000).toStringAsFixed(2).replaceAll('.', ','), pal.text, pal,
+                    'км'),
+                _item(l.pace == null ? '–' : fmtPace(l.pace!), pal.pace, pal, '/км'),
+                _item(l.avgHr?.round().toString() ?? '–', pal.hr, pal, 'ср'),
+                _item(l.maxHr?.round().toString() ?? '–', pal.hr, pal, 'макс'),
+                if (l.avgCad != null) _item('${l.avgCad!.round()}', pal.cad, pal, 'шаг'),
+                _item('↑${l.ascentM?.round() ?? 0} ↓${l.descentM?.round() ?? 0}', pal.ele, pal,
+                    'м'),
+              ]),
+            ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.close, size: 20, color: pal.text),
+            onPressed: onClose,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _Controls extends StatelessWidget {
   final WorkoutData data;
+  final ProcessedSeries series;
+  final Set<int> excluded;
+  final Palette pal;
   final bool showCadence;
   final bool cadenceAvailable;
   final ValueChanged<bool> onCadence;
@@ -374,6 +612,9 @@ class _Controls extends StatelessWidget {
 
   const _Controls({
     required this.data,
+    required this.series,
+    required this.excluded,
+    required this.pal,
     required this.showCadence,
     required this.cadenceAvailable,
     required this.onCadence,
@@ -386,17 +627,29 @@ class _Controls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final km = (data.totalDistanceM / 1000).toStringAsFixed(2).replaceAll('.', ',');
-    final dur = fmtHms(data.durationSec);
+    // working laps only (non-working laps such as the walk home are left out)
+    var km = 0.0, sec = 0.0;
+    if (series.laps.isNotEmpty) {
+      for (final l in series.laps) {
+        if (excluded.contains(l.index)) continue;
+        km += l.distanceM / 1000;
+        sec += l.timeSec;
+      }
+    } else {
+      km = data.totalDistanceM / 1000;
+      sec = data.durationSec;
+    }
+    final label = '${excluded.isNotEmpty ? 'раб. ' : ''}'
+        '${km.toStringAsFixed(2).replaceAll('.', ',')} км · ${fmtHms(sec)}';
     Widget b(IconData i, String tip, VoidCallback? f) => IconButton(
           tooltip: tip,
           visualDensity: VisualDensity.compact,
-          icon: Icon(i, size: 22),
+          icon: Icon(i, size: 22, color: f == null ? pal.muted : pal.text),
           onPressed: f,
         );
     return Material(
       elevation: 4,
-      color: Colors.white,
+      color: pal.surface,
       child: SafeArea(
         top: false,
         child: SizedBox(
@@ -405,9 +658,12 @@ class _Controls extends StatelessWidget {
             children: [
               const SizedBox(width: 8),
               Expanded(
-                child: Text('$km км · $dur',
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                    overflow: TextOverflow.ellipsis),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(label,
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: pal.text)),
+                ),
               ),
               b(Icons.zoom_out, 'Отдалить', onZoomOut),
               b(Icons.filter_center_focus, 'Обычный масштаб (10 с = 20 px)', onReset),
@@ -425,40 +681,101 @@ class _Controls extends StatelessWidget {
   }
 }
 
-class _Empty extends StatelessWidget {
-  final VoidCallback onOpen;
-  final String? error;
-  const _Empty({required this.onOpen, this.error});
+class _RecentList extends StatelessWidget {
+  final List<RecentItem> items;
+  final Palette pal;
+  final ValueChanged<RecentItem> onOpen;
+  const _RecentList({required this.items, required this.pal, required this.onOpen});
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
+    if (items.isEmpty) {
+      return Padding(
         padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.timeline, size: 64, color: Colors.black38),
-            const SizedBox(height: 12),
-            const Text(
-              'Открой FIT с часов (или GPX / CSV, можно в ZIP).\n'
-              'Готовые PNG тоже открываются — с прокруткой и зумом.',
-              textAlign: TextAlign.center,
-            ),
-            if (error != null) ...[
-              const SizedBox(height: 12),
-              Text(error!,
-                  style: const TextStyle(color: Colors.redAccent), textAlign: TextAlign.center),
-            ],
-            const SizedBox(height: 20),
-            FilledButton.icon(
-              onPressed: onOpen,
-              icon: const Icon(Icons.folder_open),
-              label: const Text('Открыть файл'),
-            ),
-          ],
+        child: Text('Пока пусто', style: TextStyle(color: pal.muted)),
+      );
+    }
+    return ListView.separated(
+      shrinkWrap: true,
+      itemCount: items.length,
+      separatorBuilder: (_, __) => Divider(height: 1, color: pal.muted.withOpacity(0.25)),
+      itemBuilder: (_, k) {
+        final r = items[k];
+        return ListTile(
+          leading: Icon(Icons.directions_run, color: pal.pace),
+          title: Text(r.title,
+              style: TextStyle(fontWeight: FontWeight.w700, color: pal.title, fontSize: 15)),
+          subtitle: Text(r.info, style: TextStyle(color: pal.muted)),
+          onTap: () => onOpen(r),
+        );
+      },
+    );
+  }
+}
+
+class _Empty extends StatelessWidget {
+  final VoidCallback onOpen;
+  final String? error;
+  final List<RecentItem> recent;
+  final Palette pal;
+  final ValueChanged<RecentItem> onRecent;
+  const _Empty({
+    required this.onOpen,
+    required this.recent,
+    required this.pal,
+    required this.onRecent,
+    this.error,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final head = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const SizedBox(height: 24),
+        Icon(Icons.timeline, size: 56, color: pal.muted),
+        const SizedBox(height: 10),
+        Text(
+          'Открой FIT с часов (или GPX / CSV, можно в ZIP).\n'
+          'Можно и через «Поделиться» / «Открыть с помощью» → RUNKEE.\n'
+          'Готовые PNG тоже открываются.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: pal.text),
         ),
-      ),
+        if (error != null) ...[
+          const SizedBox(height: 10),
+          Text(error!, style: const TextStyle(color: Colors.redAccent), textAlign: TextAlign.center),
+        ],
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          onPressed: onOpen,
+          icon: const Icon(Icons.folder_open),
+          label: const Text('Открыть файл'),
+        ),
+        const SizedBox(height: 16),
+        if (recent.isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: Text('Последние',
+                  style: TextStyle(fontWeight: FontWeight.w800, color: pal.title, fontSize: 15)),
+            ),
+          ),
+      ],
+    );
+    return ListView(
+      children: [
+        head,
+        for (final r in recent)
+          ListTile(
+            leading: Icon(Icons.directions_run, color: pal.pace),
+            title: Text(r.title,
+                style: TextStyle(fontWeight: FontWeight.w700, color: pal.title, fontSize: 15)),
+            subtitle: Text(r.info, style: TextStyle(color: pal.muted)),
+            onTap: () => onRecent(r),
+          ),
+      ],
     );
   }
 }

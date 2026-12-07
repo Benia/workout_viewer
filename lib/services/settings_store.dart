@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/hr_zones.dart';
@@ -44,4 +45,66 @@ class SettingsStore {
     final p = await SharedPreferences.getInstance();
     await p.setBool(_kSat, v);
   }
+
+  // ---- night theme ------------------------------------------------------
+  static final darkMode = ValueNotifier<bool>(false);
+
+  static Future<void> loadDark() async {
+    final p = await SharedPreferences.getInstance();
+    darkMode.value = p.getBool('dark') ?? false;
+  }
+
+  static Future<void> setDark(bool v) async {
+    darkMode.value = v;
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('dark', v);
+  }
+
+  // ---- non-working laps per workout -------------------------------------
+  static Future<Set<int>?> loadExcluded(String key) async {
+    final p = await SharedPreferences.getInstance();
+    final l = p.getStringList('excl_$key');
+    if (l == null) return null;
+    return l.map(int.parse).toSet();
+  }
+
+  static Future<void> saveExcluded(String key, Set<int> v) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList('excl_$key', v.map((e) => '$e').toList());
+  }
+
+  // ---- recent workouts --------------------------------------------------
+  static Future<List<RecentItem>> loadRecent() async {
+    final p = await SharedPreferences.getInstance();
+    final s = p.getString('recent');
+    if (s == null) return [];
+    try {
+      return (jsonDecode(s) as List)
+          .map((e) => RecentItem.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> saveRecent(List<RecentItem> l) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('recent', jsonEncode(l.map((e) => e.toJson()).toList()));
+  }
+}
+
+class RecentItem {
+  final String path;
+  final String title;
+  final String info;
+  final String key;
+  const RecentItem({required this.path, required this.title, required this.info, required this.key});
+
+  Map<String, String> toJson() => {'path': path, 'title': title, 'info': info, 'key': key};
+  factory RecentItem.fromJson(Map<String, dynamic> j) => RecentItem(
+        path: j['path'] as String,
+        title: j['title'] as String? ?? '',
+        info: j['info'] as String? ?? '',
+        key: j['key'] as String? ?? '',
+      );
 }

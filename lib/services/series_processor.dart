@@ -44,8 +44,13 @@ class ProcessedSeries {
   final List<double?> power;
   final List<double?> lat;
   final List<double?> lon;
+  final List<double> hrRaw; // NaN where missing
+  final List<double> cadRaw;
   final List<LapStats> laps;
   final bool lapsFromDevice;
+  /// Local extrema: +(i+1) = peak, -(i+1) = trough.
+  final List<int> hrExt;
+  final List<int> paceExt;
 
   ProcessedSeries({
     required this.t,
@@ -57,9 +62,56 @@ class ProcessedSeries {
     required this.power,
     required this.lat,
     required this.lon,
+    required this.hrRaw,
+    required this.cadRaw,
     required this.laps,
     required this.lapsFromDevice,
+    required this.hrExt,
+    required this.paceExt,
   });
+
+  /// Figures for any time range [a, b).
+  LapStats rangeStats(double a, double b, {int index = 0, Lap? device}) {
+    final n = t.length;
+    final i0 = math.min(n - 1, lowerBound(a));
+    final i1 = math.max(i0, lowerBound(b) - 1);
+    double hs = 0, hw = 0, hmax = 0, cs = 0, cw = 0, up = 0, down = 0;
+    for (var i = i0; i <= i1 && i < n; i++) {
+      final dt = i + 1 < n ? math.min(5.0, t[i + 1] - t[i]) : 1.0;
+      final h = hrRaw[i];
+      if (!h.isNaN && h > 0) {
+        hs += h * dt;
+        hw += dt;
+        if (h > hmax) hmax = h;
+      }
+      final c = cadRaw[i];
+      if (!c.isNaN && c > 20) {
+        cs += c * dt;
+        cw += dt;
+      }
+      if (i > i0) {
+        final de = ele[i] - ele[i - 1];
+        if (de > 0) {
+          up += de;
+        } else {
+          down -= de;
+        }
+      }
+    }
+    final dM = dist[math.min(i1 + 1, n - 1)] - dist[i0];
+    return LapStats(
+      index: index,
+      startSec: a,
+      endSec: b,
+      distanceM: device?.distanceM ?? dM,
+      timeSec: device?.timerSec ?? (t[math.min(i1 + 1, n - 1)] - t[i0]),
+      avgHr: hw > 0 ? hs / hw : null,
+      maxHr: hmax > 0 ? hmax : null,
+      avgCad: cw > 0 ? cs / cw : null,
+      ascentM: device?.ascentM ?? up,
+      descentM: device?.descentM ?? down,
+    );
+  }
 
   int get length => t.length;
   double get tMin => t.isEmpty ? 0 : t.first;
@@ -180,52 +232,10 @@ class SeriesProcessor {
     final lapsFromDevice = data.laps.isNotEmpty;
     final ranges = lapsFromDevice ? _contiguous(data.laps, t) : _kmSplits(t, dist);
 
-    final laps = <LapStats>[];
-    for (var k = 0; k < ranges.length; k++) {
-      final r = ranges[k];
-      final i0 = _lower(t, r.startSec);
-      final i1 = math.max(i0, _lower(t, r.endSec) - 1);
-      if (i0 >= n) continue;
-      double hs = 0, hw = 0, hmax = 0, cs = 0, cw = 0;
-      double up = 0, down = 0;
-      for (var i = i0; i <= i1 && i < n; i++) {
-        final dt = i + 1 < n ? math.min(5.0, t[i + 1] - t[i]) : 1.0;
-        final h = pts[i].hr;
-        if (h != null && h > 0) {
-          hs += h * dt;
-          hw += dt;
-          if (h > hmax) hmax = h;
-        }
-        final c = pts[i].cadenceSpm;
-        if (c != null && c > 20) {
-          cs += c * dt;
-          cw += dt;
-        }
-        if (i > i0) {
-          final de = ele[i] - ele[i - 1];
-          if (de > 0) {
-            up += de;
-          } else {
-            down -= de;
-          }
-        }
-      }
-      final distM = r.distanceM ?? (dist[math.min(i1, n - 1)] - dist[i0]);
-      laps.add(LapStats(
-        index: laps.length + 1,
-        startSec: r.startSec,
-        endSec: r.endSec,
-        distanceM: distM,
-        timeSec: r.timerSec ?? (r.endSec - r.startSec),
-        avgHr: hw > 0 ? hs / hw : null,
-        maxHr: hmax > 0 ? hmax : null,
-        avgCad: cw > 0 ? cs / cw : null,
-        ascentM: r.ascentM ?? up,
-        descentM: r.descentM ?? down,
-      ));
-    }
+    final hrRaw = pts.map((p) => p.hr ?? double.nan).toList();
+    final cadRaw = pts.map((p) => p.cadenceSpm ?? double.nan).toList();
 
-    return ProcessedSeries(
+    final out = ProcessedSeries(
       t: t,
       hr: hr,
       paceMin: pace,
@@ -235,9 +245,52 @@ class SeriesProcessor {
       power: pts.map((p) => p.powerW).toList(),
       lat: pts.map((p) => p.lat).toList(),
       lon: pts.map((p) => p.lon).toList(),
-      laps: laps,
+      hrRaw: hrRaw,
+      cadRaw: cadRaw,
+      laps: <LapStats>[],
       lapsFromDevice: lapsFromDevice,
+      hrExt: extrema(hr, t, win: 25, prom: 5),
+      paceExt: extrema(pace, t, win: 25, prom: 0.4),
     );
+    for (var k = 0; k < ranges.length; k++) {
+      final r = ranges[k];
+      if (_lower(t, r.startSec) >= n) continue;
+      out.laps.add(out.rangeStats(r.startSec, r.endSec,
+          index: out.laps.length + 1, device: lapsFromDevice ? r : null));
+    }
+    return out;
+  }
+
+  /// Signed indices of local extrema: the point is the strict max (min) within
+  /// ±[win] seconds and stands out from that window by at least [prom].
+  static List<int> extrema(List<double> v, List<double> t,
+      {required double win, required double prom}) {
+    final n = v.length;
+    final out = <int>[];
+    var a = 0, b = 0;
+    for (var i = 0; i < n; i++) {
+      final x = v[i];
+      while (t[a] < t[i] - win) {
+        a++;
+      }
+      while (b + 1 < n && t[b + 1] <= t[i] + win) {
+        b++;
+      }
+      if (x.isNaN) continue;
+      var isMax = true, isMin = true;
+      var lo = x, hi = x;
+      for (var j = a; j <= b; j++) {
+        final y = v[j];
+        if (y.isNaN || j == i) continue;
+        if (j < i ? y >= x : y > x) isMax = false;
+        if (j < i ? y <= x : y < x) isMin = false;
+        if (y < lo) lo = y;
+        if (y > hi) hi = y;
+      }
+      if (isMax && x - lo >= prom) out.add(i + 1);
+      if (isMin && hi - x >= prom) out.add(-(i + 1));
+    }
+    return out;
   }
 
   static int _lower(List<double> t, double time) {

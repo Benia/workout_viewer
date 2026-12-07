@@ -1,105 +1,138 @@
 import 'package:flutter/material.dart';
 
 import '../models/hr_zones.dart';
+import '../models/palette.dart';
 import '../services/series_processor.dart';
 import 'workout_chart.dart' show fmtHms, fmtPace;
 
-/// Lap table. Tap a row -> [onLap].
+/// Lap table filling the whole width.
+/// Tap a row -> [onLap]; long press -> toggle "non-working" ([onToggle]).
 class LapsTable extends StatelessWidget {
   final ProcessedSeries series;
   final HrZones zones;
+  final Palette pal;
   final int? selected;
+  final Set<int> excluded;
   final ValueChanged<LapStats> onLap;
+  final ValueChanged<LapStats> onToggle;
 
   const LapsTable({
     super.key,
     required this.series,
     required this.zones,
+    required this.pal,
     required this.onLap,
+    required this.onToggle,
+    required this.excluded,
     this.selected,
   });
 
+  static const _flex = [5, 8, 10, 8, 8, 8, 7, 6, 6];
+
   Color _zoneColor(double? hr) {
     if (hr == null) return Colors.transparent;
-    for (final b in zones.bands) {
-      if (hr >= b.low && hr < b.high) return b.color;
+    final b = zones.bands;
+    for (var k = 0; k < b.length; k++) {
+      if (hr >= b[k].low && hr < b[k].high) return pal.zones[k];
     }
-    return zones.bands.last.color;
+    return pal.zones.last;
   }
+
+  Widget _cell(int col, Widget child, {Alignment align = Alignment.centerRight}) => Expanded(
+        flex: _flex[col],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: Align(
+            alignment: align,
+            child: FittedBox(fit: BoxFit.scaleDown, child: child),
+          ),
+        ),
+      );
+
+  Widget _pill(double? hr, TextStyle st) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: _zoneColor(hr),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Text(hr?.round().toString() ?? '–',
+            style: st.copyWith(color: pal.hr, fontWeight: FontWeight.w800)),
+      );
 
   @override
   Widget build(BuildContext context) {
     final laps = series.laps;
-    if (laps.isEmpty) {
-      return const Center(child: Text('Нет кругов'));
-    }
-    const hs = TextStyle(fontSize: 12, fontWeight: FontWeight.w700);
-    const cs = TextStyle(fontSize: 13);
+    if (laps.isEmpty) return const Center(child: Text('Нет кругов'));
+    final hs = TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.text);
+    final cs = TextStyle(fontSize: 15, color: pal.text);
+    const heads = ['№', 'км', 'время', 'темп', 'ЧСС ср', 'макс', 'кад', '↑м', '↓м'];
+
     return Column(
-      mainAxisSize: MainAxisSize.min,
       children: [
-        if (!series.lapsFromDevice)
-          const Padding(
-            padding: EdgeInsets.all(6),
-            child: Text('В файле нет кругов — показаны отрезки по 1 км',
-                style: TextStyle(fontSize: 12, color: Colors.black54)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+          child: Text(
+            (series.lapsFromDevice ? '' : 'В файле нет кругов — отрезки по 1 км. ') +
+                'Долгое нажатие на строку — круг рабочий / не рабочий.',
+            style: TextStyle(fontSize: 12, color: pal.muted),
           ),
-        Flexible(
-          child: SingleChildScrollView(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DataTable(
-                showCheckboxColumn: false,
-                headingRowHeight: 32,
-                dataRowMinHeight: 34,
-                dataRowMaxHeight: 38,
-                columnSpacing: 14,
-                horizontalMargin: 10,
-                columns: const [
-                  DataColumn(label: Text('№', style: hs)),
-                  DataColumn(label: Text('км', style: hs), numeric: true),
-                  DataColumn(label: Text('время', style: hs), numeric: true),
-                  DataColumn(label: Text('темп', style: hs), numeric: true),
-                  DataColumn(label: Text('ЧСС ср', style: hs), numeric: true),
-                  DataColumn(label: Text('макс', style: hs), numeric: true),
-                  DataColumn(label: Text('кад', style: hs), numeric: true),
-                  DataColumn(label: Text('↑м', style: hs), numeric: true),
-                  DataColumn(label: Text('↓м', style: hs), numeric: true),
-                ],
-                rows: [
-                  for (final l in laps)
-                    DataRow(
-                      selected: selected == l.index,
-                      onSelectChanged: (_) => onLap(l),
-                      cells: [
-                        DataCell(Text('${l.index}', style: hs)),
-                        DataCell(Text(
-                            (l.distanceM / 1000).toStringAsFixed(2).replaceAll('.', ','),
-                            style: cs)),
-                        DataCell(Text(fmtHms(l.timeSec), style: cs)),
-                        DataCell(Text(l.pace == null ? '–' : fmtPace(l.pace!),
-                            style: cs.copyWith(
-                                color: const Color(0xFF1565C0), fontWeight: FontWeight.w600))),
-                        DataCell(Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: _zoneColor(l.avgHr),
-                            borderRadius: BorderRadius.circular(4),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(children: [
+            for (var k = 0; k < heads.length; k++)
+              _cell(k, Text(heads[k], style: hs),
+                  align: k == 0 ? Alignment.centerLeft : Alignment.centerRight),
+          ]),
+        ),
+        Divider(height: 10, color: pal.muted.withOpacity(0.4)),
+        Expanded(
+          child: ListView.separated(
+            itemCount: laps.length,
+            separatorBuilder: (_, __) => Divider(height: 1, color: pal.muted.withOpacity(0.25)),
+            itemBuilder: (_, k) {
+              final l = laps[k];
+              final off = excluded.contains(l.index);
+              final row = Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+                child: Row(children: [
+                  _cell(0, Text('${l.index}', style: hs), align: Alignment.centerLeft),
+                  _cell(1,
+                      Text((l.distanceM / 1000).toStringAsFixed(2).replaceAll('.', ','), style: cs)),
+                  _cell(2, Text(fmtHms(l.timeSec), style: cs)),
+                  _cell(
+                      3,
+                      Text(l.pace == null ? '–' : fmtPace(l.pace!),
+                          style: cs.copyWith(color: pal.pace, fontWeight: FontWeight.w700))),
+                  _cell(4, _pill(l.avgHr, cs)),
+                  _cell(5, _pill(l.maxHr, cs)),
+                  _cell(6, Text(l.avgCad?.round().toString() ?? '–',
+                      style: cs.copyWith(color: pal.cad))),
+                  _cell(7, Text(l.ascentM?.round().toString() ?? '–', style: cs)),
+                  _cell(8, Text(l.descentM?.round().toString() ?? '–', style: cs)),
+                ]),
+              );
+              return Material(
+                color: selected == l.index ? pal.selection : Colors.transparent,
+                child: InkWell(
+                  onTap: () => onLap(l),
+                  onLongPress: () => onToggle(l),
+                  child: off
+                      ? Stack(children: [
+                          Opacity(opacity: 0.35, child: row),
+                          Positioned.fill(
+                            child: Align(
+                              alignment: Alignment.center,
+                              child: Text('не рабочий',
+                                  style: TextStyle(
+                                      fontSize: 11, color: pal.muted, fontWeight: FontWeight.w700)),
+                            ),
                           ),
-                          child: Text(l.avgHr?.round().toString() ?? '–',
-                              style: cs.copyWith(
-                                  color: const Color(0xFFC62828), fontWeight: FontWeight.w700)),
-                        )),
-                        DataCell(Text(l.maxHr?.round().toString() ?? '–', style: cs)),
-                        DataCell(Text(l.avgCad?.round().toString() ?? '–',
-                            style: cs.copyWith(color: const Color(0xFF2E7D32)))),
-                        DataCell(Text(l.ascentM?.round().toString() ?? '–', style: cs)),
-                        DataCell(Text(l.descentM?.round().toString() ?? '–', style: cs)),
-                      ],
-                    ),
-                ],
-              ),
-            ),
+                        ])
+                      : row,
+                ),
+              );
+            },
           ),
         ),
       ],
