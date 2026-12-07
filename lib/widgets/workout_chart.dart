@@ -870,6 +870,23 @@ class _ChartPainter extends CustomPainter {
     return xs;
   }
 
+  void _cursor(Canvas c) {
+    final ct = cursorT;
+    if (ct == null || ct < t0 || ct > t1) return;
+    final x = xT(ct);
+    c.drawLine(Offset(x, plot.top), Offset(x, plot.bottom),
+        Paint()..color = pal.cursor..strokeWidth = 1.4);
+    final i = series.indexNearTime(ct);
+    void dot(double y, Color col) {
+      c.drawCircle(Offset(x, y), 5, Paint()..color = pal.tagBg);
+      c.drawCircle(Offset(x, y), 3.5, Paint()..color = col);
+    }
+
+    if (!series.hr[i].isNaN) dot(yHr(series.hr[i].clamp(hrLo, hrHi).toDouble()), hrColor);
+    if (series.paceMin[i].isFinite) dot(yPace(series.paceMin[i]), paceColor);
+    if (showCadence && !series.cad[i].isNaN) dot(yCad(series.cad[i]), cadColor);
+  }
+
   void _axes(Canvas c, Size size) {
     // HR ticks (left) or a thin strip when folded
     if (left > _L.collapsed) {
