@@ -6,6 +6,7 @@ class WorkoutPoint {
   final double? elevationM;
   final double? distanceM;
   final double? powerW;
+  final double? cadenceSpm; // steps per minute (both legs)
   final double? lat;
   final double? lon;
 
@@ -17,6 +18,7 @@ class WorkoutPoint {
     this.elevationM,
     this.distanceM,
     this.powerW,
+    this.cadenceSpm,
     this.lat,
     this.lon,
   });
@@ -29,22 +31,51 @@ class WorkoutPoint {
   }
 }
 
+/// Lap boundaries in elapsed seconds (from first record).
+class Lap {
+  final double startSec;
+  final double endSec;
+  final double? distanceM; // from device, if known
+  final double? timerSec; // moving/timer time from device, if known
+  final double? ascentM;
+  final double? descentM;
+
+  const Lap({
+    required this.startSec,
+    required this.endSec,
+    this.distanceM,
+    this.timerSec,
+    this.ascentM,
+    this.descentM,
+  });
+}
+
 class WorkoutData {
   final String sourceName;
+  final DateTime? startTime;
   final List<WorkoutPoint> points;
+  final List<Lap> laps;
 
-  const WorkoutData({required this.sourceName, required this.points});
+  const WorkoutData({
+    required this.sourceName,
+    required this.points,
+    this.startTime,
+    this.laps = const [],
+  });
 
   double get durationSec =>
       points.isEmpty ? 0 : points.last.elapsedSec - points.first.elapsedSec;
 
   double get totalDistanceM {
-    if (points.isEmpty) return 0;
-    final last = points.last.distanceM;
-    if (last != null) return last;
+    for (var i = points.length - 1; i >= 0; i--) {
+      final d = points[i].distanceM;
+      if (d != null) return d;
+    }
     return 0;
   }
 
   bool get hasGps => points.any((p) => p.lat != null && p.lon != null);
   bool get hasPower => points.any((p) => p.powerW != null && p.powerW! > 0);
+  bool get hasCadence =>
+      points.any((p) => p.cadenceSpm != null && p.cadenceSpm! > 0);
 }

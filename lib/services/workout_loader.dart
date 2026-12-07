@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
 import '../models/workout_point.dart';
+import 'fit_parser.dart';
 
 class WorkoutLoader {
   static Future<WorkoutData> load(String path) async {
@@ -14,12 +15,10 @@ class WorkoutLoader {
     if (ext == '.csv') return _loadCsv(path, name);
     if (ext == '.gpx') return _loadGpx(path, name);
     if (ext == '.fit') {
-      throw UnsupportedError(
-        'FIT: пока откройте через экспорт CSV/GPX, '
-        'или дождитесь встроенного FIT-парсера (в планах).',
-      );
+      final bytes = await File(path).readAsBytes();
+      return FitParser.parse(bytes, name);
     }
-    throw UnsupportedError('Формат $ext не поддерживается. CSV / GPX.');
+    throw UnsupportedError('Формат $ext не поддерживается. FIT / CSV / GPX / PNG.');
   }
 
   static double? _toDouble(String? s) {
@@ -48,6 +47,8 @@ class WorkoutLoader {
         .firstWhere((i) => i >= 0, orElse: () => -1);
     final iDi = idx('distance');
     final iPw = idx('power');
+    final iCad = [idx('cadence_spm'), idx('cadence')]
+        .firstWhere((i) => i >= 0, orElse: () => -1);
     final iLat = idx('position_lat');
     final iLon = idx('position_long');
 
@@ -78,6 +79,7 @@ class WorkoutLoader {
         elevationM: iEl >= 0 && iEl < parts.length ? _toDouble(parts[iEl]) : null,
         distanceM: iDi >= 0 && iDi < parts.length ? _toDouble(parts[iDi]) : null,
         powerW: iPw >= 0 && iPw < parts.length ? _toDouble(parts[iPw]) : null,
+        cadenceSpm: iCad >= 0 && iCad < parts.length ? _toDouble(parts[iCad]) : null,
         lat: iLat >= 0 && iLat < parts.length ? _toDouble(parts[iLat]) : null,
         lon: iLon >= 0 && iLon < parts.length ? _toDouble(parts[iLon]) : null,
       ));
@@ -100,6 +102,7 @@ class WorkoutLoader {
       double? ele;
       DateTime? ts;
       double? hr;
+      double? cad;
 
       for (final c in pt.childElements) {
         final tag = c.name.local;
@@ -108,6 +111,10 @@ class WorkoutLoader {
         if (tag == 'extensions') {
           for (final e in c.descendants.whereType<XmlElement>()) {
             if (e.name.local == 'hr') hr = double.tryParse(e.innerText);
+            if (e.name.local == 'cad') {
+              final v = double.tryParse(e.innerText);
+              if (v != null) cad = v < 120 ? v * 2 : v;
+            }
           }
         }
       }
@@ -138,6 +145,7 @@ class WorkoutLoader {
         speedMps: speed,
         elevationM: ele,
         distanceM: cumDist,
+        cadenceSpm: cad,
         lat: lat,
         lon: lon,
       ));

@@ -17,6 +17,7 @@ class _ZonesScreenState extends State<ZonesScreen> {
   late final TextEditingController z2;
   late final TextEditingController z3;
   late final TextEditingController z4;
+  late final TextEditingController mx;
 
   @override
   void initState() {
@@ -25,6 +26,7 @@ class _ZonesScreenState extends State<ZonesScreen> {
     z2 = TextEditingController(text: '${widget.initial.z2Max}');
     z3 = TextEditingController(text: '${widget.initial.z3Max}');
     z4 = TextEditingController(text: '${widget.initial.z4Max}');
+    mx = TextEditingController(text: '${widget.initial.hrMax}');
   }
 
   @override
@@ -33,15 +35,17 @@ class _ZonesScreenState extends State<ZonesScreen> {
     z2.dispose();
     z3.dispose();
     z4.dispose();
+    mx.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
     final zones = HrZones(
-      z1Max: int.tryParse(z1.text) ?? 125,
-      z2Max: int.tryParse(z2.text) ?? 139,
-      z3Max: int.tryParse(z3.text) ?? 148,
-      z4Max: int.tryParse(z4.text) ?? 156,
+      z1Max: int.tryParse(z1.text) ?? 128,
+      z2Max: int.tryParse(z2.text) ?? 142,
+      z3Max: int.tryParse(z3.text) ?? 152,
+      z4Max: int.tryParse(z4.text) ?? 161,
+      hrMax: int.tryParse(mx.text) ?? 178,
     );
     await SettingsStore.saveZones(zones);
     if (mounted) Navigator.pop(context, zones);
@@ -75,6 +79,7 @@ class _ZonesScreenState extends State<ZonesScreen> {
           _field('Z2 до', z2),
           _field('Z3 до', z3),
           _field('Z4 до (выше = Z5)', z4),
+          _field('ЧСС макс (пунктир на графике)', mx),
           const SizedBox(height: 12),
           Text(
             'Z1 < ${z1.text.isEmpty ? "…" : z1.text}\n'

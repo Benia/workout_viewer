@@ -1,0 +1,252 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import '../models/workout_point.dart';
+
+/// Minimal Garmin FIT decoder: records (20) and laps (19).
+/// Handles both endiannesses, compressed timestamps and developer fields.
+class FitParser {
+  static const _fitEpochMs = 631065600000; // 1989-12-31T00:00:00Z
+
+  // base type number (low 5 bits) -> size in bytes
+  static const _baseSize = [1, 1, 1, 2, 2, 4, 4, 1, 4, 8, 1, 2, 4, 1, 8, 8, 8];
+
+  static WorkoutData parse(Uint8List bytes, String name) {
+    if (bytes.length < 12) throw const FormatException('FIT: файл слишком короткий');
+    final bd = ByteData.sublistView(bytes);
+    final headerSize = bytes[0];
+    if (headerSize != 12 && headerSize != 14) {
+      throw const FormatException('FIT: неизвестный заголовок');
+    }
+    if (String.fromCharCodes(bytes.sublist(8, 12)) != '.FIT') {
+      throw const FormatException('Это не FIT-файл');
+    }
+    final dataSize = bd.getUint32(4, Endian.little);
+    final end = math.min(headerSize + dataSize, bytes.length);
+
+    final defs = <int, _Def>{};
+    int? lastTs;
+
+    final recs = <Map<int, num>>[];
+    final recTs = <int>[];
+    final lapMsgs = <Map<int, num>>[];
+
+    var pos = headerSize;
+    while (pos < end) {
+      final h = bytes[pos++];
+      if (h & 0x80 != 0) {
+        // compressed timestamp header -> data message
+        final local = (h >> 5) & 0x03;
+        final offset = h & 0x1F;
+        final def = defs[local];
+        if (def == null) throw FormatException('FIT: нет определения для $local');
+        if (lastTs != null) {
+          var ts = (lastTs & ~0x1F) + offset;
+          if (offset < (lastTs & 0x1F)) ts += 0x20;
+          lastTs = ts;
+        }
+        final vals = _readData(bd, pos, def);
+        pos += def.totalSize;
+        _dispatch(def.global, vals, lastTs, recs, recTs, lapMsgs);
+        continue;
+      }
+
+      final local = h & 0x0F;
+      if (h & 0x40 != 0) {
+        // definition
+        final hasDev = h & 0x20 != 0;
+        pos++; // reserved
+        final arch = bytes[pos++];
+        final endian = arch == 1 ? Endian.big : Endian.little;
+        final global = bd.getUint16(pos, endian);
+        pos += 2;
+        final nFields = bytes[pos++];
+        final fields = <_Field>[];
+        for (var i = 0; i < nFields; i++) {
+          fields.add(_Field(bytes[pos], bytes[pos + 1], bytes[pos + 2]));
+          pos += 3;
+        }
+        var devSize = 0;
+        if (hasDev) {
+          final nDev = bytes[pos++];
+          for (var i = 0; i < nDev; i++) {
+            devSize += bytes[pos + 1];
+            pos += 3;
+          }
+        }
+        defs[local] = _Def(global, endian, fields, devSize);
+      } else {
+        final def = defs[local];
+        if (def == null) throw FormatException('FIT: нет определения для $local');
+        final vals = _readData(bd, pos, def);
+        pos += def.totalSize;
+        final ts = vals[253];
+        if (ts != null) lastTs = ts.toInt();
+        _dispatch(def.global, vals, lastTs, recs, recTs, lapMsgs);
+      }
+    }
+
+    if (recs.isEmpty) throw const FormatException('FIT: нет записей тренировки');
+
+    final t0 = recTs.first;
+    final points = <WorkoutPoint>[];
+    for (var i = 0; i < recs.length; i++) {
+      final r = recs[i];
+      final semi = 180.0 / 2147483648.0;
+      final lat = r[0] != null ? r[0]!.toDouble() * semi : null;
+      final lon = r[1] != null ? r[1]!.toDouble() * semi : null;
+      double? alt;
+      if (r[78] != null) {
+        alt = r[78]! / 5.0 - 500.0;
+      } else if (r[2] != null) {
+        alt = r[2]! / 5.0 - 500.0;
+      }
+      double? speed;
+      if (r[73] != null) {
+        speed = r[73]! / 1000.0;
+      } else if (r[6] != null) {
+        speed = r[6]! / 1000.0;
+      }
+      double? cad;
+      if (r[4] != null) {
+        final frac = r[53] != null ? r[53]! / 128.0 : 0.0;
+        cad = (r[4]!.toDouble() + frac) * 2.0; // running cadence: rpm -> spm
+      }
+      points.add(WorkoutPoint(
+        timestamp: DateTime.fromMillisecondsSinceEpoch(
+            _fitEpochMs + recTs[i] * 1000,
+            isUtc: true),
+        elapsedSec: (recTs[i] - t0).toDouble(),
+        hr: r[3]?.toDouble(),
+        speedMps: speed,
+        elevationM: alt,
+        distanceM: r[5] != null ? r[5]! / 100.0 : null,
+        powerW: r[7]?.toDouble(),
+        cadenceSpm: cad,
+        lat: lat,
+        lon: lon,
+      ));
+    }
+
+    final laps = <Lap>[];
+    for (final m in lapMsgs) {
+      final endTs = m[253];
+      final startTs = m[2];
+      if (endTs == null || startTs == null) continue;
+      laps.add(Lap(
+        startSec: (startTs - t0).toDouble(),
+        endSec: (endTs - t0).toDouble(),
+        distanceM: m[9] != null ? m[9]! / 100.0 : null,
+        timerSec: m[8] != null ? m[8]! / 1000.0 : null,
+        ascentM: m[21]?.toDouble(),
+        descentM: m[22]?.toDouble(),
+      ));
+    }
+    laps.sort((a, b) => a.startSec.compareTo(b.startSec));
+
+    return WorkoutData(
+      sourceName: name,
+      startTime: points.first.timestamp,
+      points: points,
+      laps: laps,
+    );
+  }
+
+  static void _dispatch(
+    int global,
+    Map<int, num> vals,
+    int? ts,
+    List<Map<int, num>> recs,
+    List<int> recTs,
+    List<Map<int, num>> laps,
+  ) {
+    if (global == 20) {
+      if (ts == null) return;
+      recs.add(vals);
+      recTs.add(ts);
+    } else if (global == 19) {
+      if (ts != null && vals[253] == null) vals[253] = ts;
+      laps.add(vals);
+    }
+  }
+
+  static Map<int, num> _readData(ByteData bd, int pos, _Def def) {
+    final out = <int, num>{};
+    var p = pos;
+    for (final f in def.fields) {
+      final bt = f.baseType & 0x1F;
+      final bs = bt < _baseSize.length ? _baseSize[bt] : 1;
+      if (f.size >= bs && bt != 7 && bt != 13 && p + bs <= bd.lengthInBytes) {
+        final v = _readValue(bd, p, bt, def.endian);
+        if (v != null) out[f.num] = v;
+      }
+      p += f.size;
+    }
+    return out;
+  }
+
+  static num? _readValue(ByteData bd, int p, int bt, Endian e) {
+    switch (bt) {
+      case 0: // enum
+      case 2: // uint8
+        final v = bd.getUint8(p);
+        return v == 0xFF ? null : v;
+      case 1: // sint8
+        final v = bd.getInt8(p);
+        return v == 0x7F ? null : v;
+      case 3: // sint16
+        final v = bd.getInt16(p, e);
+        return v == 0x7FFF ? null : v;
+      case 4: // uint16
+        final v = bd.getUint16(p, e);
+        return v == 0xFFFF ? null : v;
+      case 5: // sint32
+        final v = bd.getInt32(p, e);
+        return v == 0x7FFFFFFF ? null : v;
+      case 6: // uint32
+        final v = bd.getUint32(p, e);
+        return v == 0xFFFFFFFF ? null : v;
+      case 8: // float32
+        final v = bd.getFloat32(p, e);
+        return v.isFinite ? v : null;
+      case 9: // float64
+        final v = bd.getFloat64(p, e);
+        return v.isFinite ? v : null;
+      case 10: // uint8z
+        final v = bd.getUint8(p);
+        return v == 0 ? null : v;
+      case 11: // uint16z
+        final v = bd.getUint16(p, e);
+        return v == 0 ? null : v;
+      case 12: // uint32z
+        final v = bd.getUint32(p, e);
+        return v == 0 ? null : v;
+      case 14: // sint64
+        final v = bd.getInt64(p, e);
+        return v == 0x7FFFFFFFFFFFFFFF ? null : v;
+      case 15: // uint64
+      case 16: // uint64z
+        final v = bd.getUint64(p, e);
+        return (v == -1 || v == 0) ? null : v;
+      default:
+        return null;
+    }
+  }
+}
+
+class _Field {
+  final int num;
+  final int size;
+  final int baseType;
+  const _Field(this.num, this.size, this.baseType);
+}
+
+class _Def {
+  final int global;
+  final Endian endian;
+  final List<_Field> fields;
+  final int devSize;
+  late final int totalSize =
+      fields.fold<int>(0, (s, f) => s + f.size) + devSize;
+  _Def(this.global, this.endian, this.fields, this.devSize);
+}

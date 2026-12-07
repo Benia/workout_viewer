@@ -2,91 +2,156 @@ import 'dart:math' as math;
 
 import '../models/workout_point.dart';
 
+/// Per-lap figures computed from the records inside the lap.
+class LapStats {
+  final int index; // 1-based
+  final double startSec;
+  final double endSec;
+  final double distanceM;
+  final double timeSec;
+  final double? avgHr;
+  final double? maxHr;
+  final double? avgCad;
+  final double? ascentM;
+  final double? descentM;
+
+  const LapStats({
+    required this.index,
+    required this.startSec,
+    required this.endSec,
+    required this.distanceM,
+    required this.timeSec,
+    this.avgHr,
+    this.maxHr,
+    this.avgCad,
+    this.ascentM,
+    this.descentM,
+  });
+
+  /// min/km
+  double? get pace =>
+      distanceM > 20 ? (timeSec / 60.0) / (distanceM / 1000.0) : null;
+}
+
 /// Smoothed series ready for painting.
 class ProcessedSeries {
   final List<double> t;
-  final List<double> hr;
-  final List<double> paceMin; // may contain NaN
+  final List<double> hr; // NaN where missing
+  final List<double> paceMin; // NaN where missing
+  final List<double> cad; // NaN where missing
   final List<double> ele;
   final List<double> dist;
   final List<double?> power;
   final List<double?> lat;
   final List<double?> lon;
+  final List<LapStats> laps;
+  final bool lapsFromDevice;
 
   ProcessedSeries({
     required this.t,
     required this.hr,
     required this.paceMin,
+    required this.cad,
     required this.ele,
     required this.dist,
     required this.power,
     required this.lat,
     required this.lon,
+    required this.laps,
+    required this.lapsFromDevice,
   });
 
   int get length => t.length;
+  double get tMin => t.isEmpty ? 0 : t.first;
+  double get tMax => t.isEmpty ? 1 : t.last;
+
+  /// First index with t[i] >= time (binary search).
+  int lowerBound(double time) {
+    var lo = 0, hi = t.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (t[mid] < time) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
 
   int indexNearTime(double elapsed) {
     if (t.isEmpty) return 0;
-    var best = 0;
-    var bestD = (t[0] - elapsed).abs();
-    for (var i = 1; i < t.length; i++) {
-      final d = (t[i] - elapsed).abs();
-      if (d < bestD) {
-        bestD = d;
-        best = i;
+    final i = lowerBound(elapsed);
+    if (i <= 0) return 0;
+    if (i >= t.length) return t.length - 1;
+    return (elapsed - t[i - 1]) <= (t[i] - elapsed) ? i - 1 : i;
+  }
+
+  /// Time at a cumulative distance (linear interpolation), or null.
+  double? timeAtDist(double meters) {
+    if (dist.isEmpty || meters < dist.first || meters > dist.last) return null;
+    var lo = 0, hi = dist.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (dist[mid] < meters) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
       }
     }
-    return best;
+    if (lo == 0) return t[0];
+    final a = dist[lo - 1], b = dist[lo];
+    if (b <= a) return t[lo];
+    final u = (meters - a) / (b - a);
+    return t[lo - 1] + u * (t[lo] - t[lo - 1]);
+  }
+
+  LapStats? lapAt(double time) {
+    for (final l in laps) {
+      if (time >= l.startSec && time < l.endSec) return l;
+    }
+    return laps.isNotEmpty && time >= laps.last.endSec ? laps.last : null;
   }
 }
 
 class SeriesProcessor {
-  /// Rolling mean + light exponential smooth (approx. of gaussian used in Python).
-  static List<double> smooth(List<double?> raw, {int roll = 15, double alpha = 0.15}) {
+  /// Centered rolling mean over [roll] samples; gaps (null/NaN) stay NaN.
+  static List<double> smooth(List<double?> raw, {int roll = 5}) {
     final n = raw.length;
-    final filled = List<double>.filled(n, 0);
-    double? last;
+    final out = List<double>.filled(n, double.nan);
+    final half = roll ~/ 2;
     for (var i = 0; i < n; i++) {
       final v = raw[i];
-      if (v != null && !v.isNaN) {
-        last = v;
-        filled[i] = v;
-      } else if (last != null) {
-        filled[i] = last;
-      }
-    }
-    for (var i = n - 1; i >= 0; i--) {
-      if (raw[i] == null || raw[i]!.isNaN) {
-        // back-fill from the right if still zero chain at start
-      }
-    }
-    // forward fill zeros at start
-    final firstValid = filled.indexWhere((v) => v != 0);
-    if (firstValid > 0) {
-      for (var i = 0; i < firstValid; i++) {
-        filled[i] = filled[firstValid];
-      }
-    }
-
-    final rolled = List<double>.filled(n, 0);
-    for (var i = 0; i < n; i++) {
-      final a = math.max(0, i - roll ~/ 2);
-      final b = math.min(n, i + roll ~/ 2 + 1);
+      if (v == null || v.isNaN) continue;
       var s = 0.0;
-      for (var j = a; j < b; j++) {
-        s += filled[j];
+      var c = 0;
+      final a = math.max(0, i - half);
+      final b = math.min(n - 1, i + half);
+      for (var j = a; j <= b; j++) {
+        final w = raw[j];
+        if (w != null && !w.isNaN) {
+          s += w;
+          c++;
+        }
       }
-      rolled[i] = s / (b - a);
+      out[i] = s / c;
     }
+    return out;
+  }
 
-    // exponential pass
-    final out = List<double>.from(rolled);
-    for (var i = 1; i < n; i++) {
-      out[i] = alpha * rolled[i] + (1 - alpha) * out[i - 1];
+  static List<double> _fill(List<double?> raw) {
+    final n = raw.length;
+    final out = List<double>.filled(n, 0);
+    double? last;
+    for (var i = 0; i < n; i++) {
+      if (raw[i] != null && !raw[i]!.isNaN) last = raw[i];
+      out[i] = last ?? double.nan;
     }
-    for (var i = n - 2; i >= 0; i--) {
-      out[i] = alpha * out[i] + (1 - alpha) * out[i + 1];
+    // back-fill the head
+    final first = out.indexWhere((v) => !v.isNaN);
+    for (var i = 0; i < n; i++) {
+      if (!out[i].isNaN) break;
+      out[i] = first >= 0 ? out[first] : 0;
     }
     return out;
   }
@@ -95,41 +160,115 @@ class SeriesProcessor {
     final pts = data.points;
     final n = pts.length;
     final t = pts.map((p) => p.elapsedSec).toList();
-    final hrRaw = pts.map((p) => p.hr).toList();
-    final eleRaw = pts.map((p) => p.elevationM).toList();
-    final distRaw = pts.map((p) => p.distanceM).toList();
-    final paceRaw = pts.map((p) {
-      final pace = p.paceMinPerKm;
-      if (pace == null) return null;
-      return pace.clamp(3.0, 20.0);
-    }).toList();
 
-    final hr = smooth(hrRaw, roll: 15, alpha: 0.12);
-    final ele = smooth(eleRaw, roll: 11, alpha: 0.1);
-    final pace = smooth(paceRaw, roll: 21, alpha: 0.08);
+    final hr = smooth(pts.map((p) => p.hr).toList(), roll: 3);
+    final pace = smooth(
+        pts.map((p) {
+          final v = p.paceMinPerKm;
+          return v == null ? null : v.clamp(2.5, 20.0).toDouble();
+        }).toList(),
+        roll: 9);
+    final cad = smooth(
+        pts.map((p) {
+          final c = p.cadenceSpm;
+          return (c == null || c < 20) ? null : c;
+        }).toList(),
+        roll: 5);
+    final ele = smooth(_fill(pts.map((p) => p.elevationM).toList()), roll: 9);
+    final dist = _fill(pts.map((p) => p.distanceM).toList());
 
-    // distance: prefer device cumulative, else leave as interpolated
-    final dist = List<double>.filled(n, 0);
-    double lastD = 0;
-    for (var i = 0; i < n; i++) {
-      final d = distRaw[i];
-      if (d != null) {
-        lastD = d;
-        dist[i] = d;
-      } else {
-        dist[i] = lastD;
+    final lapsFromDevice = data.laps.isNotEmpty;
+    final ranges = lapsFromDevice
+        ? data.laps
+        : _kmSplits(t, dist);
+
+    final laps = <LapStats>[];
+    for (var k = 0; k < ranges.length; k++) {
+      final r = ranges[k];
+      final i0 = _lower(t, r.startSec);
+      final i1 = math.max(i0, _lower(t, r.endSec) - 1);
+      if (i0 >= n) continue;
+      double hs = 0, hw = 0, hmax = 0, cs = 0, cw = 0;
+      double up = 0, down = 0;
+      for (var i = i0; i <= i1 && i < n; i++) {
+        final dt = i + 1 < n ? math.min(5.0, t[i + 1] - t[i]) : 1.0;
+        final h = pts[i].hr;
+        if (h != null && h > 0) {
+          hs += h * dt;
+          hw += dt;
+          if (h > hmax) hmax = h;
+        }
+        final c = pts[i].cadenceSpm;
+        if (c != null && c > 20) {
+          cs += c * dt;
+          cw += dt;
+        }
+        if (i > i0) {
+          final de = ele[i] - ele[i - 1];
+          if (de > 0) {
+            up += de;
+          } else {
+            down -= de;
+          }
+        }
       }
+      final distM = r.distanceM ?? (dist[math.min(i1, n - 1)] - dist[i0]);
+      laps.add(LapStats(
+        index: laps.length + 1,
+        startSec: r.startSec,
+        endSec: r.endSec,
+        distanceM: distM,
+        timeSec: r.timerSec ?? (r.endSec - r.startSec),
+        avgHr: hw > 0 ? hs / hw : null,
+        maxHr: hmax > 0 ? hmax : null,
+        avgCad: cw > 0 ? cs / cw : null,
+        ascentM: r.ascentM ?? up,
+        descentM: r.descentM ?? down,
+      ));
     }
 
     return ProcessedSeries(
       t: t,
       hr: hr,
       paceMin: pace,
+      cad: cad,
       ele: ele,
       dist: dist,
       power: pts.map((p) => p.powerW).toList(),
       lat: pts.map((p) => p.lat).toList(),
       lon: pts.map((p) => p.lon).toList(),
+      laps: laps,
+      lapsFromDevice: lapsFromDevice,
     );
+  }
+
+  static int _lower(List<double> t, double time) {
+    var lo = 0, hi = t.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (t[mid] < time) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  /// Fallback when the file has no laps: 1 km splits.
+  static List<Lap> _kmSplits(List<double> t, List<double> dist) {
+    if (t.isEmpty) return const [];
+    final out = <Lap>[];
+    var start = t.first;
+    var nextKm = 1000.0;
+    for (var i = 1; i < t.length; i++) {
+      if (!dist[i].isNaN && dist[i] >= nextKm) {
+        out.add(Lap(startSec: start, endSec: t[i]));
+        start = t[i];
+        nextKm += 1000.0;
+      }
+    }
+    if (t.last - start > 5) out.add(Lap(startSec: start, endSec: t.last + 1));
+    return out;
   }
 }
