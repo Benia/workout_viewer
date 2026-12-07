@@ -178,9 +178,7 @@ class SeriesProcessor {
     final dist = _fill(pts.map((p) => p.distanceM).toList());
 
     final lapsFromDevice = data.laps.isNotEmpty;
-    final ranges = lapsFromDevice
-        ? data.laps
-        : _kmSplits(t, dist);
+    final ranges = lapsFromDevice ? _contiguous(data.laps, t) : _kmSplits(t, dist);
 
     final laps = <LapStats>[];
     for (var k = 0; k < ranges.length; k++) {
@@ -253,6 +251,25 @@ class SeriesProcessor {
       }
     }
     return lo;
+  }
+
+  /// Device laps: each lap runs from its start to the next lap's start
+  /// (the last one to the end of the records).
+  static List<Lap> _contiguous(List<Lap> laps, List<double> t) {
+    final out = <Lap>[];
+    for (var k = 0; k < laps.length; k++) {
+      final l = laps[k];
+      final end = k + 1 < laps.length ? laps[k + 1].startSec : t.last + 1;
+      out.add(Lap(
+        startSec: l.startSec,
+        endSec: end,
+        distanceM: l.distanceM,
+        timerSec: l.timerSec,
+        ascentM: l.ascentM,
+        descentM: l.descentM,
+      ));
+    }
+    return out;
   }
 
   /// Fallback when the file has no laps: 1 km splits.

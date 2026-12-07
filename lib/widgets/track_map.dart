@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -16,6 +18,7 @@ class TrackMap extends StatefulWidget {
   final VoidCallback? onToggleSatellite;
   final VoidCallback? onClose;
   final String? title;
+  final ValueChanged<double>? onPickTime;
 
   const TrackMap({
     super.key,
@@ -28,6 +31,7 @@ class TrackMap extends StatefulWidget {
     this.onToggleSatellite,
     this.onClose,
     this.title,
+    this.onPickTime,
   });
 
   @override
@@ -97,6 +101,55 @@ class _TrackMapState extends State<TrackMap> {
     ));
   }
 
+  /// Tap on the map -> nearest track point; prefer the highlighted segment,
+  /// then (laps repeat the same loop) the pass closest in time to the cursor.
+  void _pick(LatLng ll) {
+    final cb = widget.onPickTime;
+    if (cb == null || _all.isEmpty) return;
+    final s = widget.series;
+    final cosLat = math.cos(ll.latitude * math.pi / 180);
+    double dM(LatLng p) {
+      final dy = (p.latitude - ll.latitude) * 111320;
+      final dx = (p.longitude - ll.longitude) * 111320 * cosLat;
+      return math.sqrt(dx * dx + dy * dy);
+    }
+
+    var best = -1;
+    var bestD = double.infinity;
+    for (var k = 0; k < _all.length; k++) {
+      final t = s.t[_idx[k]];
+      if (t < widget.segT0 || t > widget.segT1) continue;
+      final d = dM(_all[k]);
+      if (d < bestD) {
+        bestD = d;
+        best = k;
+      }
+    }
+    if (best < 0 || bestD > 40) {
+      final ref = widget.cursorT ?? (widget.segT0 + widget.segT1) / 2;
+      var nearD = double.infinity;
+      var nearK = -1;
+      var bestDt = double.infinity;
+      best = -1;
+      for (var k = 0; k < _all.length; k++) {
+        final d = dM(_all[k]);
+        if (d < nearD) {
+          nearD = d;
+          nearK = k;
+        }
+        if (d <= 40) {
+          final dt = (s.t[_idx[k]] - ref).abs();
+          if (dt < bestDt) {
+            bestDt = dt;
+            best = k;
+          }
+        }
+      }
+      if (best < 0) best = nearK;
+    }
+    if (best >= 0) cb(s.t[_idx[best]]);
+  }
+
   LatLng? _cursor() {
     final ct = widget.cursorT;
     if (ct == null) return null;
@@ -135,6 +188,7 @@ class _TrackMapState extends State<TrackMap> {
               flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
             ),
             onMapReady: () => _ready = true,
+            onTap: (_, ll) => _pick(ll),
           ),
           children: [
             sat

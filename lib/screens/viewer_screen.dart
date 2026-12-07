@@ -2,7 +2,6 @@ import 'dart:isolate';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/hr_zones.dart';
@@ -116,21 +115,45 @@ class _ViewerScreenState extends State<ViewerScreen> {
     setState(() {
       _cursorT = t;
       _selLap = _series?.lapAt(t)?.index;
+      if (_mapOpen) _fitToken++;
+    });
+  }
+
+  /// Double tap on the chart: open / close the map.
+  void _onDoubleTapTime(double t) {
+    setState(() {
+      _cursorT = t;
+      _selLap = _series?.lapAt(t)?.index;
       if (_data?.hasGps ?? false) {
-        _mapOpen = true;
-        _fitToken++;
+        _mapOpen = !_mapOpen;
+        if (_mapOpen) _fitToken++;
       }
     });
+  }
+
+  /// Tap on the map: put the cursor there and bring it into view on the chart.
+  void _onPickTime(double t) {
+    setState(() {
+      _cursorT = t;
+      _selLap = _series?.lapAt(t)?.index;
+    });
+    final vr = _viewport.value;
+    final margin = (vr.t1 - vr.t0) * 0.1;
+    if (t < vr.t0 + margin || t > vr.t1 - margin) {
+      _chartKey.currentState?.centerOn(t);
+    }
   }
 
   void _showLaps() {
     final s = _series;
     if (s == null) return;
+    final h = MediaQuery.of(context).size.height * 0.9;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.75),
+      useSafeArea: true,
+      constraints: BoxConstraints(maxHeight: h, minHeight: h, maxWidth: double.infinity),
       builder: (_) => LapsTable(
         series: s,
         zones: _zones,
@@ -154,12 +177,22 @@ class _ViewerScreenState extends State<ViewerScreen> {
     );
   }
 
+  static const _wd = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+  static const _mon = [
+    'янв', 'фев', 'мар', 'апр', 'май', 'июн',
+    'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'
+  ];
+
   String _title() {
     final d = _data;
     if (d == null) return 'Workout Viewer';
-    final st = d.startTime;
-    if (st != null) return DateFormat('dd.MM.yyyy HH:mm').format(st.toLocal());
-    return d.sourceName;
+    final st = d.startTime?.toLocal();
+    if (st == null) return d.sourceName;
+    final en = d.points.last.timestamp?.toLocal() ?? st;
+    String two(int v) => v.toString().padLeft(2, '0');
+    String hm(DateTime x) => '${two(x.hour)}:${two(x.minute)}';
+    return '${_wd[st.weekday - 1]} ${two(st.day)} ${_mon[st.month - 1]} ${st.year} '
+        '${hm(st)}-${hm(en)}';
   }
 
   @override
@@ -169,7 +202,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
       backgroundColor: const Color(0xFFE8E6E3),
       appBar: AppBar(
         toolbarHeight: 46,
-        title: Text(_title(), style: const TextStyle(fontSize: 16)),
+        title: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(_title(),
+              style: const TextStyle(
+                  fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0D2A5C))),
+        ),
         actions: [
           if (s != null)
             IconButton(
@@ -179,7 +218,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
             ),
           IconButton(
             tooltip: 'Зоны пульса',
-            icon: const Icon(Icons.favorite_border),
+            icon: const Icon(Icons.favorite, color: Color(0xFFE53935)),
             onPressed: _editZones,
           ),
           IconButton(
@@ -207,6 +246,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       showCadence: _showCadence && (_data?.hasCadence ?? false),
       cursorT: _cursorT,
       onTapTime: _onTapTime,
+      onDoubleTapTime: _onDoubleTapTime,
       viewport: _viewport,
     );
 
@@ -224,6 +264,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
           title: 'Участок ${fmtHms(vr.t0.clamp(s.tMin, s.tMax).toDouble())}–'
               '${fmtHms(vr.t1.clamp(s.tMin, s.tMax).toDouble())}',
           onClose: () => setState(() => _mapOpen = false),
+          onPickTime: _onPickTime,
           onToggleSatellite: () {
             setState(() => _satellite = !_satellite);
             SettingsStore.saveSatellite(_satellite);
@@ -283,7 +324,7 @@ class _Readout extends StatelessWidget {
         color: Colors.white,
         alignment: Alignment.center,
         child: const Text(
-          'Палец влево-вправо — прокрутка, щипок — зум, нажатие — карта участка',
+          'Прокрутка — пальцем, зум — щипком, двойное нажатие — карта',
           style: TextStyle(fontSize: 11.5, color: Colors.black54),
           overflow: TextOverflow.ellipsis,
         ),
@@ -400,7 +441,7 @@ class _Empty extends StatelessWidget {
             const Icon(Icons.timeline, size: 64, color: Colors.black38),
             const SizedBox(height: 12),
             const Text(
-              'Открой FIT с часов (или GPX / CSV).\n'
+              'Открой FIT с часов (или GPX / CSV, можно в ZIP).\n'
               'Готовые PNG тоже открываются — с прокруткой и зумом.',
               textAlign: TextAlign.center,
             ),

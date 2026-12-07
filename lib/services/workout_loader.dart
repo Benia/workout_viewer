@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
@@ -10,24 +13,52 @@ import 'fit_parser.dart';
 
 class WorkoutLoader {
   static Future<WorkoutData> load(String path) async {
-    final ext = p.extension(path).toLowerCase();
-    final name = p.basename(path);
-    if (ext == '.csv') return _loadCsv(path, name);
-    if (ext == '.gpx') return _loadGpx(path, name);
-    if (ext == '.fit') {
-      final bytes = await File(path).readAsBytes();
+    final bytes = await File(path).readAsBytes();
+    return fromBytes(bytes, p.basename(path));
+  }
+
+  static const _exts = ['.fit', '.gpx', '.csv'];
+
+  static WorkoutData fromBytes(Uint8List bytes, String name) {
+    final ext = p.extension(name).toLowerCase();
+    if (ext == '.zip' || _isZip(bytes)) {
+      final arc = ZipDecoder().decodeBytes(bytes);
+      ArchiveFile? pick;
+      for (final want in _exts) {
+        for (final f in arc.files) {
+          if (f.isFile && p.extension(f.name).toLowerCase() == want) {
+            pick = f;
+            break;
+          }
+        }
+        if (pick != null) break;
+      }
+      if (pick == null) {
+        throw UnsupportedError('В архиве нет FIT / GPX / CSV');
+      }
+      final data = Uint8List.fromList(pick.content as List<int>);
+      return fromBytes(data, p.basename(pick.name));
+    }
+    if (ext == '.fit') return FitParser.parse(bytes, name);
+    final text = utf8.decode(bytes, allowMalformed: true);
+    if (ext == '.csv') return _loadCsv(text, name);
+    if (ext == '.gpx') return _loadGpx(text, name);
+    // unknown extension: sniff
+    if (bytes.length > 12 && String.fromCharCodes(bytes.sublist(8, 12)) == '.FIT') {
       return FitParser.parse(bytes, name);
     }
-    throw UnsupportedError('Формат $ext не поддерживается. FIT / CSV / GPX / PNG.');
+    throw UnsupportedError('Формат $ext не поддерживается. FIT / GPX / CSV / ZIP / PNG.');
   }
+
+  static bool _isZip(Uint8List b) =>
+      b.length > 4 && b[0] == 0x50 && b[1] == 0x4B && b[2] == 0x03 && b[3] == 0x04;
 
   static double? _toDouble(String? s) {
     if (s == null || s.isEmpty) return null;
     return double.tryParse(s.trim().replaceAll(',', '.'));
   }
 
-  static Future<WorkoutData> _loadCsv(String path, String name) async {
-    final text = await File(path).readAsString();
+  static WorkoutData _loadCsv(String text, String name) {
     final lines = const LineSplitter().convert(text);
     if (lines.isEmpty) throw StateError('Пустой CSV');
 
@@ -87,8 +118,7 @@ class WorkoutLoader {
     return WorkoutData(sourceName: name, points: points);
   }
 
-  static Future<WorkoutData> _loadGpx(String path, String name) async {
-    final text = await File(path).readAsString();
+  static WorkoutData _loadGpx(String text, String name) {
     final doc = XmlDocument.parse(text);
     final trkpts = doc.findAllElements('trkpt');
     final points = <WorkoutPoint>[];

@@ -17,10 +17,21 @@ class ViewRange {
 
 /// Chart layout constants.
 class _L {
-  static const left = 34.0;
-  static const right = 36.0;
+  static const gap = 3.0; // same gap outside and inside the scale labels
+  static const font = 10.0;
+  static final double left = _w('190') + 2 * gap;
+  static final double right = _w('10:00') + 2 * gap;
   static const top = 6.0;
   static const bottom = 34.0;
+
+  static double _w(String s) {
+    final tp = TextPainter(
+      text: TextSpan(
+          text: s, style: const TextStyle(fontSize: font, fontWeight: FontWeight.w500)),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    return tp.width.ceilToDouble();
+  }
 }
 
 /// One-window scrolling chart: horizontal pan (with fling), pinch zoom,
@@ -31,6 +42,7 @@ class WorkoutChart extends StatefulWidget {
   final bool showCadence;
   final double? cursorT;
   final TimeCallback? onTapTime;
+  final TimeCallback? onDoubleTapTime;
   final ValueNotifier<ViewRange>? viewport;
 
   const WorkoutChart({
@@ -40,6 +52,7 @@ class WorkoutChart extends StatefulWidget {
     this.showCadence = true,
     this.cursorT,
     this.onTapTime,
+    this.onDoubleTapTime,
     this.viewport,
   });
 
@@ -178,11 +191,24 @@ class WorkoutChartState extends State<WorkoutChart>
     _fling.animateWith(sim);
   }
 
+  double? _timeAtX(double dx) {
+    final x = dx - _L.left;
+    if (x < 0 || x > _plotW) return null;
+    return (_tLeft + x / _pps).clamp(s.tMin, s.tMax).toDouble();
+  }
+
+  Offset? _dblPos;
+
   void _onTap(TapUpDetails d) {
-    final x = d.localPosition.dx - _L.left;
-    if (x < 0 || x > _plotW) return;
-    final t = (_tLeft + x / _pps).clamp(s.tMin, s.tMax).toDouble();
-    widget.onTapTime?.call(t);
+    final t = _timeAtX(d.localPosition.dx);
+    if (t != null) widget.onTapTime?.call(t);
+  }
+
+  void _onDoubleTap() {
+    final p = _dblPos;
+    if (p == null) return;
+    final t = _timeAtX(p.dx);
+    if (t != null) widget.onDoubleTapTime?.call(t);
   }
 
   @override
@@ -221,6 +247,8 @@ class WorkoutChartState extends State<WorkoutChart>
               onScaleUpdate: _onScaleUpdate,
               onScaleEnd: _onScaleEnd,
               onTapUp: _onTap,
+              onDoubleTapDown: (d) => _dblPos = d.localPosition,
+              onDoubleTap: _onDoubleTap,
               child: CustomPaint(
                 size: Size.infinite,
                 painter: _ChartPainter(
@@ -396,8 +424,10 @@ class _ChartPainter extends CustomPainter {
     _laps(canvas);
     _hrMaxLine(canvas);
     if (showCadence) _cadence(canvas);
-    _line(canvas, series.paceMin, yPace, paceColor, 2.0, allowClampTop: true);
-    _line(canvas, series.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), hrColor, 2.2);
+    _line(canvas, series.paceMin, yPace, paceColor, 2.0, gapColor: paceColor);
+    _line(canvas, series.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), hrColor, 2.2,
+        gapColor: const Color(0xFFFFC400));
+    _units(canvas);
     _valueLabels(canvas);
     _cursor(canvas);
     canvas.restore();
@@ -410,12 +440,11 @@ class _ChartPainter extends CustomPainter {
     hrHi = 190;
     final fin = series.paceMin.where((v) => v.isFinite).toList()..sort();
     if (fin.length > 10) {
-      final p3 = fin[(fin.length * 0.03).floor()];
       final p90 = fin[(fin.length * 0.90).floor()];
-      paceLo = math.max(3.0, (p3 * 2).floor() / 2 - 0.5);
+      paceLo = 3.0;
       paceHi = math.min(16.0, (p90 * 2).ceil() / 2 + 2.5);
     } else {
-      paceLo = 4;
+      paceLo = 3;
       paceHi = 10;
     }
   }
@@ -447,11 +476,9 @@ class _ChartPainter extends CustomPainter {
       final top = yHr(math.min(z.high.toDouble(), hrHi));
       final bot = yHr(math.max(z.low.toDouble(), hrLo));
       if (bot - top < 14) continue;
-      for (final fx in [0.12, 0.62]) {
-        _text(c, '${k + 1}', Offset(plot.left + plot.width * fx, (top + bot) / 2),
-            Colors.black.withOpacity(0.13), math.min(28.0, (bot - top) * 0.8),
-            bold: true, center: true);
-      }
+      _text(c, '${k + 1}', Offset(plot.left + 14, (top + bot) / 2),
+          Colors.black.withOpacity(0.16), math.min(28.0, (bot - top) * 0.8),
+          bold: true, center: true);
     }
   }
 
@@ -525,59 +552,67 @@ class _ChartPainter extends CustomPainter {
     }
   }
 
-  /// Polyline with breaks on NaN and on time gaps > 15 s.
+  /// Solid polyline over the data; holes (NaN or time gaps > 15 s) are
+  /// bridged with a dashed segment in [gapColor].
   void _line(Canvas c, List<double> v, double Function(double) y, Color color, double w,
-      {bool allowClampTop = false}) {
+      {required Color gapColor, bool dashedAll = false}) {
     final (a, b) = _vis();
-    final path = Path();
-    var open = false;
-    for (var i = a; i <= b; i++) {
-      final val = v[i];
-      if (val.isNaN || (i > a && series.t[i] - series.t[i - 1] > 15)) {
-        open = false;
-        if (val.isNaN) continue;
-      }
-      final p = Offset(xT(series.t[i]), y(val));
-      if (!open) {
-        path.moveTo(p.dx, p.dy);
-        open = true;
-      } else {
-        path.lineTo(p.dx, p.dy);
-      }
+    // extend to the nearest valid samples outside the window so gaps at the
+    // edges are bridged too
+    var a2 = a, b2 = b;
+    while (a2 > 0 && v[a2].isNaN) {
+      a2--;
     }
-    c.drawPath(
-        path,
-        Paint()
-          ..color = color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = w
-          ..strokeJoin = StrokeJoin.round
-          ..isAntiAlias = true);
+    while (b2 < series.length - 1 && v[b2].isNaN) {
+      b2++;
+    }
+    final solid = Path();
+    final gaps = Path();
+    Offset? last;
+    double? lastT;
+    for (var i = a2; i <= b2; i++) {
+      final val = v[i];
+      if (val.isNaN) continue;
+      final t = series.t[i];
+      final p = Offset(xT(t), y(val));
+      if (last == null) {
+        solid.moveTo(p.dx, p.dy);
+      } else {
+        final hole = (i > 0 && v[i - 1].isNaN) || (t - lastT! > 15);
+        if (hole) {
+          gaps
+            ..moveTo(last.dx, last.dy)
+            ..lineTo(p.dx, p.dy);
+          solid.moveTo(p.dx, p.dy);
+        } else {
+          solid.lineTo(p.dx, p.dy);
+        }
+      }
+      last = p;
+      lastT = t;
+    }
+    final sp = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w
+      ..strokeJoin = StrokeJoin.round
+      ..isAntiAlias = true;
+    if (dashedAll) {
+      _dashed(c, solid, sp, 6, 4);
+    } else {
+      c.drawPath(solid, sp);
+    }
+    final gp = Paint()
+      ..color = gapColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w
+      ..isAntiAlias = true;
+    _dashed(c, gaps, gp, 5, 4);
   }
 
   void _cadence(Canvas c) {
-    final (a, b) = _vis();
-    final path = Path();
-    var open = false;
-    for (var i = a; i <= b; i++) {
-      final v = series.cad[i];
-      if (v.isNaN || (i > a && series.t[i] - series.t[i - 1] > 15)) {
-        open = false;
-        if (v.isNaN) continue;
-      }
-      final p = Offset(xT(series.t[i]), yCad(v));
-      if (!open) {
-        path.moveTo(p.dx, p.dy);
-        open = true;
-      } else {
-        path.lineTo(p.dx, p.dy);
-      }
-    }
-    final paint = Paint()
-      ..color = cadColor.withOpacity(0.85)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6;
-    _dashed(c, path, paint, 6, 4);
+    _line(c, series.cad, yCad, cadColor.withOpacity(0.85), 1.6,
+        gapColor: cadColor.withOpacity(0.45), dashedAll: true);
   }
 
   void _hrMaxLine(Canvas c) {
@@ -627,18 +662,34 @@ class _ChartPainter extends CustomPainter {
       if (p.isFinite && p < paceHi) {
         _tag(c, _fmtPace(p), Offset(x, yPace(p) + 4), paceColor, Colors.white, center: true);
       }
-      if (showCadence && pps * step >= 90) {
+      if (showCadence) {
         final cd = series.cad[i];
         if (!cd.isNaN) {
-          _tag(c, '${cd.round()}', Offset(x + 30, yCad(cd) - 15), cadColor, Colors.white,
+          _tag(c, '${cd.round()}', Offset(x, yCad(cd) - 15), cadColor, Colors.white,
               center: true);
         }
       }
-      if (pps * step >= 70) {
-        _text(c, '${series.ele[i].round()} м', Offset(x, plot.bottom - 13), eleFill, 9,
+      final e = series.ele[i];
+      if (!e.isNaN) {
+        final ia = series.indexNearTime(t - 8), ib = series.indexNearTime(t + 8);
+        final de = series.ele[ib] - series.ele[ia];
+        final col = de > 0.6
+            ? const Color(0xFFD32F2F)
+            : (de < -0.6 ? const Color(0xFF2E7D32) : const Color(0xFF1565C0));
+        _text(c, '${e.round()}', Offset(x, plot.bottom - 14), col, 10,
             center: true, bold: true);
       }
     }
+  }
+
+  void _units(Canvas c) {
+    _tag(c, 'уд/мин', Offset(plot.left + 30, plot.top + 2), hrColor, Colors.white);
+    final tp = TextPainter(
+      text: const TextSpan(
+          text: 'мин/км', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700)),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    _tag(c, 'мин/км', Offset(plot.right - tp.width - 10, plot.top + 2), paceColor, Colors.white);
   }
 
   void _cursor(Canvas c) {
@@ -662,12 +713,14 @@ class _ChartPainter extends CustomPainter {
     // HR ticks (left)
     for (var v = (hrLo / 10).ceil() * 10.0; v <= hrHi; v += 10) {
       final y = yHr(v);
-      _text(c, '${v.round()}', Offset(_L.left - 4, y), hrColor, 9, right: true, vcenter: true);
+      _text(c, '${v.round()}', Offset(_L.left - _L.gap, y), hrColor, _L.font,
+          right: true, vcenter: true);
     }
     // pace ticks (right)
     final pStep = (paceHi - paceLo) > 6 ? 1.0 : 0.5;
     for (var p = (paceLo / pStep).ceil() * pStep; p <= paceHi; p += pStep) {
-      _text(c, _fmtPace(p), Offset(plot.right + 3, yPace(p)), paceColor, 9, vcenter: true);
+      _text(c, _fmtPace(p), Offset(plot.right + _L.gap, yPace(p)), paceColor, _L.font,
+          vcenter: true);
     }
 
     // time row
