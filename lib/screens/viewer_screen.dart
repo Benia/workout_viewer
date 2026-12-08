@@ -635,10 +635,23 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
     if (_full && landscape) {
       return Stack(children: [
-        Positioned.fill(child: SafeArea(child: chart)),
+        Positioned.fill(
+          child: SafeArea(
+            child: Column(children: [
+              _Readout(series: s, t: _cursorT, pal: pal),
+              if (_sel != null)
+                _SelectionBar(
+                  stats: s.rangeStats(_sel!.t0, _sel!.t1),
+                  pal: pal,
+                  onClose: () => _onSelect(null),
+                ),
+              Expanded(child: chart),
+            ]),
+          ),
+        ),
         Positioned(
           right: 6,
-          top: 40, // below the overview strip
+          top: 70, // below the data line and the overview strip
           child: Material(
             color: pal.surface.withOpacity(0.85),
             shape: const CircleBorder(),
