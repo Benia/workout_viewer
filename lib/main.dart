@@ -32,7 +32,7 @@ class RunkeeApp extends StatelessWidget {
 
   Widget _app(bool dark, Color seed) {
     return MaterialApp(
-        title: 'RUNKEE.app',
+        title: 'Rankee',
         debugShowCheckedModeBanner: false,
         themeMode: dark ? ThemeMode.dark : ThemeMode.light,
         theme: ThemeData(

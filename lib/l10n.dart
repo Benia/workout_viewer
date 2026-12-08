@@ -52,8 +52,8 @@ const _de = <String, String>{
   'Cadence': 'Kadenz',
   'Map': 'Karte',
   'Nothing yet': 'Noch nichts',
-  'Open a FIT file from the watch (or GPX / CSV, ZIP is fine).\nOr use Share / Open with → RUNKEE.\nReady-made PNG charts open too.':
-      'Öffne eine FIT-Datei der Uhr (oder GPX / CSV, auch ZIP).\nOder über Teilen / Öffnen mit → RUNKEE.\nFertige PNG-Diagramme gehen auch.',
+  'Open a FIT file from the watch (or GPX / CSV, ZIP is fine).\nOr use Share / Open with → Rankee.\nReady-made PNG charts open too.':
+      'Öffne eine FIT-Datei der Uhr (oder GPX / CSV, auch ZIP).\nOder über Teilen / Öffnen mit → Rankee.\nFertige PNG-Diagramme gehen auch.',
   'Zone upper limits (bpm):': 'Obergrenzen der Zonen (S/min):',
   'Z1 up to': 'Z1 bis',
   'Z2 up to': 'Z2 bis',

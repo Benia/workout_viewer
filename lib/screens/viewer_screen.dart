@@ -410,7 +410,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   static String _titleOf(WorkoutData d) {
     final st = (d.startTime ?? _firstTime(d))?.toLocal();
-    if (st == null) return d.name ?? 'RUNKEE.app';
+    if (st == null) return d.name ?? 'Rankee';
     final fin = d.points.last.timestamp?.toLocal() ?? st;
     String two(int v) => v.toString().padLeft(2, '0');
     String hm(DateTime x) => '${two(x.hour)}:${two(x.minute)}';
@@ -519,7 +519,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(_data == null ? 'RUNKEE.app' : _titleOf(_data!),
+              Text(_data == null ? 'Rankee' : _titleOf(_data!),
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.title)),
               if (_data != null && s != null)
                 Text(
@@ -975,10 +975,10 @@ class _Empty extends StatelessWidget {
         Text(
           tr(
               'Открой FIT с часов (или GPX / CSV, можно в ZIP).\n'
-                  'Можно и через «Поделиться» / «Открыть с помощью» → RUNKEE.\n'
+                  'Можно и через «Поделиться» / «Открыть с помощью» → Rankee.\n'
                   'Готовые PNG тоже открываются.',
               'Open a FIT file from the watch (or GPX / CSV, ZIP is fine).\n'
-                  'Or use Share / Open with → RUNKEE.\n'
+                  'Or use Share / Open with → Rankee.\n'
                   'Ready-made PNG charts open too.'),
           textAlign: TextAlign.center,
           style: TextStyle(color: pal.text),
