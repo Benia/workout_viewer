@@ -110,7 +110,7 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
   Widget _runner() {
     final deg = _bearing();
     final west = deg > 180;
-    final legs = _anim.isAnimating && ((_anim.value * 8).floor().isOdd);
+    final legs = _anim.isAnimating && (DateTime.now().millisecondsSinceEpoch ~/ 130).isOdd;
     return Stack(alignment: Alignment.center, children: [
       // direction arrow around the badge
       Transform.rotate(

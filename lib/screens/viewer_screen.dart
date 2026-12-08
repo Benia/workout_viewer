@@ -63,6 +63,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   bool _leftOff = false;
   bool _rightOff = false;
   bool _full = false; // chart over the whole screen (landscape)
+  bool _lock = false; // runner/cursor pinned to the middle of the chart
 
   Palette get _pal => Palette.of(Theme.of(context).brightness == Brightness.dark);
 
@@ -70,6 +71,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   void initState() {
     super.initState();
     _loadSettings();
+    _viewport.addListener(_onViewport);
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'openFile' && call.arguments is String) {
         _openPath(call.arguments as String);
@@ -211,7 +213,30 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (r != null) setState(() => _zones = r);
   }
 
+  /// Pinned mode: the cursor follows the middle of the visible chart.
+  void _onViewport() {
+    final s = _series;
+    if (!_lock || s == null) return;
+    final vr = _viewport.value;
+    final mid = s.fromD((s.toD(vr.t0) + s.toD(vr.t1)) / 2).clamp(s.tMin, s.tMax).toDouble();
+    if (mid == _cursorT) return;
+    setState(() {
+      _cursorT = mid;
+      _selLap = s.lapAt(mid)?.index;
+    });
+  }
+
+  void _toggleLock() {
+    setState(() => _lock = !_lock);
+    if (_lock) _onViewport();
+  }
+
   void _onTapTime(double t) {
+    if (_lock) {
+      // pinned: bring the tapped point to the middle instead
+      _chartKey.currentState?.centerOn(t);
+      return;
+    }
     setState(() {
       _cursorT = t;
       _selLap = _series?.lapAt(t)?.index;
@@ -645,7 +670,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   pal: pal,
                   onClose: () => _onSelect(null),
                 ),
-              Expanded(child: chart),
+              Expanded(child: main),
             ]),
           ),
         ),
@@ -659,6 +684,20 @@ class _ViewerScreenState extends State<ViewerScreen> {
             child: IconButton(
               icon: Icon(Icons.fullscreen_exit, color: pal.text),
               onPressed: () => _setFull(false),
+            ),
+          ),
+        ),
+        Positioned(
+          right: 6,
+          top: 120,
+          child: Material(
+            color: pal.surface.withOpacity(0.85),
+            shape: const CircleBorder(),
+            elevation: 2,
+            child: IconButton(
+              icon: Icon(_lock ? Icons.my_location : Icons.location_searching,
+                  color: _lock ? pal.pace : pal.text),
+              onPressed: _toggleLock,
             ),
           ),
         ),
@@ -694,6 +733,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   })
               : null,
           onFull: landscape ? () => _setFull(true) : null,
+          lock: _lock,
+          onLock: _toggleLock,
         ),
       ],
     );
@@ -814,6 +855,8 @@ class _Controls extends StatelessWidget {
   final VoidCallback onZoomIn, onZoomOut, onReset, onFitAll;
   final VoidCallback? onMap;
   final VoidCallback? onFull;
+  final bool lock;
+  final VoidCallback? onLock;
 
   const _Controls({
     required this.data,
@@ -829,6 +872,8 @@ class _Controls extends StatelessWidget {
     required this.onFitAll,
     this.onMap,
     this.onFull,
+    this.lock = false,
+    this.onLock,
   });
 
   @override
@@ -857,6 +902,13 @@ class _Controls extends StatelessWidget {
                 b(showCadence ? Icons.directions_run : Icons.directions_walk, tr('Каденс', 'Cadence'),
                     () => onCadence(!showCadence)),
               b(Icons.map_outlined, tr('Карта', 'Map'), onMap),
+              IconButton(
+                tooltip: tr('Бегун по центру', 'Runner in the middle'),
+                visualDensity: VisualDensity.compact,
+                icon: Icon(lock ? Icons.my_location : Icons.location_searching,
+                    size: 22, color: lock ? pal.pace : pal.text),
+                onPressed: onLock,
+              ),
               if (onFull != null) b(Icons.fullscreen, tr('График на весь экран', 'Chart full screen'), onFull),
             ],
           ),
