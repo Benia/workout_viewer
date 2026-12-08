@@ -17,6 +17,7 @@ import '../services/workout_loader.dart';
 import '../widgets/laps_table.dart';
 import '../widgets/track_map.dart';
 import '../widgets/workout_chart.dart';
+import 'garmin_screen.dart';
 import 'image_screen.dart';
 import 'zones_screen.dart';
 
@@ -116,7 +117,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (path != null) _openPath(path);
   }
 
-  Future<void> _openPath(String path, {bool remember = true}) async {
+  Future<void> _openPath(String path, {bool remember = true, String? name}) async {
     if (!mounted) return;
     final ext = p.extension(path).toLowerCase();
     if (_imageExts.contains(ext)) {
@@ -128,7 +129,19 @@ class _ViewerScreenState extends State<ViewerScreen> {
       _error = null;
     });
     try {
-      final r = await _loadInIsolate(path);
+      var r = await _loadInIsolate(path);
+      if (name != null && name.trim().isNotEmpty) {
+        final d = r.data;
+        r = _Loaded(
+            WorkoutData(
+              sourceName: d.sourceName,
+              name: name.trim(),
+              points: d.points,
+              startTime: d.startTime,
+              laps: d.laps,
+            ),
+            r.series);
+      }
       final key = _keyOf(r.data);
       final saved = await SettingsStore.loadExcluded(key);
       if (!mounted) return;
@@ -190,7 +203,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
             path: keep,
             key: key,
             title: _titleOf(d),
-            info: '${fmtKm(d.totalDistanceM)} km · ${fmtHms(d.durationSec)} · ${s.laps.length} L',
+            info: '${d.name != null ? '${d.name} · ' : ''}${fmtKm(d.totalDistanceM)} km · ${fmtHms(d.durationSec)} · ${s.laps.length} L',
           ));
       while (list.length > 20) {
         final x = list.removeLast();
@@ -486,6 +499,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
     }
   }
 
+  Future<void> _openGarmin() async {
+    final pick = await Navigator.push<GarminPick>(
+        context, MaterialPageRoute(builder: (_) => const GarminScreen()));
+    if (pick != null) _openPath(pick.path, name: pick.name);
+  }
+
   void _setFull(bool v) {
     setState(() => _full = v);
     SystemChrome.setEnabledSystemUIMode(v ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
@@ -549,6 +568,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
               if (v == 2) SettingsStore.setDark(!dark);
               if (v == 3) _chooseLang();
               if (v == 4) _chooseOrientation();
+              if (v == 5) _openGarmin();
             },
             itemBuilder: (_) => [
               PopupMenuItem(
@@ -556,6 +576,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   child: ListTile(
                       leading: const Icon(Icons.favorite, color: Color(0xFFE53935)),
                       title: Text(tr('Зоны пульса', 'HR zones')))),
+              const PopupMenuItem(
+                  value: 5,
+                  child: ListTile(
+                      leading: Icon(Icons.cloud_download_outlined), title: Text('Garmin Connect'))),
               PopupMenuItem(
                   value: 1,
                   child: ListTile(
