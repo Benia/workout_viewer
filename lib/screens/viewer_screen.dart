@@ -611,7 +611,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
             onPickTime: _onPickTime,
             onSelect: (r) => _onSelect(r, refit: false),
             onSelectEnd: _onMapSelectEnd,
-            follow: _sel == null,
+            follow: true,
             dark: pal.dark,
             onToggleSatellite: () {
               setState(() => _satellite = !_satellite);
@@ -638,7 +638,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
         Positioned.fill(child: SafeArea(child: chart)),
         Positioned(
           right: 6,
-          top: 6,
+          top: 40, // below the overview strip
           child: Material(
             color: pal.surface.withOpacity(0.85),
             shape: const CircleBorder(),

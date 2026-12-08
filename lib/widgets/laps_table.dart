@@ -200,14 +200,20 @@ class _LapsTableState extends State<LapsTable> {
                 final off = widget.excluded.contains(l.index);
                 final inSel = k >= lo && k <= hi;
                 final row = Row(children: [
-                  _cell(
-                      0,
-                      GestureDetector(
-                        onTap: () => widget.onToggle(l),
-                        child: Icon(off ? Icons.radio_button_unchecked : Icons.circle,
-                            size: 16, color: off ? pal.muted : pal.cad),
+                  // the whole first cell is the working / non-working switch
+                  Expanded(
+                    flex: _flex[0],
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => widget.onToggle(l),
+                      child: SizedBox.expand(
+                        child: Center(
+                          child: Icon(off ? Icons.radio_button_unchecked : Icons.check_circle,
+                              size: 20, color: off ? pal.muted : pal.cad),
+                        ),
                       ),
-                      align: Alignment.center),
+                    ),
+                  ),
                   _cell(1, Text('${l.index}', style: hs), align: Alignment.centerLeft),
                   _cell(2, Text(_km(l.distanceM), style: cs)),
                   _cell(3, Text(fmtHms(l.timeSec), style: cs)),

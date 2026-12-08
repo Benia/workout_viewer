@@ -184,14 +184,72 @@ class WorkoutChartState extends State<WorkoutChart>
     }
   }
 
+  // ---- dragging the selection: 1 = left edge, 2 = right edge, 3 = whole --------
+  int _drag = 0;
+  double _dragX0 = 0;
+  ViewRange? _drag0;
+  double _chartH = 300;
+
+  double _xOf(double t) => _lw + (s.toD(t) - _tLeft) * _pps;
+
+  int _hitSelection(Offset p) {
+    final sel = widget.selection;
+    if (sel == null) return 0;
+    final xa = _xOf(sel.t0), xb = _xOf(sel.t1);
+    final midY = (_L.top + _chartH - _L.bottom) / 2;
+    if ((p.dx - (xa + xb) / 2).abs() < 26 && (p.dy - midY).abs() < 26 && xb - xa > 40) return 3;
+    if ((p.dx - xa).abs() < 22) return 1;
+    if ((p.dx - xb).abs() < 22) return 2;
+    return 0;
+  }
+
+  void _dragSelection(double x) {
+    final st = _drag0!;
+    if (_drag == 3) {
+      final dd = (x - _dragX0) / _pps;
+      var a = s.toD(st.t0) + dd, b = s.toD(st.t1) + dd;
+      if (a < s.dMin) {
+        b += s.dMin - a;
+        a = s.dMin;
+      }
+      if (b > s.dMax) {
+        a -= b - s.dMax;
+        b = s.dMax;
+      }
+      widget.onSelect?.call(ViewRange(s.fromD(a), s.fromD(b)));
+      return;
+    }
+    final t = s.fromD(_tLeft + (x - _lw) / _pps).clamp(s.tMin, s.tMax).toDouble();
+    var a = _drag == 1 ? t : st.t0;
+    var b = _drag == 2 ? t : st.t1;
+    if (b - a < 3) {
+      if (_drag == 1) {
+        a = b - 3;
+      } else {
+        b = a + 3;
+      }
+    }
+    widget.onSelect?.call(ViewRange(a, b));
+  }
+
   void _onScaleStart(ScaleStartDetails d) {
     _fling.stop();
+    _drag = d.pointerCount == 1 ? _hitSelection(d.localFocalPoint) : 0;
+    if (_drag != 0) {
+      _dragX0 = d.localFocalPoint.dx;
+      _drag0 = widget.selection;
+      return;
+    }
     _pointers = d.pointerCount;
     _startPps = _pps;
     _focalT = _tLeft + (d.localFocalPoint.dx - _lw) / _pps;
   }
 
   void _onScaleUpdate(ScaleUpdateDetails d) {
+    if (_drag != 0) {
+      if (d.pointerCount == 1) _dragSelection(d.localFocalPoint.dx);
+      return;
+    }
     _pointers = d.pointerCount;
     if (d.pointerCount >= 2) {
       final sc = d.horizontalScale > 0 ? d.horizontalScale : d.scale;
@@ -205,6 +263,10 @@ class WorkoutChartState extends State<WorkoutChart>
   }
 
   void _onScaleEnd(ScaleEndDetails d) {
+    if (_drag != 0) {
+      _drag = 0;
+      return;
+    }
     if (_pointers >= 2) return;
     final vx = d.velocity.pixelsPerSecond.dx;
     if (vx.abs() < 80) return;
@@ -281,6 +343,7 @@ class WorkoutChartState extends State<WorkoutChart>
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (ctx, box) {
       _boxW = box.maxWidth;
+      _chartH = box.maxHeight - 30; // minus the overview strip
       final w = box.maxWidth - _lw - _rw;
       if (!_laidOut || (w - _plotW).abs() > 0.5) {
         final newW = math.max(50.0, w);
@@ -531,6 +594,7 @@ class _ChartPainter extends CustomPainter {
         gapColor: pal.hrGap);
     _valueLabels(canvas);
     _cursor(canvas);
+    _selHandles(canvas);
     canvas.restore();
 
     _axes(canvas, size);
@@ -589,6 +653,35 @@ class _ChartPainter extends CustomPainter {
       ..strokeWidth = 2;
     c.drawLine(r.topLeft, r.bottomLeft, edge);
     c.drawLine(r.topRight, r.bottomRight, edge);
+  }
+
+  /// Grips: edges (resize) and centre (move).
+  void _selHandles(Canvas c) {
+    final sel = selection;
+    if (sel == null || sel.t1 < t0 || sel.t0 > t1) return;
+    final xa = xT(sel.t0), xb = xT(sel.t1);
+    final y = plot.center.dy;
+    final ring = Paint()..color = Colors.white;
+    final fill = Paint()..color = pal.pace;
+    for (final x in [xa, xb]) {
+      final r = RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset(x, y), width: 12, height: 34), const Radius.circular(6));
+      c.drawRRect(r.inflate(1.5), ring);
+      c.drawRRect(r, fill);
+      for (final dy in [-6.0, 0.0, 6.0]) {
+        c.drawLine(Offset(x - 3, y + dy), Offset(x + 3, y + dy),
+            Paint()
+              ..color = Colors.white
+              ..strokeWidth = 1.2);
+      }
+    }
+    if (xb - xa > 40) {
+      final ctr = Offset((xa + xb) / 2, y);
+      c.drawCircle(ctr, 15, ring);
+      c.drawCircle(ctr, 13.5, fill);
+      final tp = _tp('↔', Colors.white, 16, true);
+      tp.paint(c, ctr - Offset(tp.width / 2, tp.height / 2));
+    }
   }
 
   void _ranges() {
@@ -702,7 +795,7 @@ class _ChartPainter extends CustomPainter {
   void _laps(Canvas c) {
     final col = pal.dark ? const Color(0xFF9E9E9E) : const Color(0xFFC6C6C6);
     final p = Paint()
-      ..color = col
+      ..color = pal.dark ? col : const Color(0xFF8D8D8D)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.6;
     final dashes = Path();
