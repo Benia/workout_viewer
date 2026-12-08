@@ -154,7 +154,7 @@ class Palette {
       Color(0xFFA85A1E),
       Color(0xFFA83232),
     ],
-    pillText: Colors.white,
+    pillText: Color(0xFFFFD1DC), // pale pink
   );
 
   static Palette of(bool dark) => dark ? night : light;
