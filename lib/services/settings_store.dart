@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n.dart';
@@ -59,6 +60,31 @@ class SettingsStore {
     darkMode.value = v;
     final p = await SharedPreferences.getInstance();
     await p.setBool('dark', v);
+  }
+
+  // ---- screen orientation: 'auto', 'portrait', 'landscape' ----------------
+  static String orientation = 'auto';
+
+  static Future<void> loadOrientation() async {
+    final p = await SharedPreferences.getInstance();
+    await setOrientation(p.getString('orientation') ?? 'auto', save: false);
+  }
+
+  static Future<void> setOrientation(String o, {bool save = true}) async {
+    orientation = o;
+    await SystemChrome.setPreferredOrientations(switch (o) {
+      'portrait' => [DeviceOrientation.portraitUp],
+      'landscape' => [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight],
+      _ => [
+          DeviceOrientation.portraitUp,
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ],
+    });
+    if (save) {
+      final p = await SharedPreferences.getInstance();
+      await p.setString('orientation', o);
+    }
   }
 
   // ---- language -----------------------------------------------------------

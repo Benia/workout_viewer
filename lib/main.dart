@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_displaymode/flutter_displaymode.dart';
 
 import 'l10n.dart';
 import 'screens/viewer_screen.dart';
@@ -7,12 +8,11 @@ import 'services/settings_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-    DeviceOrientation.portraitDown,
-    DeviceOrientation.landscapeLeft,
-    DeviceOrientation.landscapeRight,
-  ]);
+  // ask the phone for its highest refresh rate (90/120 Hz) instead of the default 60
+  try {
+    await FlutterDisplayMode.setHighRefreshRate();
+  } catch (_) {}
+  await SettingsStore.loadOrientation();
   await SettingsStore.loadDark();
   await SettingsStore.loadLang();
   runApp(const RunkeeApp());
@@ -32,7 +32,7 @@ class RunkeeApp extends StatelessWidget {
 
   Widget _app(bool dark, Color seed) {
     return MaterialApp(
-        title: 'RUNKEE',
+        title: 'RUNKEE.app',
         debugShowCheckedModeBanner: false,
         themeMode: dark ? ThemeMode.dark : ThemeMode.light,
         theme: ThemeData(

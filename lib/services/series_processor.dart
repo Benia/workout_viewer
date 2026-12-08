@@ -33,6 +33,15 @@ class LapStats {
       distanceM > 20 ? (timeSec / 60.0) / (distanceM / 1000.0) : null;
 }
 
+/// Recording pause (watch stopped): real span and its width on the chart.
+class Pause {
+  final double start;
+  final double end;
+  final double shown; // seconds of chart width it gets
+  const Pause(this.start, this.end, this.shown);
+  double get len => end - start;
+}
+
 /// Smoothed series ready for painting.
 class ProcessedSeries {
   final List<double> t;
@@ -51,6 +60,8 @@ class ProcessedSeries {
   /// Local extrema: +(i+1) = peak, -(i+1) = trough.
   final List<int> hrExt;
   final List<int> paceExt;
+  /// Long pauses, squeezed to [Pause.shown] seconds on the chart.
+  final List<Pause> pauses;
 
   ProcessedSeries({
     required this.t,
@@ -68,7 +79,47 @@ class ProcessedSeries {
     required this.lapsFromDevice,
     required this.hrExt,
     required this.paceExt,
+    this.pauses = const [],
   });
+
+  // ---- chart time ("display" time: pauses squeezed) ------------------------
+
+  /// Real elapsed seconds -> chart seconds.
+  double toD(double t) {
+    var off = 0.0;
+    for (final p in pauses) {
+      if (t >= p.end) {
+        off += p.len - p.shown;
+      } else if (t > p.start) {
+        return p.start - off + (t - p.start) * p.shown / p.len;
+      } else {
+        break;
+      }
+    }
+    return t - off;
+  }
+
+  /// Chart seconds -> real elapsed seconds.
+  double fromD(double d) {
+    var off = 0.0;
+    for (final p in pauses) {
+      final ds = p.start - off;
+      if (d <= ds) break;
+      if (d < ds + p.shown) return p.start + (d - ds) * p.len / p.shown;
+      off += p.len - p.shown;
+    }
+    return d + off;
+  }
+
+  double get dMin => toD(tMin);
+  double get dMax => toD(tMax);
+
+  Pause? pauseAt(double t) {
+    for (final p in pauses) {
+      if (t > p.start && t < p.end) return p;
+    }
+    return null;
+  }
 
   /// Figures for any time range [a, b).
   LapStats rangeStats(double a, double b, {int index = 0, Lap? device}) {
@@ -249,6 +300,7 @@ class SeriesProcessor {
       cadRaw: cadRaw,
       laps: <LapStats>[],
       lapsFromDevice: lapsFromDevice,
+      pauses: _pauses(t),
       hrExt: extrema(hr, t, win: 25, prom: 5),
       paceExt: extrema(pace, t, win: 25, prom: 0.4),
     );
@@ -257,6 +309,17 @@ class SeriesProcessor {
       if (_lower(t, r.startSec) >= n) continue;
       out.laps.add(out.rangeStats(r.startSec, r.endSec,
           index: out.laps.length + 1, device: lapsFromDevice ? r : null));
+    }
+    return out;
+  }
+
+  /// Gaps in the records longer than 30 s are pauses; each is drawn
+  /// at most one minute wide.
+  static List<Pause> _pauses(List<double> t) {
+    final out = <Pause>[];
+    for (var i = 1; i < t.length; i++) {
+      final g = t[i] - t[i - 1];
+      if (g > 30) out.add(Pause(t[i - 1], t[i], math.min(g, 60.0)));
     }
     return out;
   }

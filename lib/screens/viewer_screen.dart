@@ -62,6 +62,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   bool _loading = false;
   bool _leftOff = false;
   bool _rightOff = false;
+  bool _full = false; // chart over the whole screen (landscape)
 
   Palette get _pal => Palette.of(Theme.of(context).brightness == Brightness.dark);
 
@@ -384,7 +385,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   static String _titleOf(WorkoutData d) {
     final st = (d.startTime ?? _firstTime(d))?.toLocal();
-    if (st == null) return d.name ?? 'RUNKEE';
+    if (st == null) return d.name ?? 'RUNKEE.app';
     final fin = d.points.last.timestamp?.toLocal() ?? st;
     String two(int v) => v.toString().padLeft(2, '0');
     String hm(DateTime x) => '${two(x.hour)}:${two(x.minute)}';
@@ -425,6 +426,46 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (code != null) SettingsStore.setLang(code);
   }
 
+  Future<void> _chooseOrientation() async {
+    final pal = _pal;
+    final opts = {
+      'auto': tr('Автоповорот', 'Auto rotate'),
+      'portrait': tr('Вертикально', 'Portrait'),
+      'landscape': tr('Горизонтально', 'Landscape'),
+    };
+    final o = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        backgroundColor: pal.surface,
+        children: [
+          for (final e in opts.entries)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, e.key),
+              child: Row(children: [
+                Icon(
+                    e.key == SettingsStore.orientation
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_off,
+                    color: pal.pace,
+                    size: 20),
+                const SizedBox(width: 12),
+                Text(e.value, style: TextStyle(fontSize: 16, color: pal.text)),
+              ]),
+            ),
+        ],
+      ),
+    );
+    if (o != null) {
+      await SettingsStore.setOrientation(o);
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _setFull(bool v) {
+    setState(() => _full = v);
+    SystemChrome.setEnabledSystemUIMode(v ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+  }
+
   // ---- build -------------------------------------------------------------------
 
   @override
@@ -432,9 +473,17 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final s = _series;
     final pal = _pal;
     final dark = pal.dark;
+    final landscape = MediaQuery.of(context).orientation == Orientation.landscape;
+    if (_full && !landscape) {
+      // turned back to portrait: leave full screen
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _full) _setFull(false);
+      });
+    }
+    final full = _full && landscape && s != null && !_loading;
     return Scaffold(
       backgroundColor: pal.bg,
-      appBar: AppBar(
+      appBar: full ? null : AppBar(
         toolbarHeight: _data == null ? 46 : 54,
         backgroundColor: pal.appBar,
         surfaceTintColor: Colors.transparent,
@@ -445,7 +494,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(_data == null ? 'RUNKEE' : _titleOf(_data!),
+              Text(_data == null ? 'RUNKEE.app' : _titleOf(_data!),
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.title)),
               if (_data != null && s != null)
                 Text(
@@ -474,6 +523,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
               if (v == 1) _showRecent();
               if (v == 2) SettingsStore.setDark(!dark);
               if (v == 3) _chooseLang();
+              if (v == 4) _chooseOrientation();
             },
             itemBuilder: (_) => [
               PopupMenuItem(
@@ -496,6 +546,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   child: ListTile(
                       leading: const Icon(Icons.translate),
                       title: Text('${tr('Язык', 'Language')}: ${Lang.names[Lang.code.value]}'))),
+              PopupMenuItem(
+                  value: 4,
+                  child: ListTile(
+                      leading: const Icon(Icons.screen_rotation),
+                      title: Text(tr('Ориентация экрана', 'Screen orientation')))),
             ],
           ),
         ],
@@ -578,6 +633,25 @@ class _ViewerScreenState extends State<ViewerScreen> {
             ]);
     }
 
+    if (_full && landscape) {
+      return Stack(children: [
+        Positioned.fill(child: SafeArea(child: chart)),
+        Positioned(
+          right: 6,
+          top: 6,
+          child: Material(
+            color: pal.surface.withOpacity(0.85),
+            shape: const CircleBorder(),
+            elevation: 2,
+            child: IconButton(
+              icon: Icon(Icons.fullscreen_exit, color: pal.text),
+              onPressed: () => _setFull(false),
+            ),
+          ),
+        ),
+      ]);
+    }
+
     return Column(
       children: [
         _Readout(series: s, t: _cursorT, pal: pal),
@@ -606,6 +680,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     _fitToken++;
                   })
               : null,
+          onFull: landscape ? () => _setFull(true) : null,
         ),
       ],
     );
@@ -725,6 +800,7 @@ class _Controls extends StatelessWidget {
   final ValueChanged<bool> onCadence;
   final VoidCallback onZoomIn, onZoomOut, onReset, onFitAll;
   final VoidCallback? onMap;
+  final VoidCallback? onFull;
 
   const _Controls({
     required this.data,
@@ -739,6 +815,7 @@ class _Controls extends StatelessWidget {
     required this.onReset,
     required this.onFitAll,
     this.onMap,
+    this.onFull,
   });
 
   @override
@@ -767,6 +844,7 @@ class _Controls extends StatelessWidget {
                 b(showCadence ? Icons.directions_run : Icons.directions_walk, tr('Каденс', 'Cadence'),
                     () => onCadence(!showCadence)),
               b(Icons.map_outlined, tr('Карта', 'Map'), onMap),
+              if (onFull != null) b(Icons.fullscreen, tr('График на весь экран', 'Chart full screen'), onFull),
             ],
           ),
         ),
