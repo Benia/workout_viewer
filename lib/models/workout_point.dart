@@ -55,9 +55,11 @@ class WorkoutData {
   final DateTime? startTime;
   final List<WorkoutPoint> points;
   final List<Lap> laps;
+  final String? name; // activity / workout name from the file
 
   const WorkoutData({
     required this.sourceName,
+    this.name,
     required this.points,
     this.startTime,
     this.laps = const [],

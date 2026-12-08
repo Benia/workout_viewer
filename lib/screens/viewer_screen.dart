@@ -372,22 +372,57 @@ class _ViewerScreenState extends State<ViewerScreen> {
     'янв', 'фев', 'мар', 'апр', 'май', 'июн',
     'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'
   ];
+  static const _wdDe = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+  static const _monDe = [
+    'Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'
+  ];
   static const _monEn = [
     'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
     'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
   ];
 
   static String _titleOf(WorkoutData d) {
-    final st = d.startTime?.toLocal();
-    if (st == null) return d.sourceName;
+    final st = (d.startTime ?? _firstTime(d))?.toLocal();
+    if (st == null) return d.name ?? 'RUNKEE';
     final fin = d.points.last.timestamp?.toLocal() ?? st;
     String two(int v) => v.toString().padLeft(2, '0');
     String hm(DateTime x) => '${two(x.hour)}:${two(x.minute)}';
-    final en = Lang.en.value;
-    final wd = (en ? _wdEn : _wdRu)[st.weekday - 1];
-    final mon = (en ? _monEn : _monRu)[st.month - 1];
+    final c = Lang.code.value;
+    final wd = (c == 'en' ? _wdEn : (c == 'de' ? _wdDe : _wdRu))[st.weekday - 1];
+    final mon = (c == 'en' ? _monEn : (c == 'de' ? _monDe : _monRu))[st.month - 1];
     return '$wd ${two(st.day)} $mon ${st.year} '
         '${hm(st)}-${hm(fin)}';
+  }
+
+  static DateTime? _firstTime(WorkoutData d) {
+    for (final p in d.points) {
+      if (p.timestamp != null) return p.timestamp;
+    }
+    return null;
+  }
+
+  Future<void> _chooseLang() async {
+    final pal = _pal;
+    final code = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        backgroundColor: pal.surface,
+        children: [
+          for (final e in Lang.names.entries)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, e.key),
+              child: Row(children: [
+                Icon(e.key == Lang.code.value ? Icons.radio_button_checked : Icons.radio_button_off,
+                    color: pal.pace, size: 20),
+                const SizedBox(width: 12),
+                Text(e.value, style: TextStyle(fontSize: 16, color: pal.text)),
+              ]),
+            ),
+        ],
+      ),
+    );
+    if (code != null) SettingsStore.setLang(code);
   }
 
   // ---- build -------------------------------------------------------------------
@@ -413,7 +448,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
               Text(_data == null ? 'RUNKEE' : _titleOf(_data!),
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.title)),
               if (_data != null && s != null)
-                Text(_totals(_data!, s),
+                Text(
+                    [if (_data!.name != null) _data!.name!, _totals(_data!, s)].join(' · '),
                     style: TextStyle(
                         fontSize: 14, fontWeight: FontWeight.w600, color: pal.title.withOpacity(0.85))),
             ],
@@ -437,7 +473,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
               if (v == 0) _editZones();
               if (v == 1) _showRecent();
               if (v == 2) SettingsStore.setDark(!dark);
-              if (v == 3) SettingsStore.setLang(!Lang.en.value);
+              if (v == 3) _chooseLang();
             },
             itemBuilder: (_) => [
               PopupMenuItem(
@@ -459,7 +495,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   value: 3,
                   child: ListTile(
                       leading: const Icon(Icons.translate),
-                      title: Text(Lang.en.value ? 'Русский' : 'English'))),
+                      title: Text('${tr('Язык', 'Language')}: ${Lang.names[Lang.code.value]}'))),
             ],
           ),
         ],
@@ -521,6 +557,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
             onSelect: (r) => _onSelect(r, refit: false),
             onSelectEnd: _onMapSelectEnd,
             follow: _sel == null,
+            dark: pal.dark,
             onToggleSatellite: () {
               setState(() => _satellite = !_satellite);
               SettingsStore.saveSatellite(_satellite);

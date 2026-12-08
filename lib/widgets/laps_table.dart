@@ -89,8 +89,7 @@ class _LapsTableState extends State<LapsTable> {
   }
 
   String _km(double m) {
-    final s = (m / 1000).toStringAsFixed(2);
-    return Lang.en.value ? s : s.replaceAll('.', ',');
+    return Lang.num((m / 1000).toStringAsFixed(2));
   }
 
   Widget _summary() {
@@ -166,11 +165,16 @@ class _LapsTableState extends State<LapsTable> {
         Padding(
           padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
           child: Text(
-            (widget.series.lapsFromDevice
-                    ? ''
-                    : tr('В файле нет кругов — отрезки по 1 км. ', 'No laps in file — 1 km splits. ')) +
-                tr('● — рабочий круг (нажми, чтобы переключить). Долгое нажатие + протяжка — выделить несколько.',
-                    '● — working lap (tap to toggle). Long press + drag — select several.'),
+            [
+              if (!widget.series.lapsFromDevice)
+                tr('В файле нет кругов — отрезки по 1 км.', 'No laps in file — 1 km splits.'),
+              tr('● — рабочий круг; нажми на него, чтобы переключить.',
+                  '● — working lap; tap it to toggle.'),
+              tr('Нажатие на строку — круг на графике и карте.',
+                  'Tap a row — show the lap on the chart and map.'),
+              tr('Долгое нажатие + протяжка — выделить несколько кругов.',
+                  'Long press + drag — select several laps.'),
+            ].join('\n'),
             style: TextStyle(fontSize: 11.5, color: pal.muted),
           ),
         ),

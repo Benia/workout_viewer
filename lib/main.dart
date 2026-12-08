@@ -25,7 +25,7 @@ class RunkeeApp extends StatelessWidget {
   Widget build(BuildContext context) {
     const seed = Color(0xFF1565C0);
     return ListenableBuilder(
-      listenable: Listenable.merge([SettingsStore.darkMode, Lang.en]),
+      listenable: Listenable.merge([SettingsStore.darkMode, Lang.code]),
       builder: (_, __) => _app(SettingsStore.darkMode.value, seed),
     );
   }

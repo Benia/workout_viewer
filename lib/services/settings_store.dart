@@ -64,13 +64,13 @@ class SettingsStore {
   // ---- language -----------------------------------------------------------
   static Future<void> loadLang() async {
     final p = await SharedPreferences.getInstance();
-    Lang.en.value = p.getBool('lang_en') ?? false;
+    Lang.code.value = p.getString('lang') ?? ((p.getBool('lang_en') ?? false) ? 'en' : 'ru');
   }
 
-  static Future<void> setLang(bool en) async {
-    Lang.en.value = en;
+  static Future<void> setLang(String code) async {
+    Lang.code.value = code;
     final p = await SharedPreferences.getInstance();
-    await p.setBool('lang_en', en);
+    await p.setString('lang', code);
   }
 
   // ---- collapsed scales -----------------------------------------------------

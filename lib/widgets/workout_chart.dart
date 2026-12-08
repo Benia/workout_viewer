@@ -333,7 +333,7 @@ class WorkoutChartState extends State<WorkoutChart>
                   excluded: widget.excluded,
                   left: _lw,
                   right: _rw,
-                  en: Lang.en.value,
+                  lang: Lang.code.value,
                 ),
               ),
             ),
@@ -467,7 +467,7 @@ class _ChartPainter extends CustomPainter {
   final ViewRange? selection;
   final Set<int> excluded;
   final double left, right;
-  final bool en;
+  final String lang;
 
   _ChartPainter({
     required this.series,
@@ -479,7 +479,7 @@ class _ChartPainter extends CustomPainter {
     required this.excluded,
     required this.left,
     required this.right,
-    required this.en,
+    required this.lang,
     this.selection,
     this.cursorT,
   });
@@ -560,7 +560,7 @@ class _ChartPainter extends CustomPainter {
 
   void _ranges() {
     hrLo = 80;
-    hrHi = 190;
+    hrHi = 200;
     final fin = series.paceMin.where((v) => v.isFinite).toList()..sort();
     if (fin.length > 10) {
       final p90 = fin[(fin.length * 0.90).floor()];
@@ -666,14 +666,31 @@ class _ChartPainter extends CustomPainter {
   }
 
   void _laps(Canvas c) {
+    final col = pal.dark ? const Color(0xFF9E9E9E) : const Color(0xFF555555);
     final p = Paint()
-      ..color = pal.lap
-      ..strokeWidth = 2;
+      ..color = col
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6;
+    final dashes = Path();
     for (final l in series.laps) {
       if (l.startSec < t0 - 1 || l.startSec > t1 + 1) continue;
       final x = xT(l.startSec);
-      if (l.index > 1) c.drawLine(Offset(x, plot.top), Offset(x, plot.bottom), p);
-      _tag(c, '${tr('К', 'L')}${l.index}', Offset(x + 3, plot.top + 2), pal.lap, pal.tagBg, force: true);
+      if (l.index > 1) {
+        _dashInto(dashes, [Offset(x, plot.top), Offset(x, plot.bottom)], 7, 4);
+      }
+    }
+    c.drawPath(dashes, p);
+    // lap number inside a circle at the top of the line
+    for (final l in series.laps) {
+      if (l.startSec < t0 - 1 || l.startSec > t1 + 1) continue;
+      final x = xT(l.startSec);
+      final tp = _tp('${l.index}', pal.dark ? Colors.black : Colors.white, 10, true);
+      final r = math.max(9.0, tp.width / 2 + 4);
+      final cx = math.max(plot.left + r + 1, x);
+      final ctr = Offset(cx, plot.top + r + 2);
+      c.drawCircle(ctr, r, Paint()..color = col);
+      tp.paint(c, ctr - Offset(tp.width / 2, tp.height / 2));
+      _placed.add(Rect.fromCircle(center: ctr, radius: r + 1));
     }
   }
 
@@ -925,7 +942,7 @@ class _ChartPainter extends CustomPainter {
       final major = t % 60 == 0;
       _text(c, _fmtHms(t), Offset(x, plot.bottom + 3),
           major ? pal.timeAxis : pal.timeAxis.withOpacity(0.7), 10,
-          center: true, bold: major);
+          center: true, bold: true);
     }
 
     // distance row
@@ -947,9 +964,9 @@ class _ChartPainter extends CustomPainter {
       final x = xT(t);
       final whole = (km - km.round()).abs() < 1e-6;
       _text(c,
-          '${km.toStringAsFixed(ds < 0.1 ? 2 : (whole ? 0 : 1)).replaceAll('.', en ? '.' : ',')} ${tr('км', 'km')}',
+          '${Lang.num(km.toStringAsFixed(ds < 0.1 ? 2 : (whole ? 0 : 1)))} ${tr('км', 'km')}',
           Offset(x, plot.bottom + 18), whole ? pal.distAxis : pal.distAxis.withOpacity(0.7), 10,
-          center: true, bold: whole);
+          center: true, bold: true);
     }
   }
 
@@ -1024,7 +1041,7 @@ class _ChartPainter extends CustomPainter {
         r,
         _stroke
           ..color = fg
-          ..strokeWidth = strong ? 1.4 : 0.7);
+          ..strokeWidth = 0.7);
     tp.paint(c, Offset(box.left + 3, box.top + 1));
   }
 
@@ -1041,7 +1058,7 @@ class _ChartPainter extends CustomPainter {
       old.excluded != excluded ||
       old.left != left ||
       old.right != right ||
-      old.en != en;
+      old.lang != lang;
 }
 
 String _fmtHms(double s) {
@@ -1069,6 +1086,5 @@ String fmtPace(double p) => _fmtPace(p);
 
 /// Kilometres from metres: "1,23" in Russian, "1.23" in English.
 String fmtKm(double meters) {
-  final s = (meters / 1000).toStringAsFixed(2);
-  return Lang.en.value ? s : s.replaceAll('.', ',');
+  return Lang.num((meters / 1000).toStringAsFixed(2));
 }

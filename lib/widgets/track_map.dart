@@ -26,6 +26,7 @@ class TrackMap extends StatefulWidget {
   final VoidCallback? onSelectEnd;
   /// Keep the segment in view while the chart is scrolled.
   final bool follow;
+  final bool dark;
 
   const TrackMap({
     super.key,
@@ -42,13 +43,101 @@ class TrackMap extends StatefulWidget {
     this.onSelect,
     this.onSelectEnd,
     this.follow = true,
+    this.dark = false,
   });
 
   @override
   State<TrackMap> createState() => _TrackMapState();
 }
 
-class _TrackMapState extends State<TrackMap> {
+class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin {
+  // runner marker: slides to the new cursor position, legs move while sliding
+  late final AnimationController _anim = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 500))
+    ..addListener(() => setState(() {}));
+  LatLng? _from, _to;
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
+
+  LatLng? _shown() {
+    final a = _from, b = _to;
+    if (b == null) return null;
+    if (a == null || !_anim.isAnimating) return b;
+    final u = Curves.easeOut.transform(_anim.value);
+    return LatLng(a.latitude + (b.latitude - a.latitude) * u,
+        a.longitude + (b.longitude - a.longitude) * u);
+  }
+
+  void _moveRunner() {
+    final next = _cursor();
+    if (next == null) {
+      _to = null;
+      return;
+    }
+    final cur = _shown();
+    _from = cur;
+    _to = next;
+    if (cur != null && _dM(cur, next) < 600) {
+      _anim.forward(from: 0);
+    } else {
+      _anim.value = 1;
+    }
+  }
+
+  /// Direction of running at the cursor, degrees clockwise from north.
+  double _bearing() {
+    final ct = widget.cursorT;
+    if (ct == null) return 90;
+    final s = widget.series;
+    final i = s.indexNearTime(ct);
+    int? a, b;
+    for (var k = i; k >= 0 && k >= i - 8; k--) {
+      if (s.lat[k] != null) a = k;
+    }
+    for (var k = i; k < s.length && k <= i + 8; k++) {
+      if (s.lat[k] != null) b = k;
+    }
+    if (a == null || b == null || a == b) return 90;
+    final dy = s.lat[b]! - s.lat[a]!;
+    final dx = (s.lon[b]! - s.lon[a]!) * math.cos(s.lat[i]! * math.pi / 180);
+    return (math.atan2(dx, dy) * 180 / math.pi + 360) % 360;
+  }
+
+  Widget _runner() {
+    final deg = _bearing();
+    final west = deg > 180;
+    final legs = _anim.isAnimating && ((_anim.value * 8).floor().isOdd);
+    return Stack(alignment: Alignment.center, children: [
+      // direction arrow around the badge
+      Transform.rotate(
+        angle: deg * math.pi / 180,
+        child: const Align(
+          alignment: Alignment.topCenter,
+          child: Icon(Icons.navigation, size: 14, color: Color(0xFFFF6F00)),
+        ),
+      ),
+      Container(
+        width: 28,
+        height: 28,
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFC107),
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white, width: 2),
+          boxShadow: const [BoxShadow(blurRadius: 3, color: Colors.black45)],
+        ),
+        child: Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.diagonal3Values(west ? -1 : 1, 1, 1),
+          child: Icon(legs ? Icons.directions_walk : Icons.directions_run,
+              size: 18, color: Colors.black87),
+        ),
+      ),
+    ]);
+  }
   final _ctrl = MapController();
   bool _ready = false;
   late List<LatLng> _all;
@@ -58,12 +147,14 @@ class _TrackMapState extends State<TrackMap> {
   void initState() {
     super.initState();
     _buildAll();
+    _to = _cursor();
   }
 
   @override
   void didUpdateWidget(covariant TrackMap old) {
     super.didUpdateWidget(old);
     if (old.series != widget.series) _buildAll();
+    if (old.cursorT != widget.cursorT) _moveRunner();
     if (old.fitToken != widget.fitToken) {
       _fitSegment();
     } else if (widget.follow &&
@@ -281,7 +372,8 @@ class _TrackMapState extends State<TrackMap> {
       );
     }
     final seg = _segment();
-    final cur = _cursor();
+    final cur = _shown();
+    final dark = widget.dark;
     final sat = widget.satellite;
 
     return Stack(
@@ -318,6 +410,7 @@ class _TrackMapState extends State<TrackMap> {
                     urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                     userAgentPackageName: 'com.workout.viewer',
                     maxNativeZoom: 19,
+                    tileBuilder: dark ? darkModeTileBuilder : null,
                   ),
             PolylineLayer(
               polylines: [
@@ -343,7 +436,7 @@ class _TrackMapState extends State<TrackMap> {
                 if (seg.length > 1)
                   Marker(point: seg.last, width: 14, height: 14, child: _dot(Colors.black)),
                 if (cur != null)
-                  Marker(point: cur, width: 24, height: 24, child: _dot(const Color(0xFFFFC107))),
+                  Marker(point: cur, width: 46, height: 46, child: _runner()),
               ],
             ),
           ],
@@ -358,11 +451,14 @@ class _TrackMapState extends State<TrackMap> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.9),
+                    color: dark ? const Color(0xEE1F1F1F) : Colors.white.withOpacity(0.9),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(widget.title!,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: dark ? const Color(0xFFE8E6E3) : Colors.black87)),
                 ),
             ],
           ),
@@ -385,7 +481,7 @@ class _TrackMapState extends State<TrackMap> {
           child: Text(
             sat ? '© Esri World Imagery' : '© OpenStreetMap',
             style: TextStyle(
-                fontSize: 9, color: sat ? Colors.white70 : Colors.black54),
+                fontSize: 9, color: (sat || widget.dark) ? Colors.white70 : Colors.black54),
           ),
         ),
       ],
@@ -404,13 +500,16 @@ class _TrackMapState extends State<TrackMap> {
   Widget _btn(IconData i, VoidCallback? f) => Padding(
         padding: const EdgeInsets.only(bottom: 4),
         child: Material(
-          color: Colors.white.withOpacity(0.92),
+          color: widget.dark ? const Color(0xEE2A2A2A) : Colors.white.withOpacity(0.92),
           shape: const CircleBorder(),
           elevation: 2,
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: f,
-            child: Padding(padding: const EdgeInsets.all(7), child: Icon(i, size: 20)),
+            child: Padding(
+                padding: const EdgeInsets.all(7),
+                child: Icon(i,
+                    size: 20, color: widget.dark ? const Color(0xFFE8E6E3) : Colors.black87)),
           ),
         ),
       );

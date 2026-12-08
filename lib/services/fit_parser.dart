@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:convert';
 import 'dart:typed_data';
 
 import '../models/workout_point.dart';
@@ -25,6 +26,7 @@ class FitParser {
     final end = math.min(headerSize + dataSize, bytes.length);
 
     final defs = <int, _Def>{};
+    final names = <String, String>{}; // 'global:field' -> text
     int? lastTs;
 
     final recs = <Map<int, num>>[];
@@ -45,7 +47,7 @@ class FitParser {
           if (offset < (lastTs & 0x1F)) ts += 0x20;
           lastTs = ts;
         }
-        final vals = _readData(bd, pos, def);
+        final vals = _readData(bd, pos, def, names);
         pos += def.totalSize;
         _dispatch(def.global, vals, lastTs, recs, recTs, lapMsgs);
         continue;
@@ -78,7 +80,7 @@ class FitParser {
       } else {
         final def = defs[local];
         if (def == null) throw FormatException('FIT: нет определения для $local');
-        final vals = _readData(bd, pos, def);
+        final vals = _readData(bd, pos, def, names);
         pos += def.totalSize;
         final ts = vals[253];
         if (ts != null) lastTs = ts.toInt();
@@ -144,8 +146,10 @@ class FitParser {
     }
     laps.sort((a, b) => a.startSec.compareTo(b.startSec));
 
+    final title = names['26:8'] ?? names['18:110'] ?? names['12:3'];
     return WorkoutData(
       sourceName: name,
+      name: (title == null || title.trim().isEmpty) ? null : title.trim(),
       startTime: points.first.timestamp,
       points: points,
       laps: laps,
@@ -170,10 +174,20 @@ class FitParser {
     }
   }
 
-  static Map<int, num> _readData(ByteData bd, int pos, _Def def) {
+  static Map<int, num> _readData(ByteData bd, int pos, _Def def, Map<String, String> names) {
     final out = <int, num>{};
     var p = pos;
     for (final f in def.fields) {
+      if ((f.baseType & 0x1F) == 7 &&
+          (def.global == 12 && f.num == 3 ||
+              def.global == 26 && f.num == 8 ||
+              def.global == 18 && f.num == 110) &&
+          p + f.size <= bd.lengthInBytes) {
+        final raw = bd.buffer.asUint8List(bd.offsetInBytes + p, f.size);
+        final end = raw.indexOf(0);
+        final txt = utf8.decode(end >= 0 ? raw.sublist(0, end) : raw, allowMalformed: true);
+        if (txt.isNotEmpty) names['${def.global}:${f.num}'] = txt;
+      }
       final bt = f.baseType & 0x1F;
       final bs = bt < _baseSize.length ? _baseSize[bt] : 1;
       if (f.size >= bs && bt != 7 && bt != 13 && p + bs <= bd.lengthInBytes) {
