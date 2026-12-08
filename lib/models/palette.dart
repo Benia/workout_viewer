@@ -30,6 +30,8 @@ class Palette {
   final Color down;
   final Color timeAxis;
   final Color distAxis;
+  final List<Color> pillZones; // HR cells in the lap table
+  final Color pillText;
 
   const Palette({
     required this.dark,
@@ -60,6 +62,8 @@ class Palette {
     required this.down,
     required this.timeAxis,
     required this.distAxis,
+    required this.pillZones,
+    required this.pillText,
   });
 
   static const light = Palette(
@@ -97,6 +101,14 @@ class Palette {
     down: Color(0xFF2E7D32),
     timeAxis: Color(0xFF1B5E20),
     distAxis: Color(0xFF6A1B9A),
+    pillZones: [
+      Color(0xFFC5D3E3),
+      Color(0xFFCFE08F),
+      Color(0xFFF2D57E),
+      Color(0xFFF4B26C),
+      Color(0xFFF09090),
+    ],
+    pillText: Color(0xFF8E0000),
   );
 
   // close to the Claude app dark look
@@ -135,6 +147,14 @@ class Palette {
     down: Color(0xFF81C784),
     timeAxis: Color(0xFF81C784),
     distAxis: Color(0xFFCE93D8),
+    pillZones: [
+      Color(0xFF4A6585),
+      Color(0xFF5E7F2E),
+      Color(0xFF9A7A1F),
+      Color(0xFFA85A1E),
+      Color(0xFFA83232),
+    ],
+    pillText: Colors.white,
   );
 
   static Palette of(bool dark) => dark ? night : light;

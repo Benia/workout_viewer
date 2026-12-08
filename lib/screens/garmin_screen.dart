@@ -32,7 +32,28 @@ class _GarminScreenState extends State<GarminScreen> {
   String? _mfa; // MFA method when a code is required
   final List<GarminActivity> _items = [];
   bool _more = true;
-  bool _onlyRuns = true;
+  final Set<String> _cats = {'run'}; // empty = everything
+
+  static const _catIcons = {
+    'run': Icons.directions_run,
+    'bike': Icons.directions_bike,
+    'hike': Icons.hiking,
+    'walk': Icons.directions_walk,
+    'swim': Icons.pool,
+    'other': Icons.fitness_center,
+  };
+
+  String _catName(String c) => switch (c) {
+        'run' => tr('Бег', 'Running'),
+        'bike' => tr('Велосипед', 'Cycling'),
+        'hike' => tr('Хайкинг', 'Hiking'),
+        'walk' => tr('Ходьба', 'Walking'),
+        'swim' => tr('Плавание', 'Swimming'),
+        _ => tr('Другое', 'Other'),
+      };
+
+  List<GarminActivity> get _shown =>
+      _cats.isEmpty ? _items : _items.where((a) => _cats.contains(a.category)).toList();
 
   Palette get pal => Palette.of(Theme.of(context).brightness == Brightness.dark);
 
@@ -96,9 +117,14 @@ class _GarminScreenState extends State<GarminScreen> {
       _items.clear();
       _more = true;
     }
-    final got = await _gc.activities(start: _items.length, limit: 30);
-    _items.addAll(got);
-    _more = got.length == 30;
+    // with a filter on, keep paging (max 5 pages) until something to show
+    for (var page = 0; page < 5; page++) {
+      final before = _shown.length;
+      final got = await _gc.activities(start: _items.length, limit: 30);
+      _items.addAll(got);
+      _more = got.length == 30;
+      if (!_more || _shown.length - before >= 10) break;
+    }
   }
 
   Future<void> _open(GarminActivity a) => _run(() async {
@@ -192,17 +218,36 @@ class _GarminScreenState extends State<GarminScreen> {
   }
 
   Widget _list() {
-    final items = _onlyRuns ? _items.where((a) => a.isRun).toList() : _items;
+    final items = _shown;
     return RefreshIndicator(
       onRefresh: () => _load(reset: true),
       child: ListView.builder(
         itemCount: items.length + 2,
         itemBuilder: (_, k) {
           if (k == 0) {
-            return SwitchListTile(
-              value: _onlyRuns,
-              onChanged: (v) => setState(() => _onlyRuns = v),
-              title: Text(tr('Только бег', 'Runs only'), style: TextStyle(color: pal.text)),
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+              child: Row(children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: FilterChip(
+                    label: Text(tr('Все', 'All')),
+                    selected: _cats.isEmpty,
+                    onSelected: (_) => setState(() => _cats.clear()),
+                  ),
+                ),
+                for (final c in _catIcons.keys)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: FilterChip(
+                      avatar: Icon(_catIcons[c], size: 18),
+                      label: Text(_catName(c)),
+                      selected: _cats.contains(c),
+                      onSelected: (v) => setState(() => v ? _cats.add(c) : _cats.remove(c)),
+                    ),
+                  ),
+              ]),
             );
           }
           if (k == items.length + 1) {
@@ -223,7 +268,7 @@ class _GarminScreenState extends State<GarminScreen> {
               ? ''
               : '${two(st.day)}.${two(st.month)}.${st.year} ${two(st.hour)}:${two(st.minute)}';
           return ListTile(
-            leading: Icon(a.isRun ? Icons.directions_run : Icons.fitness_center, color: pal.pace),
+            leading: Icon(_catIcons[a.category], color: pal.pace),
             title: Text(a.name.isEmpty ? a.type : a.name,
                 style: TextStyle(color: pal.title, fontWeight: FontWeight.w700)),
             subtitle: Text(

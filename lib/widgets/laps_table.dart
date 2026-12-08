@@ -1,12 +1,13 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../l10n.dart';
 import '../models/hr_zones.dart';
 import '../models/palette.dart';
 import '../services/series_processor.dart';
-import 'workout_chart.dart' show fmtHms, fmtPace;
+import 'workout_chart.dart' show fmtHms, fmtPace, longPressHold;
 
 /// Lap table filling the whole width.
 /// Tap a row -> [onLap]. Tap the round mark -> working / non-working.
@@ -56,9 +57,9 @@ class _LapsTableState extends State<LapsTable> {
     if (hr == null) return Colors.transparent;
     final b = widget.zones.bands;
     for (var k = 0; k < b.length; k++) {
-      if (hr >= b[k].low && hr < b[k].high) return pal.zones[k];
+      if (hr >= b[k].low && hr < b[k].high) return pal.pillZones[k];
     }
-    return pal.zones.last;
+    return pal.pillZones.last;
   }
 
   Widget _cell(int col, Widget child, {Alignment align = Alignment.centerRight}) => Expanded(
@@ -79,7 +80,7 @@ class _LapsTableState extends State<LapsTable> {
           borderRadius: BorderRadius.circular(4),
         ),
         child: Text(hr?.round().toString() ?? '–',
-            style: st.copyWith(color: pal.hr, fontWeight: FontWeight.w700)),
+            style: st.copyWith(color: pal.pillText, fontWeight: FontWeight.w700)),
       );
 
   int _rowAt(double dy) {
@@ -188,9 +189,16 @@ class _LapsTableState extends State<LapsTable> {
         ),
         Divider(height: 8, color: pal.muted.withOpacity(0.4)),
         Expanded(
-          child: GestureDetector(
-            onLongPressStart: (d) => setState(() => _a = _b = _rowAt(d.localPosition.dy)),
-            onLongPressMoveUpdate: (d) => setState(() => _b = _rowAt(d.localPosition.dy)),
+          child: RawGestureDetector(
+            gestures: {
+              LongPressGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+                () => LongPressGestureRecognizer(duration: longPressHold),
+                (r) => r
+                  ..onLongPressStart = ((d) => setState(() => _a = _b = _rowAt(d.localPosition.dy)))
+                  ..onLongPressMoveUpdate = ((d) => setState(() => _b = _rowAt(d.localPosition.dy))),
+              ),
+            },
             child: ListView.builder(
               controller: _scroll,
               itemExtent: _rowH,

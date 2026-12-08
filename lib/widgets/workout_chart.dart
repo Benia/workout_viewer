@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
@@ -9,6 +10,9 @@ import '../models/palette.dart';
 import '../services/series_processor.dart';
 
 typedef TimeCallback = void Function(double elapsedSec);
+
+/// Hold time before a long press starts a selection.
+const longPressHold = Duration(milliseconds: 850);
 
 /// Visible time window of the chart (seconds from start).
 class ViewRange {
@@ -374,15 +378,31 @@ class WorkoutChartState extends State<WorkoutChart>
             right: _rw,
           ),
           Expanded(
-            child: GestureDetector(
+            child: RawGestureDetector(
               behavior: HitTestBehavior.opaque,
-              onScaleStart: _onScaleStart,
-              onScaleUpdate: _onScaleUpdate,
-              onScaleEnd: _onScaleEnd,
-              onTapUp: _onTap,
-              onLongPressStart: _onLongStart,
-              onLongPressMoveUpdate: _onLongMove,
-              onLongPressEnd: _onLongEnd,
+              gestures: {
+                ScaleGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<ScaleGestureRecognizer>(
+                  () => ScaleGestureRecognizer(),
+                  (r) => r
+                    ..onStart = _onScaleStart
+                    ..onUpdate = _onScaleUpdate
+                    ..onEnd = _onScaleEnd,
+                ),
+                TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                  () => TapGestureRecognizer(),
+                  (r) => r.onTapUp = _onTap,
+                ),
+                // selection needs a longer hold than the default 0.5 s
+                LongPressGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+                  () => LongPressGestureRecognizer(duration: longPressHold),
+                  (r) => r
+                    ..onLongPressStart = _onLongStart
+                    ..onLongPressMoveUpdate = _onLongMove
+                    ..onLongPressEnd = _onLongEnd,
+                ),
+              },
               child: CustomPaint(
                 size: Size.infinite,
                 painter: _ChartPainter(
@@ -959,17 +979,16 @@ class _ChartPainter extends CustomPainter {
       final h = series.hr[i];
       if (!h.isNaN && !near(hrX, x)) {
         final y = yHr(h.clamp(hrLo, hrHi).toDouble());
-        _tag(c, '${h.round()}', Offset(x, y - 15), hrColor, pal.tagBg, center: true, preferUp: true);
+        _tag(c, '${h.round()}', x, y, hrColor, pal.tagBg, above: true);
       }
       final p = series.paceMin[i];
       if (p.isFinite && p < paceHi && !near(paceX, x)) {
-        _tag(c, _fmtPace(p), Offset(x, yPace(p) + 4), paceColor, pal.tagBg, center: true);
+        _tag(c, _fmtPace(p), x, yPace(p), paceColor, pal.tagBg, above: false);
       }
       if (showCadence) {
         final cd = series.cad[i];
         if (!cd.isNaN) {
-          _tag(c, '${cd.round()}', Offset(x, yCad(cd) - 15), cadColor, pal.tagBg,
-              center: true, preferUp: true);
+          _tag(c, '${cd.round()}', x, yCad(cd), cadColor, pal.tagBg, above: true);
         }
       }
       final e = series.ele[i];
@@ -1007,8 +1026,7 @@ class _ChartPainter extends CustomPainter {
       if (prev != null && x - prev < 34) continue; // too dense at this zoom
       lastX[up] = x;
       final yy = y(val);
-      _tag(c, fmt(val), Offset(x, up ? yy - 16 : yy + 4), col, pal.tagBg,
-          center: true, strong: true, force: true, preferUp: up);
+      _tag(c, fmt(val), x, yy, col, pal.tagBg, above: up, force: true);
       xs.add(x);
     }
     return xs;
@@ -1135,23 +1153,27 @@ class _ChartPainter extends CustomPainter {
 
   /// Value tag. Tags never overlap: a tag that would cover an earlier one is
   /// moved up or down; if no free place is found it is skipped (unless [force]).
-  void _tag(Canvas c, String s, Offset o, Color fg, Color bg,
-      {bool center = false,
-      bool strong = false,
-      bool force = false,
-      bool preferUp = false}) {
+  /// Value tag next to its line at height [lineY]. Tags never overlap.
+  /// Placement order stays tight around the line: preferred side, the other
+  /// side, then one step further out on each side. If nothing is free the tag
+  /// is skipped (or drawn at the preferred place when [force]).
+  void _tag(Canvas c, String s, double cx, double lineY, Color fg, Color bg,
+      {bool above = true, bool force = false}) {
     final tp = _tp(s, fg, 9.5, false);
     final w = tp.width + 6, h = tp.height + 2;
-    var x = center ? o.dx - w / 2 : o.dx;
+    var x = cx - w / 2;
     // keep the whole tag inside the plot
     x = x.clamp(plot.left + 1, math.max(plot.left + 1, plot.right - w - 1)).toDouble();
+    const gap = 3.0;
+    final up0 = lineY - gap - h; // just above the line
+    final dn0 = lineY + gap; // just below the line
     final step = h + 2;
-    final tries = preferUp
-        ? [0.0, -step, -2 * step, step, 2 * step]
-        : [0.0, step, 2 * step, -step, -2 * step];
+    final tops = above
+        ? [up0, dn0, up0 - step, dn0 + step]
+        : [dn0, up0, dn0 + step, up0 - step];
     Rect? box;
-    for (final dy in tries) {
-      final cand = Rect.fromLTWH(x, o.dy + dy, w, h);
+    for (final top in tops) {
+      final cand = Rect.fromLTWH(x, top, w, h);
       if (cand.top < plot.top || cand.bottom > plot.bottom) continue;
       if (_placed.every((p) => !p.overlaps(cand))) {
         box = cand;
@@ -1160,7 +1182,7 @@ class _ChartPainter extends CustomPainter {
     }
     if (box == null) {
       if (!force) return;
-      box = Rect.fromLTWH(x, o.dy, w, h);
+      box = Rect.fromLTWH(x, tops.first.clamp(plot.top, plot.bottom - h).toDouble(), w, h);
     }
     _placed.add(box.inflate(1));
     final r = RRect.fromRectAndRadius(box, const Radius.circular(3));

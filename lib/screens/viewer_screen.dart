@@ -423,7 +423,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   static String _titleOf(WorkoutData d) {
     final st = (d.startTime ?? _firstTime(d))?.toLocal();
-    if (st == null) return d.name ?? 'Rankee';
+    if (st == null) return d.name ?? 'Runkee';
     final fin = d.points.last.timestamp?.toLocal() ?? st;
     String two(int v) => v.toString().padLeft(2, '0');
     String hm(DateTime x) => '${two(x.hour)}:${two(x.minute)}';
@@ -532,21 +532,35 @@ class _ViewerScreenState extends State<ViewerScreen> {
         backgroundColor: pal.appBar,
         surfaceTintColor: Colors.transparent,
         titleSpacing: 12,
-        title: FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(_data == null ? 'Rankee' : _titleOf(_data!),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(_data == null ? 'Runkee' : _titleOf(_data!),
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.title)),
-              if (_data != null && s != null)
-                Text(
-                    [if (_data!.name != null) _data!.name!, _totals(_data!, s)].join(' · '),
+            ),
+            if (_data != null && s != null)
+              // a long workout name is cut with "…" instead of shrinking the text
+              Row(children: [
+                if (_data!.name != null)
+                  Flexible(
+                    child: Text('${_data!.name!} · ',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: pal.title.withOpacity(0.85))),
+                  ),
+                Text(_totals(_data!, s),
+                    maxLines: 1,
                     style: TextStyle(
                         fontSize: 14, fontWeight: FontWeight.w600, color: pal.title.withOpacity(0.85))),
-            ],
-          ),
+              ]),
+          ],
         ),
         actions: [
           if (s != null)
@@ -999,10 +1013,10 @@ class _Empty extends StatelessWidget {
         Text(
           tr(
               'Открой FIT с часов (или GPX / CSV, можно в ZIP).\n'
-                  'Можно и через «Поделиться» / «Открыть с помощью» → Rankee.\n'
+                  'Можно и через «Поделиться» / «Открыть с помощью» → Runkee.\n'
                   'Готовые PNG тоже открываются.',
               'Open a FIT file from the watch (or GPX / CSV, ZIP is fine).\n'
-                  'Or use Share / Open with → Rankee.\n'
+                  'Or use Share / Open with → Runkee.\n'
                   'Ready-made PNG charts open too.'),
           textAlign: TextAlign.center,
           style: TextStyle(color: pal.text),

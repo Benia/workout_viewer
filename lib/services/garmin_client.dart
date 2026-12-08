@@ -305,7 +305,18 @@ class GarminActivity {
         (j['duration'] as num?)?.toDouble() ?? 0,
       );
 
-  bool get isRun => type.contains('run');
+  bool get isRun => category == 'run';
+
+  /// run, bike, hike, walk, swim, other
+  String get category {
+    final t = type;
+    if (t.contains('run')) return 'run';
+    if (t.contains('cycl') || t.contains('bik')) return 'bike';
+    if (t.contains('hik')) return 'hike';
+    if (t.contains('walk')) return 'walk';
+    if (t.contains('swim')) return 'swim';
+    return 'other';
+  }
 }
 
 class GarminException implements Exception {
