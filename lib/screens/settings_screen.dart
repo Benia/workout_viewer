@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../flavor.dart';
 import '../l10n.dart';
 import '../models/palette.dart';
 import '../services/folder_store.dart';
@@ -256,21 +257,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
               await FolderStore.clear();
               if (mounted) setState(() {});
             }),
-          _note(tr('Тренировки из Garmin и из других приложений сохраняются в эту папку, а все файлы из неё показываются в приложении.',
-              'Workouts from Garmin and from other apps are saved here; all files in it are listed in the app.')),
+          _note(tr('FIT-файлы из других приложений сохраняются в эту папку, а все файлы из неё показываются в приложении.',
+              'FIT files from other apps are saved here; all files in it are listed in the app.')),
         ]),
         SummaryCard(pal: pal, icon: Icons.backup_outlined, title: tr('Резервная копия', 'Backup'), children: [
           _row(Icons.save_alt, tr('Сохранить настройки в папку', 'Save settings to the folder'), onTap: _backup),
           _row(Icons.restore, tr('Восстановить из папки', 'Restore from the folder'), onTap: _restore),
-          _note(tr('Зоны, тема, язык, рабочие круги и остальные настройки. Пароль и ключи Garmin не сохраняются.',
-              'Zones, theme, language, working laps and other settings. Garmin keys are not saved.')),
+          _note(isLab
+              ? tr('Зоны, тема, язык, рабочие круги и остальные настройки. Пароль и ключи Garmin не сохраняются.',
+                  'Zones, theme, language, working laps and other settings. Garmin keys are not saved.')
+              : tr('Зоны, тема, язык, рабочие круги и остальные настройки.',
+                  'Zones, theme, language, working laps and other settings.')),
           if (_backupMsg != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(32, 2, 0, 4),
               child: Text(_backupMsg!, style: TextStyle(color: pal.pace, fontSize: 13, fontWeight: FontWeight.w600)),
             ),
         ]),
-        SummaryCard(pal: pal, icon: Icons.system_update, title: tr('Обновления', 'Updates'), children: [
+        if (isLab) SummaryCard(pal: pal, icon: Icons.system_update, title: tr('Обновления', 'Updates'), children: [
           _row(Icons.refresh, tr('Проверить обновления', 'Check for updates'),
               trailing: _checking
                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
@@ -286,7 +290,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Center(
-            child: Text('Runkee $appVersion ($appBuild)', style: TextStyle(color: pal.muted, fontSize: 12.5)),
+            child: Text('$appTitle $appVersion ($appBuild)', style: TextStyle(color: pal.muted, fontSize: 12.5)),
           ),
         ),
       ]),

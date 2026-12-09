@@ -26,6 +26,22 @@ android {
         versionName = flutter.versionName
     }
 
+    // lab  = personal Runkee Lab: unofficial Garmin download, self-update (APK)
+    // play = Runkee for Google Play (AAB): FIT files only, updates via Play
+    flavorDimensions += "store"
+    productFlavors {
+        lab {
+            dimension "store"
+            applicationId "com.workout.viewer"
+            resValue "string", "app_name", "Runkee Lab"
+        }
+        play {
+            dimension "store"
+            applicationId "app.runkee"
+            resValue "string", "app_name", "Runkee"
+        }
+    }
+
     // Permanent key from the GitHub secrets (decoded by the workflow), so every
     // build installs over the previous one. Without it: debug key as before.
     def ksPath = System.getenv("RUNKEE_KEYSTORE_PATH")

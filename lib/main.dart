@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 
+import 'flavor.dart';
 import 'l10n.dart';
 import 'screens/viewer_screen.dart';
 import 'services/settings_store.dart';
@@ -32,7 +33,7 @@ class RunkeeApp extends StatelessWidget {
 
   Widget _app(bool dark, Color seed) {
     return MaterialApp(
-        title: 'Runkee',
+        title: appTitle,
         debugShowCheckedModeBanner: false,
         themeMode: dark ? ThemeMode.dark : ThemeMode.light,
         theme: ThemeData(

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../flavor.dart';
 import '../l10n.dart';
 import '../models/hr_zones.dart';
 import '../models/palette.dart';
@@ -103,7 +104,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     _loadSettings();
     _viewport.addListener(_onViewport);
     // look for a newer version a moment after start
-    Future.delayed(const Duration(seconds: 3), () async {
+    if (isLab) Future.delayed(const Duration(seconds: 3), () async {
       final u = await Updater.check();
       if (u != null && mounted) showUpdateBanner(context, u);
     });
@@ -951,12 +952,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
             icon: const Icon(Icons.more_vert, color: _Ic.violet),
             onSelected: (v) {
               if (v == 1) _showRecent();
-              if (v == 5) _openGarmin();
+              if (isLab && v == 5) _openGarmin();
               if (v == 6) _showFolder();
               if (v == 7) _openSettings();
             },
             itemBuilder: (_) => [
-              const PopupMenuItem(
+              if (isLab)
+                const PopupMenuItem(
                   value: 5,
                   child: ListTile(
                       leading: Icon(Icons.cloud_download_outlined), title: Text('Garmin Connect'))),
@@ -1565,8 +1567,8 @@ class _FolderList extends StatelessWidget {
         padding: const EdgeInsets.all(24),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Text(
-              tr('Папка для тренировок не выбрана. Тренировки из Garmin и из других приложений будут сохраняться в неё, а все файлы из неё — показываться здесь.',
-                  'Workouts from Garmin and from other apps are saved here; all files in it are listed in the app.'),
+              tr('Папка для тренировок не выбрана. FIT-файлы из других приложений будут сохраняться в неё, а все файлы из неё — показываться здесь.',
+                  'FIT files from other apps are saved here; all files in it are listed in the app.'),
               style: TextStyle(color: pal.text)),
           const SizedBox(height: 16),
           FilledButton.icon(

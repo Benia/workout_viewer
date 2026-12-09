@@ -37,6 +37,8 @@ String tr(String ru, String en) {
 }
 
 const _de = <String, String>{
+  'FIT files from other apps are saved here; all files in it are listed in the app.': 'FIT-Dateien aus anderen Apps werden hier gespeichert; alle Dateien darin erscheinen in der App.',
+  'Zones, theme, language, working laps and other settings.': 'Zonen, Design, Sprache, Arbeitsrunden und weitere Einstellungen.',
   'Wind': 'Wind',
   'Name': 'Name',
   'Distance': 'Distanz',
@@ -220,6 +222,8 @@ const _de = <String, String>{
 };
 
 const _ro = <String, String>{
+  'FIT files from other apps are saved here; all files in it are listed in the app.': 'Fișierele FIT din alte aplicații se salvează aici; toate fișierele din el apar în aplicație.',
+  'Zones, theme, language, working laps and other settings.': 'Zone, temă, limbă, ture de lucru și alte setări.',
   'Wind': 'Vânt',
   'Name': 'Nume',
   'Distance': 'Distanță',

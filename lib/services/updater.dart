@@ -17,18 +17,31 @@ class UpdateInfo {
 /// Checks the GitHub releases of the repository for a newer signed build,
 /// downloads the APK and hands it to the system installer.
 class Updater {
-  static const _api = 'https://api.github.com/repos/Benia/workout_viewer/releases/latest';
+  // Runkee Lab APKs: public releases repo (the code repo may be private);
+  // the code repo is the fallback for older setups.
+  static const _apis = [
+    'https://api.github.com/repos/Benia/runkee-releases/releases/latest',
+    'https://api.github.com/repos/Benia/workout_viewer/releases/latest',
+  ];
   static const _ch = MethodChannel('runkee/install');
 
   /// A newer release, or null (also when offline).
   static Future<UpdateInfo?> check() async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
     try {
-      final req = await client.getUrl(Uri.parse(_api));
-      req.headers.set('Accept', 'application/vnd.github+json');
-      req.headers.set('User-Agent', 'Runkee');
-      final res = await req.close();
-      if (res.statusCode != 200) return null;
+      HttpClientResponse? res;
+      for (final api in _apis) {
+        final req = await client.getUrl(Uri.parse(api));
+        req.headers.set('Accept', 'application/vnd.github+json');
+        req.headers.set('User-Agent', 'Runkee');
+        final r = await req.close();
+        if (r.statusCode == 200) {
+          res = r;
+          break;
+        }
+        await r.drain<void>();
+      }
+      if (res == null) return null;
       final j = jsonDecode(await res.transform(utf8.decoder).join()) as Map<String, dynamic>;
       // tag: v0.9.4-b13
       final m = RegExp(r'^v([\d.]+)-b(\d+)$').firstMatch(j['tag_name'] as String? ?? '');

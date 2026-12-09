@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Runkee Lab (APK) and Runkee for Play (AAB)
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write  # publish a GitHub release for the in-app update check
+  contents: write  # fallback: publish the Lab release in this repo
 
 jobs:
   build:
@@ -38,31 +38,54 @@ jobs:
 
       - run: flutter pub get
 
-      - name: Build
-        env:
-          RUNKEE_KEY_PASSWORD: ${{ secrets.RUNKEE_KEY_PASSWORD }}
-        run: flutter build apk --release
-
-      - name: Name the APK by version
+      - name: Version
         run: |
           VER=$(grep '^version:' pubspec.yaml | sed 's/version: *//')
           NAME=${VER%+*}
           BUILD=${VER#*+}
           echo "TAG=v${NAME}-b${BUILD}" >> "$GITHUB_ENV"
           echo "VNAME=${NAME}" >> "$GITHUB_ENV"
-          cp build/app/outputs/flutter-apk/app-release.apk "runkee-${NAME}.apk"
-          echo "APK=runkee-${NAME}.apk" >> "$GITHUB_ENV"
+          echo "APK=runkee-lab-${NAME}.apk" >> "$GITHUB_ENV"
+          echo "AAB=runkee-play-${NAME}.aab" >> "$GITHUB_ENV"
+
+      - name: Build Runkee Lab (APK)
+        env:
+          RUNKEE_KEY_PASSWORD: ${{ secrets.RUNKEE_KEY_PASSWORD }}
+        run: |
+          flutter build apk --release --flavor lab --dart-define=FLAVOR=lab
+          cp build/app/outputs/flutter-apk/app-lab-release.apk "$APK"
+
+      - name: Build Runkee for Google Play (AAB)
+        env:
+          RUNKEE_KEY_PASSWORD: ${{ secrets.RUNKEE_KEY_PASSWORD }}
+        run: |
+          flutter build appbundle --release --flavor play --dart-define=FLAVOR=play
+          cp build/app/outputs/bundle/playRelease/app-play-release.aab "$AAB"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: workout-viewer-apk
+          name: runkee-lab-apk
           path: ${{ env.APK }}
 
-      - name: Publish release (read by the in-app update check)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runkee-play-aab
+          path: ${{ env.AAB }}
+
+      # Lab release, read by the in-app update check. Goes to the public
+      # Benia/runkee-releases repo when RELEASES_TOKEN is set (the code repo can
+      # then be private), otherwise to this repo.
+      - name: Publish Runkee Lab release
         if: env.RUNKEE_KEYSTORE_PATH != ''
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RT: ${{ secrets.RELEASES_TOKEN }}
+          GT: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete "$TAG" --yes --cleanup-tag || true
           git log -1 --pretty=%B > notes.txt
-          gh release create "$TAG" "$APK" --title "Runkee $VNAME" --notes-file notes.txt --latest
+          if [ -n "$RT" ]; then
+            export GH_TOKEN="$RT"; REPO=Benia/runkee-releases
+          else
+            export GH_TOKEN="$GT"; REPO=${{ github.repository }}
+          fi
+          gh release delete "$TAG" -R "$REPO" --yes --cleanup-tag || true
+          gh release create "$TAG" "$APK" -R "$REPO" --title "Runkee Lab $VNAME" --notes-file notes.txt --latest
