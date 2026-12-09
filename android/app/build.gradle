@@ -24,6 +24,7 @@ android {
 
     // lab  = personal Runkee Lab: unofficial Garmin download, self-update (APK)
     // play = Runkee for Google Play (AAB): FIT files only, updates via Play
+    buildFeatures { resValues = true }
     flavorDimensions += "store"
     productFlavors {
         lab {
