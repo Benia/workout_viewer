@@ -117,7 +117,7 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
         angle: deg * math.pi / 180,
         child: const Align(
           alignment: Alignment.topCenter,
-          child: Icon(Icons.navigation, size: 14, color: Color(0xFFFF6F00)),
+          child: Icon(Icons.navigation, size: 14, color: Color(0xFFFFC107)),
         ),
       ),
       Container(

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import androidx.documentfile.provider.DocumentFile
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -13,6 +14,11 @@ import java.io.File
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var pending: String? = null
+    private var pickResult: MethodChannel.Result? = null
+
+    companion object {
+        private const val PICK_TREE = 4711
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -27,6 +33,79 @@ class MainActivity : FlutterActivity() {
             }
         }
         pending = receive(intent)
+
+        // user-chosen folder for workouts (Storage Access Framework)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/folder")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "pick" -> {
+                        pickResult = result
+                        val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                        )
+                        startActivityForResult(i, PICK_TREE)
+                    }
+                    "name" -> background(result) {
+                        DocumentFile.fromTreeUri(this, Uri.parse(call.argument<String>("uri")))?.name
+                    }
+                    "list" -> background(result) {
+                        val dir = DocumentFile.fromTreeUri(this, Uri.parse(call.argument<String>("uri")))
+                        dir?.listFiles()?.filter { it.isFile }?.map {
+                            mapOf(
+                                "name" to (it.name ?: ""),
+                                "uri" to it.uri.toString(),
+                                "modified" to it.lastModified(),
+                                "size" to it.length(),
+                            )
+                        } ?: emptyList<Map<String, Any>>()
+                    }
+                    "read" -> background(result) {
+                        copyToCache(Uri.parse(call.argument<String>("uri")))
+                    }
+                    "write" -> background(result) {
+                        val dir = DocumentFile.fromTreeUri(this, Uri.parse(call.argument<String>("tree")))
+                            ?: return@background false
+                        val name = call.argument<String>("name")!!
+                        if (dir.findFile(name) != null) return@background false
+                        val mime = if (name.lowercase().endsWith(".zip")) "application/zip"
+                        else "application/octet-stream"
+                        val f = dir.createFile(mime, name) ?: return@background false
+                        contentResolver.openOutputStream(f.uri)!!.use { out ->
+                            File(call.argument<String>("path")!!).inputStream().use { it.copyTo(out) }
+                        }
+                        true
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun background(result: MethodChannel.Result, work: () -> Any?) {
+        Thread {
+            try {
+                val v = work()
+                runOnUiThread { result.success(v) }
+            } catch (e: Exception) {
+                runOnUiThread { result.error("folder", e.message, null) }
+            }
+        }.start()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_TREE) return
+        val uri = if (resultCode == RESULT_OK) data?.data else null
+        if (uri != null) {
+            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+        pickResult?.success(uri?.toString())
+        pickResult = null
     }
 
     override fun onNewIntent(intent: Intent) {

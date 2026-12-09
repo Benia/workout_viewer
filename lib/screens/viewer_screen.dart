@@ -11,6 +11,7 @@ import '../l10n.dart';
 import '../models/hr_zones.dart';
 import '../models/palette.dart';
 import '../models/workout_point.dart';
+import '../services/folder_store.dart';
 import '../services/series_processor.dart';
 import '../services/settings_store.dart';
 import '../services/workout_loader.dart';
@@ -19,6 +20,7 @@ import '../widgets/track_map.dart';
 import '../widgets/workout_chart.dart';
 import 'garmin_screen.dart';
 import 'image_screen.dart';
+import 'settings_screen.dart';
 import 'zones_screen.dart';
 
 class _Loaded {
@@ -64,7 +66,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
   bool _leftOff = false;
   bool _rightOff = false;
   bool _full = false; // chart over the whole screen (landscape)
-  bool _lock = false; // runner/cursor pinned to the middle of the chart
+  bool _lock = true; // runner/cursor pinned to the middle of the chart
+  List<FolderFile> _folder = [];
 
   Palette get _pal => Palette.of(Theme.of(context).brightness == Brightness.dark);
 
@@ -98,8 +101,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final sat = await SettingsStore.loadSatellite();
     final rec = await SettingsStore.loadRecent();
     final (lo, ro) = await SettingsStore.loadScales();
+    final lock = await SettingsStore.loadLock();
+    await FolderStore.load();
     if (!mounted) return;
+    _loadFolder();
     setState(() {
+      _lock = lock;
       _leftOff = lo;
       _rightOff = ro;
       _zones = z;
@@ -117,7 +124,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (path != null) _openPath(path);
   }
 
-  Future<void> _openPath(String path, {bool remember = true, String? name}) async {
+  Future<void> _openPath(String path,
+      {bool remember = true, String? name, bool fromFolder = false}) async {
     if (!mounted) return;
     final ext = p.extension(path).toLowerCase();
     if (_imageExts.contains(ext)) {
@@ -156,6 +164,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
         _loading = false;
       });
       if (remember) _remember(path, r.data, r.series);
+      if (!fromFolder && FolderStore.uri != null) {
+        FolderStore.save(path, p.basename(path)).then((_) => _loadFolder());
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -203,7 +214,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
             path: keep,
             key: key,
             title: _titleOf(d),
-            info: '${d.name != null ? '${d.name} · ' : ''}${fmtKm(d.totalDistanceM)} km · ${fmtHms(d.durationSec)} · ${s.laps.length} L',
+            info: '',
+            name: d.name,
+            km: d.totalDistanceM / 1000,
+            sec: d.durationSec,
+            laps: s.laps.length,
+            start: (d.startTime ?? _firstTime(d))?.millisecondsSinceEpoch,
+            end: d.points.last.timestamp?.millisecondsSinceEpoch,
           ));
       while (list.length > 20) {
         final x = list.removeLast();
@@ -214,6 +231,66 @@ class _ViewerScreenState extends State<ViewerScreen> {
       await SettingsStore.saveRecent(list);
       if (mounted) setState(() => _recent = list);
     } catch (_) {}
+  }
+
+  Future<void> _loadFolder() async {
+    try {
+      final l = await FolderStore.list();
+      if (mounted) setState(() => _folder = l);
+    } catch (_) {
+      if (mounted) setState(() => _folder = []);
+    }
+  }
+
+  Future<void> _openFolderFile(FolderFile f) async {
+    setState(() => _loading = true);
+    String? path;
+    try {
+      path = await FolderStore.read(f);
+    } catch (_) {}
+    if (!mounted) return;
+    if (path == null) {
+      setState(() {
+        _loading = false;
+        _error = '${tr('Не удалось открыть', 'Cannot open')}: ${f.name}';
+      });
+      return;
+    }
+    _openPath(path, fromFolder: true);
+  }
+
+  Future<void> _showFolder() async {
+    await _loadFolder();
+    if (!mounted) return;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      backgroundColor: _pal.surface,
+      constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.85, maxWidth: double.infinity),
+      builder: (ctx) => _FolderList(
+        pal: _pal,
+        files: _folder,
+        onOpen: (f) {
+          Navigator.pop(ctx);
+          _openFolderFile(f);
+        },
+        onPick: () async {
+          Navigator.pop(ctx);
+          await _openSettings();
+        },
+      ),
+    );
+  }
+
+  Future<void> _openSettings() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
+    final z = await SettingsStore.loadZones();
+    if (!mounted) return;
+    setState(() => _zones = z);
+    _loadFolder();
   }
 
   // ---- interactions --------------------------------------------------------
@@ -241,6 +318,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   void _toggleLock() {
     setState(() => _lock = !_lock);
+    SettingsStore.saveLock(_lock);
     if (_lock) _onViewport();
   }
 
@@ -405,33 +483,50 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   // ---- title -----------------------------------------------------------------
 
-  static const _wdRu = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
-  static const _wdEn = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  static const _monRu = [
-    'янв', 'фев', 'мар', 'апр', 'май', 'июн',
-    'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'
-  ];
-  static const _wdDe = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
-  static const _monDe = [
-    'Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'
-  ];
-  static const _monEn = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
-  ];
+  static const _wd = {
+    'ru': ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'],
+    'en': ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+    'de': ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'],
+    'ro': ['Lu', 'Ma', 'Mi', 'Jo', 'Vi', 'Sâ', 'Du'],
+  };
+  static const _mon = {
+    'ru': ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'],
+    'en': ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+    'de': ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'],
+    'ro': ['ian', 'feb', 'mar', 'apr', 'mai', 'iun', 'iul', 'aug', 'sep', 'oct', 'noi', 'dec'],
+  };
+
+  /// "Вт 08 дек 2026 15:36-17:31" in the interface language.
+  static String _fmtRange(DateTime st, DateTime fin) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    String hm(DateTime x) => '${two(x.hour)}:${two(x.minute)}';
+    final c = _wd.containsKey(Lang.code.value) ? Lang.code.value : 'en';
+    return '${_wd[c]![st.weekday - 1]} ${two(st.day)} ${_mon[c]![st.month - 1]} ${st.year} '
+        '${hm(st)}-${hm(fin)}';
+  }
 
   static String _titleOf(WorkoutData d) {
     final st = (d.startTime ?? _firstTime(d))?.toLocal();
     if (st == null) return d.name ?? 'Runkee';
     final fin = d.points.last.timestamp?.toLocal() ?? st;
-    String two(int v) => v.toString().padLeft(2, '0');
-    String hm(DateTime x) => '${two(x.hour)}:${two(x.minute)}';
-    final c = Lang.code.value;
-    final wd = (c == 'en' ? _wdEn : (c == 'de' ? _wdDe : _wdRu))[st.weekday - 1];
-    final mon = (c == 'en' ? _monEn : (c == 'de' ? _monDe : _monRu))[st.month - 1];
-    return '$wd ${two(st.day)} $mon ${st.year} '
-        '${hm(st)}-${hm(fin)}';
+    return _fmtRange(st, fin);
+  }
+
+  static String _recentTitle(RecentItem r) {
+    if (r.start == null) return r.title; // saved by an older version
+    final st = DateTime.fromMillisecondsSinceEpoch(r.start!);
+    final fin = DateTime.fromMillisecondsSinceEpoch(r.end ?? r.start!);
+    return _fmtRange(st, fin);
+  }
+
+  static String _recentInfo(RecentItem r) {
+    if (r.km == null) return r.info;
+    return [
+      if (r.name != null) r.name!,
+      '${fmtKm(r.km! * 1000)} ${tr('км', 'km')}',
+      if (r.sec != null) fmtHms(r.sec!),
+      if (r.laps != null) '${r.laps} ${tr('кр.', 'laps')}',
+    ].join(' · ');
   }
 
   static DateTime? _firstTime(WorkoutData d) {
@@ -577,19 +672,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
           PopupMenuButton<int>(
             icon: Icon(Icons.more_vert, color: pal.title),
             onSelected: (v) {
-              if (v == 0) _editZones();
               if (v == 1) _showRecent();
-              if (v == 2) SettingsStore.setDark(!dark);
-              if (v == 3) _chooseLang();
-              if (v == 4) _chooseOrientation();
               if (v == 5) _openGarmin();
+              if (v == 6) _showFolder();
+              if (v == 7) _openSettings();
             },
             itemBuilder: (_) => [
-              PopupMenuItem(
-                  value: 0,
-                  child: ListTile(
-                      leading: const Icon(Icons.favorite, color: Color(0xFFE53935)),
-                      title: Text(tr('Зоны пульса', 'HR zones')))),
               const PopupMenuItem(
                   value: 5,
                   child: ListTile(
@@ -597,23 +685,17 @@ class _ViewerScreenState extends State<ViewerScreen> {
               PopupMenuItem(
                   value: 1,
                   child: ListTile(
-                      leading: const Icon(Icons.history),
-                      title: Text(tr('Последние', 'Recent')))),
+                      leading: const Icon(Icons.history), title: Text(tr('Последние', 'Recent')))),
               PopupMenuItem(
-                  value: 2,
+                  value: 6,
                   child: ListTile(
-                      leading: Icon(dark ? Icons.light_mode : Icons.dark_mode),
-                      title: Text(dark ? tr('Дневная тема', 'Light theme') : tr('Ночная тема', 'Night theme')))),
+                      leading: const Icon(Icons.folder_special_outlined),
+                      title: Text(tr('Папка', 'Folder')))),
               PopupMenuItem(
-                  value: 3,
+                  value: 7,
                   child: ListTile(
-                      leading: const Icon(Icons.translate),
-                      title: Text('${tr('Язык', 'Language')}: ${Lang.names[Lang.code.value]}'))),
-              PopupMenuItem(
-                  value: 4,
-                  child: ListTile(
-                      leading: const Icon(Icons.screen_rotation),
-                      title: Text(tr('Ориентация экрана', 'Screen orientation')))),
+                      leading: const Icon(Icons.settings_outlined),
+                      title: Text(tr('Настройки', 'Settings')))),
             ],
           ),
         ],
@@ -627,6 +709,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   recent: _recent,
                   pal: pal,
                   onRecent: (r) => _openPath(r.path),
+                  folder: _folder,
+                  folderName: FolderStore.name,
+                  onFolderFile: _openFolderFile,
                 )
               : _body(context, s, pal),
     );
@@ -651,6 +736,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       leftOff: _leftOff,
       rightOff: _rightOff,
       onToggleScale: _toggleScale,
+      overscroll: _lock,
     );
 
     Widget main = chart;
@@ -978,9 +1064,9 @@ class _RecentList extends StatelessWidget {
         final r = items[k];
         return ListTile(
           leading: Icon(Icons.directions_run, color: pal.pace),
-          title: Text(r.title,
+          title: Text(_ViewerScreenState._recentTitle(r),
               style: TextStyle(fontWeight: FontWeight.w700, color: pal.title, fontSize: 15)),
-          subtitle: Text(r.info, style: TextStyle(color: pal.muted)),
+          subtitle: Text(_ViewerScreenState._recentInfo(r), style: TextStyle(color: pal.muted)),
           onTap: () => onOpen(r),
         );
       },
@@ -994,11 +1080,17 @@ class _Empty extends StatelessWidget {
   final List<RecentItem> recent;
   final Palette pal;
   final ValueChanged<RecentItem> onRecent;
+  final List<FolderFile> folder;
+  final String? folderName;
+  final ValueChanged<FolderFile> onFolderFile;
   const _Empty({
     required this.onOpen,
     required this.recent,
     required this.pal,
     required this.onRecent,
+    required this.folder,
+    required this.onFolderFile,
+    this.folderName,
     this.error,
   });
 
@@ -1049,12 +1141,87 @@ class _Empty extends StatelessWidget {
         for (final r in recent)
           ListTile(
             leading: Icon(Icons.directions_run, color: pal.pace),
-            title: Text(r.title,
+            title: Text(_ViewerScreenState._recentTitle(r),
                 style: TextStyle(fontWeight: FontWeight.w700, color: pal.title, fontSize: 15)),
-            subtitle: Text(r.info, style: TextStyle(color: pal.muted)),
+            subtitle: Text(_ViewerScreenState._recentInfo(r), style: TextStyle(color: pal.muted)),
             onTap: () => onRecent(r),
           ),
+        if (folderName != null) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: Text('${tr('Папка', 'Folder')}: $folderName',
+                style: TextStyle(fontWeight: FontWeight.w800, color: pal.title, fontSize: 15)),
+          ),
+          for (final f in folder.take(30)) _folderTile(f, pal, () => onFolderFile(f)),
+        ],
       ],
     );
+  }
+}
+
+Widget _folderTile(FolderFile f, Palette pal, VoidCallback onTap) {
+  String two(int v) => v.toString().padLeft(2, '0');
+  final m = f.modified;
+  return ListTile(
+    dense: true,
+    leading: Icon(Icons.insert_drive_file_outlined, color: pal.muted),
+    title: Text(f.name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: pal.text, fontWeight: FontWeight.w600)),
+    subtitle: Text(
+        '${two(m.day)}.${two(m.month)}.${m.year} ${two(m.hour)}:${two(m.minute)} · '
+        '${(f.size / 1024).toStringAsFixed(0)} KB',
+        style: TextStyle(color: pal.muted)),
+    onTap: onTap,
+  );
+}
+
+class _FolderList extends StatelessWidget {
+  final Palette pal;
+  final List<FolderFile> files;
+  final ValueChanged<FolderFile> onOpen;
+  final VoidCallback onPick;
+  const _FolderList(
+      {required this.pal, required this.files, required this.onOpen, required this.onPick});
+
+  @override
+  Widget build(BuildContext context) {
+    if (FolderStore.uri == null) {
+      return Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(
+              tr('Папка для тренировок не выбрана. Тренировки из Garmin и из других приложений будут сохраняться в неё, а все файлы из неё — показываться здесь.',
+                  'Workouts from Garmin and from other apps are saved here; all files in it are listed in the app.'),
+              style: TextStyle(color: pal.text)),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: onPick,
+            icon: const Icon(Icons.settings_outlined),
+            label: Text(tr('Настройки', 'Settings')),
+          ),
+        ]),
+      );
+    }
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: Text('${tr('Папка', 'Folder')}: ${FolderStore.name}',
+            style: TextStyle(fontWeight: FontWeight.w800, color: pal.title, fontSize: 15)),
+      ),
+      if (files.isEmpty)
+        Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(tr('Папка пуста', 'Folder is empty'), style: TextStyle(color: pal.muted)),
+        )
+      else
+        Flexible(
+          child: ListView(
+            shrinkWrap: true,
+            children: [for (final f in files) _folderTile(f, pal, () => onOpen(f))],
+          ),
+        ),
+    ]);
   }
 }

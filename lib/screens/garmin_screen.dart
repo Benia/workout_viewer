@@ -202,8 +202,7 @@ class _GarminScreenState extends State<GarminScreen> {
 
   Widget _mfaForm() {
     return ListView(padding: const EdgeInsets.all(20), children: [
-      Text(tr('Введи код подтверждения, который Garmin прислал ($_mfa).',
-              'Enter the verification code Garmin sent ($_mfa).'),
+      Text('${tr('Введи код подтверждения, который прислал Garmin.', 'Enter the verification code Garmin sent.')} ($_mfa)',
           style: TextStyle(color: pal.text)),
       TextField(
         controller: _code,

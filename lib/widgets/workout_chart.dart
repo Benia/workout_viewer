@@ -58,6 +58,9 @@ class WorkoutChart extends StatefulWidget {
   final bool leftOff;
   final bool rightOff;
   final ValueChanged<bool>? onToggleScale; // true = left scale
+  /// Allow scrolling half a screen past both ends (runner pinned in the middle
+  /// can then reach the start and the finish).
+  final bool overscroll;
 
   const WorkoutChart({
     super.key,
@@ -75,6 +78,7 @@ class WorkoutChart extends StatefulWidget {
     this.leftOff = false,
     this.rightOff = false,
     this.onToggleScale,
+    this.overscroll = false,
   });
 
   @override
@@ -113,7 +117,7 @@ class WorkoutChartState extends State<WorkoutChart>
         _clamp();
         setState(() {});
       });
-    _tLeft = s.dMin;
+    _tLeft = widget.overscroll ? s.dMin - _span / 2 : s.dMin;
   }
 
   @override
@@ -121,7 +125,10 @@ class WorkoutChartState extends State<WorkoutChart>
     super.didUpdateWidget(old);
     if (old.series != widget.series) {
       _pps = defaultPps;
-      _tLeft = s.dMin;
+      // pinned runner starts at the very beginning of the workout
+      _tLeft = widget.overscroll ? s.dMin - _span / 2 : s.dMin;
+      _clamp();
+    } else if (old.overscroll != widget.overscroll) {
       _clamp();
     }
   }
@@ -174,7 +181,9 @@ class WorkoutChartState extends State<WorkoutChart>
 
   void _clamp() {
     final total = s.dMax - s.dMin;
-    if (_span >= total) {
+    if (widget.overscroll) {
+      _tLeft = _tLeft.clamp(s.dMin - _span / 2, s.dMax - _span / 2).toDouble();
+    } else if (_span >= total) {
       _tLeft = s.dMin - (_span - total) / 2;
     } else {
       _tLeft = _tLeft.clamp(s.dMin, s.dMax - _span).toDouble();
@@ -361,6 +370,7 @@ class WorkoutChartState extends State<WorkoutChart>
         } else {
           _plotW = newW;
           _pps = _pps.clamp(_minPps, maxPps).toDouble();
+          if (widget.overscroll && _tLeft < s.dMin) _tLeft = s.dMin - _span / 2;
         }
         _laidOut = true;
         _clamp();

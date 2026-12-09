@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'dart:ui' show PlatformDispatcher;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -90,7 +92,26 @@ class SettingsStore {
   // ---- language -----------------------------------------------------------
   static Future<void> loadLang() async {
     final p = await SharedPreferences.getInstance();
-    Lang.code.value = p.getString('lang') ?? ((p.getBool('lang_en') ?? false) ? 'en' : 'ru');
+    final saved = p.getString('lang');
+    if (saved != null) {
+      Lang.code.value = saved;
+    } else if (p.containsKey('lang_en')) {
+      Lang.code.value = p.getBool('lang_en')! ? 'en' : 'ru'; // older versions
+    } else {
+      // first start: follow the phone's language
+      Lang.code.value = Lang.fromSystem(PlatformDispatcher.instance.locale.languageCode);
+    }
+  }
+
+  // ---- runner pinned in the middle (on by default, last choice kept) ------
+  static Future<bool> loadLock() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getBool('lock_center') ?? true;
+  }
+
+  static Future<void> saveLock(bool v) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('lock_center', v);
   }
 
   static Future<void> setLang(String code) async {
@@ -147,15 +168,49 @@ class SettingsStore {
 class RecentItem {
   final String path;
   final String title;
-  final String info;
+  final String info; // older versions: ready text
   final String key;
-  const RecentItem({required this.path, required this.title, required this.info, required this.key});
+  final String? name;
+  final double? km;
+  final double? sec;
+  final int? laps;
+  final int? start; // ms since epoch
+  final int? end;
+  const RecentItem({
+    required this.path,
+    required this.title,
+    required this.info,
+    required this.key,
+    this.name,
+    this.km,
+    this.sec,
+    this.laps,
+    this.start,
+    this.end,
+  });
 
-  Map<String, String> toJson() => {'path': path, 'title': title, 'info': info, 'key': key};
+  Map<String, dynamic> toJson() => {
+        'path': path,
+        'title': title,
+        'info': info,
+        'key': key,
+        if (name != null) 'name': name,
+        if (km != null) 'km': km,
+        if (sec != null) 'sec': sec,
+        if (laps != null) 'laps': laps,
+        if (start != null) 'start': start,
+        if (end != null) 'end': end,
+      };
   factory RecentItem.fromJson(Map<String, dynamic> j) => RecentItem(
         path: j['path'] as String,
         title: j['title'] as String? ?? '',
         info: j['info'] as String? ?? '',
         key: j['key'] as String? ?? '',
+        name: j['name'] as String?,
+        km: (j['km'] as num?)?.toDouble(),
+        sec: (j['sec'] as num?)?.toDouble(),
+        laps: (j['laps'] as num?)?.toInt(),
+        start: (j['start'] as num?)?.toInt(),
+        end: (j['end'] as num?)?.toInt(),
       );
 }
