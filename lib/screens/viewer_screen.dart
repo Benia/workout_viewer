@@ -31,6 +31,16 @@ class _Loaded {
   _Loaded(this.data, this.series);
 }
 
+/// Re-smoothing in a background isolate. Top-level on purpose: a closure made
+/// inside the State would carry the State along and could not be sent.
+Future<ProcessedSeries> _reprocess(WorkoutData d, int smoothing) async {
+  try {
+    return await Isolate.run(() => SeriesProcessor.process(d, smoothing: smoothing));
+  } catch (_) {
+    return SeriesProcessor.process(d, smoothing: smoothing);
+  }
+}
+
 Future<_Loaded> _loadInIsolate(String path, int smoothing) => Isolate.run(() async {
       final d = await WorkoutLoader.load(path);
       return _Loaded(d, SeriesProcessor.process(d, smoothing: smoothing));
@@ -325,7 +335,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       final d = _data;
       if (d != null) {
         // re-smooth the open workout; the chart keeps its place
-        final ser = await Isolate.run(() => SeriesProcessor.process(d, smoothing: sm));
+        final ser = await _reprocess(d, sm);
         if (mounted) setState(() => _series = ser);
       }
     }

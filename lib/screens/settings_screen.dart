@@ -4,6 +4,7 @@ import '../l10n.dart';
 import '../models/palette.dart';
 import '../services/folder_store.dart';
 import '../services/settings_store.dart';
+import '../version.dart';
 import 'zones_screen.dart';
 
 /// All settings in one place, grouped: appearance, data.
@@ -191,6 +192,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               tr('Тренировки из Garmin и из других приложений сохраняются в эту папку, а все файлы из неё показываются в приложении.',
                   'Workouts from Garmin and from other apps are saved here; all files in it are listed in the app.'),
               style: TextStyle(color: pal.muted, fontSize: 12.5)),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
+          child: Center(
+            child: Text('Runkee $appVersion ($appBuild)',
+                style: TextStyle(color: pal.muted, fontSize: 12.5)),
+          ),
         ),
       ]),
     );
