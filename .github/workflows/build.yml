@@ -2,7 +2,7 @@ name: Build Runkee Lab (APK) and Runkee for Play (AAB)
 
 on:
   push:
-    branches: [ main, sdk36 ]
+    branches: [ main ]
   workflow_dispatch:
 
 permissions:
@@ -21,6 +21,7 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.50.2'
           channel: 'stable'
 
       - name: Signing key from secrets
@@ -51,7 +52,7 @@ jobs:
         env:
           RUNKEE_KEY_PASSWORD: ${{ secrets.RUNKEE_KEY_PASSWORD }}
         run: |
-          flutter build apk --release --flavor lab --dart-define=FLAVOR=lab
+          flutter build apk --release --flavor lab --dart-define=FLAVOR=lab --target-platform android-arm64
           cp build/app/outputs/flutter-apk/app-lab-release.apk "$APK"
 
       - name: Build Runkee for Google Play (AAB)
