@@ -15,6 +15,32 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  int _smoothing = 1;
+  bool _eff = false;
+
+  @override
+  void initState() {
+    super.initState();
+    () async {
+      final sm = await SettingsStore.loadSmoothing();
+      final e = await SettingsStore.loadEff();
+      if (mounted) {
+        setState(() {
+          _smoothing = sm;
+          _eff = e;
+        });
+      }
+    }();
+  }
+
+  List<String> get _smoothNames => [
+        tr('без сглаживания', 'raw'),
+        tr('лёгкое', 'light'),
+        tr('среднее', 'medium'),
+        tr('сильное', 'strong'),
+        tr('очень сильное', 'very strong'),
+      ];
+
   Palette get pal => Palette.of(Theme.of(context).brightness == Brightness.dark);
 
   Future<String?> _choose(Map<String, String> opts, String current) {
@@ -88,6 +114,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (o != null) await SettingsStore.setOrientation(o);
           if (mounted) setState(() {});
         }),
+        _head(tr('График', 'Chart')),
+        ListTile(
+          leading: Icon(Icons.blur_on, color: pal.text),
+          title: Text(tr('Сглаживание пульса и темпа', 'HR and pace smoothing'),
+              style: TextStyle(color: pal.text)),
+          subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(_smoothNames[_smoothing], style: TextStyle(color: pal.muted)),
+            Slider(
+              value: _smoothing.toDouble(),
+              min: 0,
+              max: 4,
+              divisions: 4,
+              onChanged: (v) => setState(() => _smoothing = v.round()),
+              onChangeEnd: (v) => SettingsStore.saveSmoothing(v.round()),
+            ),
+          ]),
+        ),
+        SwitchListTile(
+          secondary: Icon(Icons.show_chart, color: pal.text),
+          title: Text(tr('Линия эффективности', 'Efficiency line'), style: TextStyle(color: pal.text)),
+          subtitle: Text(tr('метры на удар пульса: где бег стал «дороже»', 'metres per heartbeat'),
+              style: TextStyle(color: pal.muted)),
+          value: _eff,
+          onChanged: (v) {
+            setState(() => _eff = v);
+            SettingsStore.saveEff(v);
+          },
+        ),
         _head(tr('Данные', 'Data')),
         _tile(Icons.favorite, tr('Зоны пульса', 'HR zones'), null, () async {
           final z = await SettingsStore.loadZones();

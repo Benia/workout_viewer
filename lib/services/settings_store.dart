@@ -103,6 +103,23 @@ class SettingsStore {
     }
   }
 
+  // ---- chart options ------------------------------------------------------
+  static Future<int> loadSmoothing() async =>
+      (await SharedPreferences.getInstance()).getInt('smoothing') ?? 1;
+  static Future<void> saveSmoothing(int v) async =>
+      (await SharedPreferences.getInstance()).setInt('smoothing', v);
+
+  static Future<bool> loadEff() async =>
+      (await SharedPreferences.getInstance()).getBool('show_eff') ?? false;
+  static Future<void> saveEff(bool v) async =>
+      (await SharedPreferences.getInstance()).setBool('show_eff', v);
+
+  /// Track colouring on the map: 'none', 'hr' or 'pace'.
+  static Future<String> loadTrackColor() async =>
+      (await SharedPreferences.getInstance()).getString('track_color') ?? 'hr';
+  static Future<void> saveTrackColor(String v) async =>
+      (await SharedPreferences.getInstance()).setString('track_color', v);
+
   // ---- runner pinned in the middle (on by default, last choice kept) ------
   static Future<bool> loadLock() async {
     final p = await SharedPreferences.getInstance();

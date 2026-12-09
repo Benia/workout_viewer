@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../l10n.dart';
+import '../models/hr_zones.dart';
 import '../services/series_processor.dart';
 import 'workout_chart.dart' show ViewRange;
 import '../l10n.dart';
@@ -27,6 +29,13 @@ class TrackMap extends StatefulWidget {
   /// Keep the segment in view while the chart is scrolled.
   final bool follow;
   final bool dark;
+  /// Track colouring: 'none', 'hr' or 'pace'.
+  final String colorMode;
+  final HrZones zones;
+  final ValueChanged<String>? onColorMode;
+  /// Wind at the start: where it comes from (degrees) and speed (m/s).
+  final double? windFrom;
+  final double? windSpeed;
 
   const TrackMap({
     super.key,
@@ -44,6 +53,11 @@ class TrackMap extends StatefulWidget {
     this.onSelectEnd,
     this.follow = true,
     this.dark = false,
+    this.colorMode = 'none',
+    this.zones = const HrZones(),
+    this.onColorMode,
+    this.windFrom,
+    this.windSpeed,
   });
 
   @override
@@ -412,23 +426,37 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
                     maxNativeZoom: 19,
                     tileBuilder: dark ? darkModeTileBuilder : null,
                   ),
-            PolylineLayer(
-              polylines: [
-                Polyline(
-                  points: _all,
-                  color: sat ? Colors.white.withOpacity(0.7) : const Color(0x991565C0),
-                  strokeWidth: 2.5,
-                ),
-                if (seg.length >= 2)
+            if (widget.colorMode == 'none')
+              PolylineLayer(
+                polylines: [
                   Polyline(
-                    points: seg,
-                    color: const Color(0xFFE53935),
-                    strokeWidth: 5,
-                    borderColor: Colors.white,
-                    borderStrokeWidth: 1.5,
+                    points: _all,
+                    color: sat ? Colors.white.withOpacity(0.7) : const Color(0x991565C0),
+                    strokeWidth: 2.5,
                   ),
-              ],
-            ),
+                  if (seg.length >= 2)
+                    Polyline(
+                      points: seg,
+                      color: const Color(0xFFE53935),
+                      strokeWidth: 5,
+                      borderColor: Colors.white,
+                      borderStrokeWidth: 1.5,
+                    ),
+                ],
+              )
+            else
+              PolylineLayer(
+                polylines: [
+                  // the selected stretch: wide halo under the coloured track
+                  if (seg.length >= 2)
+                    Polyline(
+                      points: seg,
+                      color: (dark || sat ? Colors.white : Colors.black).withOpacity(0.55),
+                      strokeWidth: 11,
+                    ),
+                  ..._colored(),
+                ],
+              ),
             MarkerLayer(
               markers: [
                 if (seg.isNotEmpty)
@@ -472,9 +500,12 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
               _btn(sat ? Icons.map : Icons.satellite_alt, widget.onToggleSatellite),
               _btn(Icons.center_focus_strong, _fitSegment),
               _btn(Icons.zoom_out_map, _fitAll),
+              if (widget.onColorMode != null)
+                _btn(_modeIcon, () => widget.onColorMode!(_nextMode)),
             ],
           ),
         ),
+        Positioned(left: 6, bottom: 16, child: _wind()),
         Positioned(
           right: 4,
           bottom: 2,
@@ -485,6 +516,110 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
           ),
         ),
       ],
+    );
+  }
+
+  // ---- coloured track ---------------------------------------------------------
+
+  static const _ramp = [
+    Color(0xFF42A5F5), // Z1 / slow
+    Color(0xFF66BB6A),
+    Color(0xFFFFEE58),
+    Color(0xFFFFA726),
+    Color(0xFFEF5350), // Z5 / fast
+  ];
+
+  static Color _rampAt(double u) {
+    final x = u.clamp(0.0, 1.0) * (_ramp.length - 1);
+    final i = x.floor().clamp(0, _ramp.length - 2);
+    return Color.lerp(_ramp[i], _ramp[i + 1], x - i)!;
+  }
+
+  /// 0..1 position on the colour ramp for series index [i].
+  double? Function(int) _scale() {
+    final s = widget.series;
+    if (widget.colorMode == 'pace') {
+      final fin = s.paceMin.where((v) => v.isFinite && v < 15).toList()..sort();
+      if (fin.length < 10) return (_) => null;
+      final fast = fin[(fin.length * 0.05).floor()], slow = fin[(fin.length * 0.95).floor()];
+      return (i) {
+        final v = s.paceMin[i];
+        if (!v.isFinite) return null;
+        return slow == fast ? 0.5 : 1 - (v - fast) / (slow - fast);
+      };
+    }
+    // HR: zone middles sit on the five ramp colours, smooth in between
+    final z = widget.zones;
+    final mids = [
+      z.z1Max - 8.0,
+      (z.z1Max + z.z2Max) / 2,
+      (z.z2Max + z.z3Max) / 2,
+      (z.z3Max + z.z4Max) / 2,
+      z.z4Max + 8.0,
+    ];
+    return (i) {
+      final v = s.hr[i];
+      if (v.isNaN) return null;
+      if (v <= mids.first) return 0;
+      for (var k = 0; k < 4; k++) {
+        if (v <= mids[k + 1]) return (k + (v - mids[k]) / (mids[k + 1] - mids[k])) / 4;
+      }
+      return 1;
+    };
+  }
+
+  List<Polyline> _colored() {
+    if (_all.length < 2) return const [];
+    final f = _scale();
+    final chunk = math.max(2, _all.length ~/ 400);
+    final out = <Polyline>[];
+    for (var a = 0; a < _all.length - 1; a += chunk) {
+      final b = math.min(_all.length - 1, a + chunk);
+      final u = f(_idx[(a + b) ~/ 2]);
+      out.add(Polyline(
+        points: _all.sublist(a, b + 1),
+        color: u == null ? Colors.grey : _rampAt(u),
+        strokeWidth: 4.5,
+      ));
+    }
+    return out;
+  }
+
+  String get _nextMode => switch (widget.colorMode) {
+        'none' => 'hr',
+        'hr' => 'pace',
+        _ => 'none',
+      };
+
+  IconData get _modeIcon => switch (widget.colorMode) {
+        'hr' => Icons.favorite,
+        'pace' => Icons.speed,
+        _ => Icons.timeline,
+      };
+
+  Widget _wind() {
+    final from = widget.windFrom, sp = widget.windSpeed;
+    if (from == null || sp == null) return const SizedBox.shrink();
+    final dark = widget.dark;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(6, 4, 8, 4),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xEE1F1F1F) : Colors.white.withOpacity(0.9),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        // arrow points where the wind blows to
+        Transform.rotate(
+          angle: (from + 180) * math.pi / 180,
+          child: Icon(Icons.navigation, size: 18, color: dark ? const Color(0xFF81D4FA) : const Color(0xFF0277BD)),
+        ),
+        const SizedBox(width: 4),
+        Text('${sp.toStringAsFixed(sp < 10 ? 1 : 0).replaceAll('.', Lang.code.value == 'en' ? '.' : ',')} ${tr('м/с', 'm/s')}',
+            style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: dark ? const Color(0xFFE8E6E3) : Colors.black87)),
+      ]),
     );
   }
 

@@ -32,6 +32,7 @@ class FitParser {
     final recs = <Map<int, num>>[];
     final recTs = <int>[];
     final lapMsgs = <Map<int, num>>[];
+    final extra = <int, Map<int, num>>{}; // session (18), physiological metrics (140)
 
     var pos = headerSize;
     while (pos < end) {
@@ -49,7 +50,7 @@ class FitParser {
         }
         final vals = _readData(bd, pos, def, names);
         pos += def.totalSize;
-        _dispatch(def.global, vals, lastTs, recs, recTs, lapMsgs);
+        _dispatch(def.global, vals, lastTs, recs, recTs, lapMsgs, extra);
         continue;
       }
 
@@ -84,7 +85,7 @@ class FitParser {
         pos += def.totalSize;
         final ts = vals[253];
         if (ts != null) lastTs = ts.toInt();
-        _dispatch(def.global, vals, lastTs, recs, recTs, lapMsgs);
+        _dispatch(def.global, vals, lastTs, recs, recTs, lapMsgs, extra);
       }
     }
 
@@ -150,6 +151,7 @@ class FitParser {
     return WorkoutData(
       sourceName: name,
       name: (title == null || title.trim().isEmpty) ? null : title.trim(),
+      garmin: _garmin(extra),
       startTime: points.first.timestamp,
       points: points,
       laps: laps,
@@ -163,6 +165,7 @@ class FitParser {
     List<Map<int, num>> recs,
     List<int> recTs,
     List<Map<int, num>> laps,
+    Map<int, Map<int, num>> extra,
   ) {
     if (global == 20) {
       if (ts == null) return;
@@ -171,7 +174,30 @@ class FitParser {
     } else if (global == 19) {
       if (ts != null && vals[253] == null) vals[253] = ts;
       laps.add(vals);
+    } else if (global == 18 || global == 140) {
+      (extra[global] ??= {}).addAll(vals);
     }
+  }
+
+  /// Watch-computed figures, kept only when plausible
+  /// (message 140 is undocumented, so values are sanity-checked).
+  static Map<String, double> _garmin(Map<int, Map<int, num>> extra) {
+    final out = <String, double>{};
+    void put(String k, num? v, double scale, double lo, double hi) {
+      if (v == null) return;
+      final x = v / scale;
+      if (x >= lo && x <= hi) out[k] = x;
+    }
+
+    final ses = extra[18] ?? const {};
+    put('te', ses[24], 10, 0, 5);
+    put('anaerobicTe', ses[137], 10, 0, 5);
+    put('load', ses[168], 65536, 0, 2000);
+    final pm = extra[140] ?? const {};
+    final vo2 = pm[7];
+    if (vo2 != null) put('vo2max', vo2 * 3.5, 65536, 15, 95);
+    put('recoveryMin', pm[9], 1, 1, 6000);
+    return out;
   }
 
   static Map<int, num> _readData(ByteData bd, int pos, _Def def, Map<String, String> names) {

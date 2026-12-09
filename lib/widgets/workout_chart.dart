@@ -61,6 +61,7 @@ class WorkoutChart extends StatefulWidget {
   /// Allow scrolling half a screen past both ends (runner pinned in the middle
   /// can then reach the start and the finish).
   final bool overscroll;
+  final bool showEff; // efficiency line (metres per heartbeat)
 
   const WorkoutChart({
     super.key,
@@ -79,6 +80,7 @@ class WorkoutChart extends StatefulWidget {
     this.rightOff = false,
     this.onToggleScale,
     this.overscroll = false,
+    this.showEff = false,
   });
 
   @override
@@ -123,7 +125,11 @@ class WorkoutChartState extends State<WorkoutChart>
   @override
   void didUpdateWidget(covariant WorkoutChart old) {
     super.didUpdateWidget(old);
-    if (old.series != widget.series) {
+    final sameWorkout = old.series.length == widget.series.length &&
+        old.series.tMax == widget.series.tMax;
+    if (old.series != widget.series && sameWorkout) {
+      _clamp(); // re-smoothed: keep the place and the zoom
+    } else if (old.series != widget.series) {
       _pps = defaultPps;
       // pinned runner starts at the very beginning of the workout
       _tLeft = widget.overscroll ? s.dMin - _span / 2 : s.dMin;
@@ -428,6 +434,7 @@ class WorkoutChartState extends State<WorkoutChart>
                   left: _lw,
                   right: _rw,
                   lang: Lang.code.value,
+                  showEff: widget.showEff,
                 ),
               ),
             ),
@@ -562,6 +569,7 @@ class _ChartPainter extends CustomPainter {
   final Set<int> excluded;
   final double left, right;
   final String lang;
+  final bool showEff;
 
   _ChartPainter({
     required this.series,
@@ -574,6 +582,7 @@ class _ChartPainter extends CustomPainter {
     required this.left,
     required this.right,
     required this.lang,
+    this.showEff = false,
     this.selection,
     this.cursorT,
   });
@@ -614,10 +623,12 @@ class _ChartPainter extends CustomPainter {
     _grid(canvas);
     _elevation(canvas);
     _pauses(canvas);
+    _stops(canvas);
     _excludedLaps(canvas);
     _selection(canvas);
     _laps(canvas);
     _hrMaxLine(canvas);
+    if (showEff) _effLine(canvas);
     if (showCadence) _cadence(canvas);
     _line(canvas, series.paceMin, yPace, paceColor, 2.0, gapColor: paceColor);
     _line(canvas, series.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), hrColor, 2.2,
@@ -648,7 +659,13 @@ class _ChartPainter extends CustomPainter {
       }
       c.restore();
       final cx = r.center.dx;
-      final lbl = _tp('${tr('пауза', 'pause')} ${_fmtHms(p.len)}', pal.text, 10, true);
+      final rec = series.recoveries
+          .where((x) => x.paused && (x.start - p.start).abs() < 1)
+          .firstOrNull;
+      final hrTxt = (rec?.hr0 != null && rec?.hrEnd != null)
+          ? '  ♥ ${rec!.hr0!.round()}→${rec.hrEnd!.round()}'
+          : '';
+      final lbl = _tp('${tr('пауза', 'pause')} ${_fmtHms(p.len)}$hrTxt', pal.text, 10, true);
       final box = Rect.fromCenter(
           center: Offset(cx, plot.top + plot.height * 0.45),
           width: lbl.width + 8,
@@ -658,6 +675,50 @@ class _ChartPainter extends CustomPainter {
       lbl.paint(c, box.topLeft + const Offset(4, 2));
       _placed.add(box);
     }
+  }
+
+  /// Stops while the watch kept recording: light band and HR recovery.
+  void _stops(Canvas c) {
+    for (final r in series.recoveries) {
+      if (r.paused || r.end < t0 || r.start > t1) continue;
+      final rect = Rect.fromLTRB(xT(r.start), plot.top, xT(r.end), plot.bottom);
+      c.drawRect(rect, Paint()..color = pal.muted.withOpacity(0.12));
+      final drop = r.hr0 != null && (r.hr60 ?? r.hr30 ?? r.hrEnd) != null
+          ? (r.hr0! - (r.hr60 ?? r.hr30 ?? r.hrEnd)!).round()
+          : null;
+      final per = r.hr60 != null ? '60 ${tr('с', 's')}' : (r.hr30 != null ? '30 ${tr('с', 's')}' : _fmtHms(r.len));
+      final txt = '${tr('стоп', 'stop')} ${_fmtHms(r.len)}'
+          '${drop != null ? '  ♥ −$drop / $per' : ''}';
+      final lbl = _tp(txt, pal.text, 10, true);
+      final box = Rect.fromCenter(
+          center: Offset(rect.center.dx, plot.top + plot.height * 0.3),
+          width: lbl.width + 8,
+          height: lbl.height + 4);
+      if (_placed.any((p) => p.overlaps(box))) continue;
+      c.drawRRect(RRect.fromRectAndRadius(box, const Radius.circular(4)),
+          Paint()..color = pal.tagBg.withOpacity(0.9));
+      lbl.paint(c, box.topLeft + const Offset(4, 2));
+      _placed.add(box);
+    }
+  }
+
+  /// Efficiency: metres per heartbeat, own scale (5th..95th percentile).
+  void _effLine(Canvas c) {
+    final v = series.eff;
+    if (v.isEmpty) return;
+    final fin = v.where((x) => x.isFinite).toList()..sort();
+    if (fin.length < 20) return;
+    final lo = fin[(fin.length * 0.05).floor()], hi = fin[(fin.length * 0.95).floor()];
+    if (hi - lo < 1e-6) return;
+    const col = Color(0xFF8E24AA);
+    final color = pal.dark ? const Color(0xFFE1A6F0) : col;
+    _line(
+        c,
+        v,
+        (x) => plot.bottom - ((x - lo) / (hi - lo)).clamp(-0.05, 1.05) * plot.height * 0.9 - plot.height * 0.05,
+        color,
+        1.6,
+        gapColor: color.withOpacity(0.5));
   }
 
   void _excludedLaps(Canvas c) {
@@ -1218,7 +1279,8 @@ class _ChartPainter extends CustomPainter {
       old.excluded != excluded ||
       old.left != left ||
       old.right != right ||
-      old.lang != lang;
+      old.lang != lang ||
+      old.showEff != showEff;
 }
 
 String _fmtHms(double s) {

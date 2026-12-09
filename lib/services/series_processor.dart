@@ -42,6 +42,20 @@ class Pause {
   double get len => end - start;
 }
 
+/// A stop (standing, watch running) or a pause (watch stopped) and how the
+/// heart rate came down over it.
+class Recovery {
+  final double start;
+  final double end;
+  final bool paused; // watch was paused: only HR before and after are known
+  final double? hr0; // HR when stopping
+  final double? hr30; // 30 s later (stops only)
+  final double? hr60; // 60 s later (stops only)
+  final double? hrEnd; // when moving on again
+  const Recovery(this.start, this.end, this.paused, this.hr0, this.hr30, this.hr60, this.hrEnd);
+  double get len => end - start;
+}
+
 /// Smoothed series ready for painting.
 class ProcessedSeries {
   final List<double> t;
@@ -62,6 +76,10 @@ class ProcessedSeries {
   final List<int> paceExt;
   /// Long pauses, squeezed to [Pause.shown] seconds on the chart.
   final List<Pause> pauses;
+  /// Metres per heartbeat (speed / HR), smoothed; NaN where missing.
+  final List<double> eff;
+  /// Stops and pauses with heart-rate recovery.
+  final List<Recovery> recoveries;
 
   ProcessedSeries({
     required this.t,
@@ -80,6 +98,8 @@ class ProcessedSeries {
     required this.hrExt,
     required this.paceExt,
     this.pauses = const [],
+    this.eff = const [],
+    this.recoveries = const [],
   });
 
   // ---- chart time ("display" time: pauses squeezed) ------------------------
@@ -259,18 +279,23 @@ class SeriesProcessor {
     return out;
   }
 
-  static ProcessedSeries process(WorkoutData data) {
+  /// Rolling windows (samples) for HR and pace per smoothing level 0..4.
+  static const hrRoll = [1, 3, 7, 15, 25];
+  static const paceRoll = [3, 9, 15, 25, 41];
+
+  static ProcessedSeries process(WorkoutData data, {int smoothing = 1}) {
+    final lvl = smoothing.clamp(0, 4);
     final pts = data.points;
     final n = pts.length;
     final t = pts.map((p) => p.elapsedSec).toList();
 
-    final hr = smooth(pts.map((p) => p.hr).toList(), roll: 3);
+    final hr = smooth(pts.map((p) => p.hr).toList(), roll: hrRoll[lvl]);
     final pace = smooth(
         pts.map((p) {
           final v = p.paceMinPerKm;
           return v == null ? null : v.clamp(2.5, 20.0).toDouble();
         }).toList(),
-        roll: 9);
+        roll: paceRoll[lvl]);
     final cad = smooth(
         pts.map((p) {
           final c = p.cadenceSpm;
@@ -301,6 +326,15 @@ class SeriesProcessor {
       laps: <LapStats>[],
       lapsFromDevice: lapsFromDevice,
       pauses: _pauses(t),
+      eff: smooth(
+          [
+            for (final p in pts)
+              (p.speedMps == null || p.hr == null || p.hr! < 60 || p.speedMps! < 0.8)
+                  ? null
+                  : p.speedMps! * 60 / p.hr!
+          ],
+          roll: 31),
+      recoveries: _recoveries(pts, t),
       hrExt: extrema(hr, t, win: 25, prom: 5),
       paceExt: extrema(pace, t, win: 25, prom: 0.4),
     );
@@ -309,6 +343,64 @@ class SeriesProcessor {
       if (_lower(t, r.startSec) >= n) continue;
       out.laps.add(out.rangeStats(r.startSec, r.endSec,
           index: out.laps.length + 1, device: lapsFromDevice ? r : null));
+    }
+    return out;
+  }
+
+  /// Stops (speed under 0.5 m/s for 15 s or more, watch still recording)
+  /// and pauses (gaps over 30 s), with heart rate before / during / after.
+  static List<Recovery> _recoveries(List<WorkoutPoint> pts, List<double> t) {
+    final n = pts.length;
+    final out = <Recovery>[];
+    double? hrBefore(int i) {
+      double? m;
+      for (var j = i; j >= 0 && t[i] - t[j] <= 5; j--) {
+        final h = pts[j].hr;
+        if (h != null && (m == null || h > m)) m = h;
+      }
+      return m;
+    }
+
+    double? hrAt(double time, int from) {
+      for (var j = from; j < n; j++) {
+        if (t[j] >= time) return pts[j].hr;
+      }
+      return null;
+    }
+
+    var i = 1;
+    while (i < n) {
+      // pause: gap in the records
+      if (t[i] - t[i - 1] > 30) {
+        out.add(Recovery(t[i - 1], t[i], true, hrBefore(i - 1), null, null, pts[i].hr));
+        i++;
+        continue;
+      }
+      // stop: standing while recording
+      final sp = pts[i].speedMps;
+      if (sp != null && sp < 0.5) {
+        var j = i;
+        while (j + 1 < n &&
+            (pts[j + 1].speedMps ?? 0) < 0.5 &&
+            t[j + 1] - t[j] <= 30) {
+          j++;
+        }
+        if (t[j] - t[i] >= 15) {
+          final s0 = t[i];
+          out.add(Recovery(
+            s0,
+            t[j],
+            false,
+            hrBefore(i),
+            t[j] >= s0 + 30 ? hrAt(s0 + 30, i) : null,
+            t[j] >= s0 + 60 ? hrAt(s0 + 60, i) : null,
+            pts[j].hr,
+          ));
+        }
+        i = j + 1;
+        continue;
+      }
+      i++;
     }
     return out;
   }

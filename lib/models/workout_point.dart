@@ -56,10 +56,13 @@ class WorkoutData {
   final List<WorkoutPoint> points;
   final List<Lap> laps;
   final String? name; // activity / workout name from the file
+  /// What the watch itself computed: te, anaerobicTe, load, vo2max, recoveryMin.
+  final Map<String, double> garmin;
 
   const WorkoutData({
     required this.sourceName,
     this.name,
+    this.garmin = const {},
     required this.points,
     this.startTime,
     this.laps = const [],

@@ -14,8 +14,10 @@ import '../models/workout_point.dart';
 import '../services/folder_store.dart';
 import '../services/series_processor.dart';
 import '../services/settings_store.dart';
+import '../services/weather.dart';
 import '../services/workout_loader.dart';
 import '../widgets/laps_table.dart';
+import '../widgets/summary_view.dart';
 import '../widgets/track_map.dart';
 import '../widgets/workout_chart.dart';
 import 'garmin_screen.dart';
@@ -29,9 +31,9 @@ class _Loaded {
   _Loaded(this.data, this.series);
 }
 
-Future<_Loaded> _loadInIsolate(String path) => Isolate.run(() async {
+Future<_Loaded> _loadInIsolate(String path, int smoothing) => Isolate.run(() async {
       final d = await WorkoutLoader.load(path);
-      return _Loaded(d, SeriesProcessor.process(d));
+      return _Loaded(d, SeriesProcessor.process(d, smoothing: smoothing));
     });
 
 const _imageExts = ['.png', '.jpg', '.jpeg', '.webp'];
@@ -67,6 +69,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
   bool _rightOff = false;
   bool _full = false; // chart over the whole screen (landscape)
   bool _lock = true; // runner/cursor pinned to the middle of the chart
+  int _smoothing = 1;
+  bool _showEff = false;
+  String _trackColor = 'hr';
+  WorkoutWeather? _weather;
   List<FolderFile> _folder = [];
 
   Palette get _pal => Palette.of(Theme.of(context).brightness == Brightness.dark);
@@ -102,6 +108,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final rec = await SettingsStore.loadRecent();
     final (lo, ro) = await SettingsStore.loadScales();
     final lock = await SettingsStore.loadLock();
+    _smoothing = await SettingsStore.loadSmoothing();
+    _showEff = await SettingsStore.loadEff();
+    _trackColor = await SettingsStore.loadTrackColor();
     await FolderStore.load();
     if (!mounted) return;
     _loadFolder();
@@ -137,7 +146,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       _error = null;
     });
     try {
-      var r = await _loadInIsolate(path);
+      var r = await _loadInIsolate(path, _smoothing);
       if (name != null && name.trim().isNotEmpty) {
         final d = r.data;
         r = _Loaded(
@@ -147,6 +156,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
               points: d.points,
               startTime: d.startTime,
               laps: d.laps,
+              garmin: d.garmin,
             ),
             r.series);
       }
@@ -162,7 +172,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
         _mapOpen = false;
         _excluded = saved ?? _guessNonWorking(r.series);
         _loading = false;
+        _weather = null;
       });
+      _loadWeather(r.data, r.series);
       if (remember) _remember(path, r.data, r.series);
       if (!fromFolder && FolderStore.uri != null) {
         FolderStore.save(path, p.basename(path)).then((_) => _loadFolder());
@@ -288,9 +300,49 @@ class _ViewerScreenState extends State<ViewerScreen> {
   Future<void> _openSettings() async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
     final z = await SettingsStore.loadZones();
+    final sm = await SettingsStore.loadSmoothing();
+    final eff = await SettingsStore.loadEff();
     if (!mounted) return;
-    setState(() => _zones = z);
+    setState(() {
+      _zones = z;
+      _showEff = eff;
+    });
     _loadFolder();
+    if (sm != _smoothing) {
+      _smoothing = sm;
+      final d = _data;
+      if (d != null) {
+        // re-smooth the open workout; the chart keeps its place
+        final ser = await Isolate.run(() => SeriesProcessor.process(d, smoothing: sm));
+        if (mounted) setState(() => _series = ser);
+      }
+    }
+  }
+
+  Future<void> _loadWeather(WorkoutData d, ProcessedSeries s) async {
+    final st = d.startTime ?? _firstTime(d);
+    final en = d.points.last.timestamp;
+    if (st == null || en == null) return;
+    var i = 0;
+    while (i < s.length && (s.lat[i] == null || s.lon[i] == null)) {
+      i++;
+    }
+    if (i >= s.length) return;
+    final w = await WeatherService.get(_keyOf(d), s.lat[i]!, s.lon[i]!, st.toUtc(), en.toUtc());
+    if (mounted && identical(_data, d)) setState(() => _weather = w);
+  }
+
+  void _showWeather() {
+    final w = _weather;
+    if (w == null) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _pal.surface,
+        title: Text(tr('Погода', 'Weather'), style: TextStyle(color: _pal.title)),
+        content: SizedBox(width: 420, child: WeatherCard(w: w, pal: _pal)),
+      ),
+    );
   }
 
   // ---- interactions --------------------------------------------------------
@@ -420,7 +472,18 @@ class _ViewerScreenState extends State<ViewerScreen> {
       useSafeArea: true,
       backgroundColor: _pal.surface,
       constraints: BoxConstraints(maxHeight: h, minHeight: h, maxWidth: double.infinity),
-      builder: (ctx) => StatefulBuilder(
+      builder: (ctx) => DefaultTabController(
+        length: 2,
+        child: Column(children: [
+          TabBar(
+            labelColor: _pal.title,
+            unselectedLabelColor: _pal.muted,
+            indicatorColor: _pal.pace,
+            tabs: [Tab(text: tr('Круги', 'Laps')), Tab(text: tr('Сводка', 'Summary'))],
+          ),
+          Expanded(
+            child: TabBarView(children: [
+      StatefulBuilder(
         builder: (ctx, setSheet) => LapsTable(
           series: s,
           zones: _zones,
@@ -457,6 +520,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
             });
           },
         ),
+      ),
+              SummaryView(data: _data!, series: s, weather: _weather, pal: _pal),
+            ]),
+          ),
+        ]),
       ),
     );
   }
@@ -654,6 +722,23 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     maxLines: 1,
                     style: TextStyle(
                         fontSize: 14, fontWeight: FontWeight.w600, color: pal.title.withOpacity(0.85))),
+                if (_weather != null)
+                  GestureDetector(
+                    onTap: _showWeather,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: Text(
+                          ' ${weatherIcon(_weather!.start)} ${_weather!.start.temp.round()}° · '
+                          '${_weather!.start.wind.round()} ${tr('м/с', 'm/s')}',
+                          maxLines: 1,
+                          style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: pal.pace,
+                              decoration: TextDecoration.underline,
+                              decorationStyle: TextDecorationStyle.dotted)),
+                    ),
+                  ),
               ]),
           ],
         ),
@@ -737,6 +822,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       rightOff: _rightOff,
       onToggleScale: _toggleScale,
       overscroll: _lock,
+      showEff: _showEff,
     );
 
     Widget main = chart;
@@ -762,6 +848,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
             onSelectEnd: _onMapSelectEnd,
             follow: true,
             dark: pal.dark,
+            colorMode: _trackColor,
+            zones: _zones,
+            onColorMode: (m) {
+              setState(() => _trackColor = m);
+              SettingsStore.saveTrackColor(m);
+            },
+            windFrom: _weather?.start.windFrom,
+            windSpeed: _weather?.start.wind,
             onToggleSatellite: () {
               setState(() => _satellite = !_satellite);
               SettingsStore.saveSatellite(_satellite);
@@ -787,7 +881,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
         Positioned.fill(
           child: SafeArea(
             child: Column(children: [
-              _Readout(series: s, t: _cursorT, pal: pal),
+              _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff),
               if (_sel != null)
                 _SelectionBar(
                   stats: s.rangeStats(_sel!.t0, _sel!.t1),
@@ -830,7 +924,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
     return Column(
       children: [
-        _Readout(series: s, t: _cursorT, pal: pal),
+        _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff),
         if (_sel != null)
           _SelectionBar(
             stats: s.rangeStats(_sel!.t0, _sel!.t1),
@@ -881,7 +975,8 @@ class _Readout extends StatelessWidget {
   final ProcessedSeries series;
   final double? t;
   final Palette pal;
-  const _Readout({required this.series, required this.pal, this.t});
+  final bool eff;
+  const _Readout({required this.series, required this.pal, this.t, this.eff = false});
 
   @override
   Widget build(BuildContext context) {
@@ -918,6 +1013,9 @@ class _Readout extends StatelessWidget {
             _item(fmtPace(pace), pal.pace, pal, tr('/км', '/km')),
             if (!cad.isNaN) _item('${cad.round()}', pal.cad, pal, tr('шаг', 'spm')),
             _item('${series.ele[i].round()}', pal.eleText, pal, tr('м', 'm')),
+            if (eff && series.eff.isNotEmpty && series.eff[i].isFinite)
+              _item(Lang.num(series.eff[i].toStringAsFixed(2)),
+                  pal.dark ? const Color(0xFFE1A6F0) : const Color(0xFF8E24AA), pal, tr('м/уд', 'm/beat')),
           ],
         ),
       ),
