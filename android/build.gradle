@@ -9,6 +9,14 @@ rootProject.buildDir = "../build"
 subprojects {
     project.buildDir = "${rootProject.buildDir}/${project.name}"
 }
+// Older Flutter plugins are compiled for an older Android API; build them all
+// against 36 so the app can target Android 16 (Google Play requirement).
+subprojects { p ->
+    p.afterEvaluate {
+        def a = p.extensions.findByName("android")
+        if (a != null && p.name != "app") a.compileSdk = 36
+    }
+}
 subprojects {
     project.evaluationDependsOn(":app")
 }
