@@ -201,7 +201,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
         _cursorT = null;
         _selLap = null;
         _sel = null;
-        _mapOpen = false;
+        _mapOpen = r.series.lat.any((e) => e != null); // chart + map by default
         _excluded = saved ?? {}; // all laps count as working until marked
         _loading = false;
         _weather = null;

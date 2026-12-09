@@ -127,6 +127,17 @@ class WorkoutChartState extends State<WorkoutChart>
   double get _span => _plotW / _pps;
   double get _minPps => _plotW / math.max(1.0, s.dMax - s.dMin);
 
+  /// Left edge of what is drawn. With the pinned runner ([overscroll]) the
+  /// scroll position [_tLeft] may run up to half a screen past the workout;
+  /// the picture then stays put at the edge and only the runner's line moves
+  /// on to the start / finish — no empty space on the chart.
+  double get _vl {
+    if (!widget.overscroll) return _tLeft;
+    final total = s.dMax - s.dMin;
+    if (_span >= total) return s.dMin - (_span - total) / 2;
+    return _tLeft.clamp(s.dMin, s.dMax - _span).toDouble();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -213,7 +224,7 @@ class WorkoutChartState extends State<WorkoutChart>
     }
     final vp = widget.viewport;
     if (vp != null) {
-      final r = ViewRange(s.fromD(_tLeft), s.fromD(_tLeft + _span), d0: _tLeft, d1: _tLeft + _span);
+      final r = ViewRange(s.fromD(_vl), s.fromD(_vl + _span), d0: _tLeft, d1: _tLeft + _span);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) vp.value = r;
       });
@@ -226,7 +237,7 @@ class WorkoutChartState extends State<WorkoutChart>
   ViewRange? _drag0;
   double _chartH = 300;
 
-  double _xOf(double t) => _lw + (s.toD(t) - _tLeft) * _pps;
+  double _xOf(double t) => _lw + (s.toD(t) - _vl) * _pps;
 
   int _hitSelection(Offset p) {
     final sel = widget.selection;
@@ -256,7 +267,7 @@ class WorkoutChartState extends State<WorkoutChart>
       widget.onSelect?.call(ViewRange(s.fromD(a), s.fromD(b)));
       return;
     }
-    final t = s.fromD(_tLeft + (x - _lw) / _pps).clamp(s.tMin, s.tMax).toDouble();
+    final t = s.fromD(_vl + (x - _lw) / _pps).clamp(s.tMin, s.tMax).toDouble();
     if (widget.selectionSlide) {
       // sliding window: both edges move together around the middle line
       final mid = s.fromD(_tLeft + _span / 2);
@@ -286,7 +297,7 @@ class WorkoutChartState extends State<WorkoutChart>
     }
     _pointers = d.pointerCount;
     _startPps = _pps;
-    _focalT = _tLeft + (d.localFocalPoint.dx - _lw) / _pps;
+    _focalT = _vl + (d.localFocalPoint.dx - _lw) / _pps;
   }
 
   void _onScaleUpdate(ScaleUpdateDetails d) {
@@ -321,7 +332,7 @@ class WorkoutChartState extends State<WorkoutChart>
   double? _timeAtX(double dx) {
     final x = dx - _lw;
     if (x < 0 || x > _plotW) return null;
-    return s.fromD(_tLeft + x / _pps).clamp(s.tMin, s.tMax).toDouble();
+    return s.fromD(_vl + x / _pps).clamp(s.tMin, s.tMax).toDouble();
   }
 
   // Long press + drag = select a segment.
@@ -339,7 +350,7 @@ class WorkoutChartState extends State<WorkoutChart>
     final a = _selA;
     if (a == null) return;
     final x = (d.localPosition.dx - _lw).clamp(0.0, _plotW);
-    final t = s.fromD(_tLeft + x / _pps).clamp(s.tMin, s.tMax).toDouble();
+    final t = s.fromD(_vl + x / _pps).clamp(s.tMin, s.tMax).toDouble();
     widget.onSelect?.call(ViewRange(math.min(a, t), math.max(a, t)));
   }
 
@@ -410,8 +421,8 @@ class WorkoutChartState extends State<WorkoutChart>
         children: [
           _Overview(
             series: s,
-            t0: s.fromD(_tLeft),
-            t1: s.fromD(_tLeft + _span),
+            t0: s.fromD(_vl),
+            t1: s.fromD(_vl + _span),
             cursorT: widget.cursorT,
             onSeek: centerOn,
             pal: widget.palette,
@@ -454,7 +465,7 @@ class WorkoutChartState extends State<WorkoutChart>
                   series: s,
                   zones: widget.zones,
                   showCadence: widget.showCadence,
-                  d0: _tLeft,
+                  d0: _vl,
                   pps: _pps,
                   cursorT: widget.cursorT,
                   pal: widget.palette,
