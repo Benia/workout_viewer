@@ -882,19 +882,33 @@ class _ChartPainter extends CustomPainter {
     final xa = xT(sel.t0), xb = xT(sel.t1);
     // outlined, see-through grips low in the chart
     final y = plot.bottom - _gripDy;
+    // as see-through as the pin / slide switch
+    final col = pal.pace.withOpacity(0.45);
     final line = Paint()
-      ..color = pal.pace
+      ..color = col
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6;
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
     for (final x in [xa, xb]) {
       c.drawCircle(Offset(x, y), 8, line);
-      c.drawCircle(Offset(x, y), 2, Paint()..color = pal.pace);
+      c.drawCircle(Offset(x, y), 2, Paint()..color = col);
     }
     if (!slide && xb - xa > 40) {
       final ctr = Offset((xa + xb) / 2, y);
       c.drawCircle(ctr, 10, line);
-      final tp = _tp('↔', pal.pace, 11, true);
-      tp.paint(c, ctr - Offset(tp.width / 2, tp.height / 2));
+      // ↔ drawn with the same line
+      final a = ctr.translate(-5.5, 0), b = ctr.translate(5.5, 0);
+      c.drawLine(a, b, line);
+      c.drawPath(
+          Path()
+            ..moveTo(a.dx + 3, a.dy - 3)
+            ..lineTo(a.dx, a.dy)
+            ..lineTo(a.dx + 3, a.dy + 3)
+            ..moveTo(b.dx - 3, b.dy - 3)
+            ..lineTo(b.dx, b.dy)
+            ..lineTo(b.dx - 3, b.dy + 3),
+          line);
     }
   }
 

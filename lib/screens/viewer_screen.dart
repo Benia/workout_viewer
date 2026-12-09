@@ -201,7 +201,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
         _selLap = null;
         _sel = null;
         _mapOpen = false;
-        _excluded = saved ?? _guessNonWorking(r.series);
+        _excluded = saved ?? {}; // all laps count as working until marked
         _loading = false;
         _weather = null;
       });
