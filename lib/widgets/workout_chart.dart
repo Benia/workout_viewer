@@ -18,7 +18,11 @@ const longPressHold = Duration(milliseconds: 1100);
 class ViewRange {
   final double t0;
   final double t1;
-  const ViewRange(this.t0, this.t1);
+
+  /// Window in chart units (time or distance axis), not clamped to the
+  /// workout: lets the pinned runner reach the very start and finish.
+  final double? d0, d1;
+  const ViewRange(this.t0, this.t1, {this.d0, this.d1});
 }
 
 /// Chart layout constants.
@@ -209,7 +213,7 @@ class WorkoutChartState extends State<WorkoutChart>
     }
     final vp = widget.viewport;
     if (vp != null) {
-      final r = ViewRange(s.fromD(_tLeft), s.fromD(_tLeft + _span));
+      final r = ViewRange(s.fromD(_tLeft), s.fromD(_tLeft + _span), d0: _tLeft, d1: _tLeft + _span);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) vp.value = r;
       });

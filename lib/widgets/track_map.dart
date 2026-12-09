@@ -925,7 +925,7 @@ class _RunnerMarkerState extends State<RunnerMarker> {
     RunnerMode.warmup: [Icons.accessibility_new, Icons.accessibility_new],
     // cool-down: side stretches (bend left / bend right), see _pose
     RunnerMode.cooldown: [Icons.accessibility, Icons.accessibility],
-    RunnerMode.drink: [Icons.local_drink],
+    RunnerMode.drink: [Icons.circle], // drawn by _LyingPainter
     RunnerMode.sit: [Icons.airline_seat_recline_normal],
   };
 
@@ -1020,7 +1020,9 @@ class _RunnerMarkerState extends State<RunnerMarker> {
         child: Transform(
           alignment: Alignment.center,
           transform: Matrix4.diagonal3Values(directional && west ? -1 : 1, 1, 1),
-          child: _pose(Icon(icon, size: 19, color: Colors.black87), directional),
+          child: widget.mode == RunnerMode.drink
+              ? const CustomPaint(size: Size(22, 22), painter: _LyingPainter())
+              : _pose(Icon(icon, size: 19, color: Colors.black87), directional),
         ),
       ),
       if (directional)
@@ -1034,4 +1036,53 @@ class _RunnerMarkerState extends State<RunnerMarker> {
         ),
     ]);
   }
+}
+
+
+/// A man lying on his back, hands behind the head, one leg crossed over the
+/// raised knee of the other.
+class _LyingPainter extends CustomPainter {
+  const _LyingPainter();
+
+  @override
+  void paint(Canvas c, Size sz) {
+    final w = sz.width, h = sz.height;
+    final p = Paint()
+      ..color = Colors.black87
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    final y = h * 0.66; // ground line of the body
+    final head = Offset(w * 0.16, y - h * 0.08);
+    c.drawCircle(head, h * 0.11, Paint()..color = Colors.black87);
+    final hip = Offset(w * 0.58, y);
+    // body
+    c.drawLine(Offset(w * 0.27, y), hip, p);
+    // arm folded behind the head
+    c.drawPath(
+        Path()
+          ..moveTo(w * 0.34, y)
+          ..lineTo(w * 0.24, y - h * 0.24)
+          ..lineTo(w * 0.10, y - h * 0.20),
+        p);
+    // bent leg: knee up, foot on the ground
+    final knee = Offset(w * 0.74, y - h * 0.30);
+    c.drawPath(
+        Path()
+          ..moveTo(hip.dx, hip.dy)
+          ..lineTo(knee.dx, knee.dy)
+          ..lineTo(w * 0.86, y),
+        p);
+    // crossed leg resting over the knee
+    c.drawPath(
+        Path()
+          ..moveTo(hip.dx, hip.dy)
+          ..lineTo(knee.dx + w * 0.02, knee.dy - h * 0.02)
+          ..lineTo(w * 0.95, knee.dy - h * 0.12),
+        p);
+  }
+
+  @override
+  bool shouldRepaint(covariant _LyingPainter old) => false;
 }

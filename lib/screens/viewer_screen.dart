@@ -388,7 +388,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final s = _series;
     if (!_lock || s == null) return;
     final vr = _viewport.value;
-    final midD = (s.toD(vr.t0) + s.toD(vr.t1)) / 2;
+    final midD = vr.d0 != null && vr.d1 != null
+        ? (vr.d0! + vr.d1!) / 2
+        : (s.toD(vr.t0) + s.toD(vr.t1)) / 2;
     // at (or past) the very start / end the runner stands at the start / finish,
     // even when the distance does not change there (warm-up, cool-down)
     final mid = midD <= s.dMin + 0.5
@@ -666,38 +668,73 @@ class _ViewerScreenState extends State<ViewerScreen> {
     for (final l in s.laps) {
       if (!_excluded.contains(l.index)) work += l.timeSec;
     }
-    Widget row(IconData i, Color c, String label, String value) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5),
-          child: Row(children: [
-            Icon(i, size: 20, color: c),
-            const SizedBox(width: 10),
-            Expanded(child: Text(label, style: TextStyle(color: pal.muted, fontSize: 14))),
-            Flexible(
-              flex: 2,
-              child: Text(value,
-                  textAlign: TextAlign.right,
-                  style: TextStyle(color: pal.text, fontSize: 15, fontWeight: FontWeight.w700)),
-            ),
-          ]),
+    final st = (d.startTime ?? _firstTime(d))?.toLocal();
+    final fin = d.points.last.timestamp?.toLocal() ?? st;
+    String two(int v) => v.toString().padLeft(2, '0');
+    final c = _wd.containsKey(Lang.code.value) ? Lang.code.value : 'en';
+    final day = st == null ? '' : '${_wd[c]![st.weekday - 1]}, ${_dateOf(d)}';
+    final hours = st == null ? '' : '${two(st.hour)}:${two(st.minute)} – ${two(fin!.hour)}:${two(fin.minute)}';
+
+    Widget tile(IconData i, Color col, String value, String label) => Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(i, size: 18, color: col),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(value,
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: pal.text, height: 1.1)),
+                  const SizedBox(height: 2),
+                  Text(label, style: TextStyle(fontSize: 12, color: pal.muted, height: 1.1)),
+                ]),
+              ),
+            ]),
+          ),
         );
+
+    final tiles = <Widget>[
+      tile(Icons.straighten, pal.pace, '${fmtKm(d.totalDistanceM)} ${tr('км', 'km')}', tr('Дистанция', 'Distance')),
+      tile(Icons.schedule, _Ic.green, fmtHms(d.durationSec), tr('Время', 'Time')),
+      if (s.laps.isNotEmpty && _excluded.isNotEmpty)
+        tile(Icons.timer_outlined, _Ic.amber, fmtHms(work), tr('Рабочее время', 'Working time')),
+      if (s.laps.isNotEmpty) tile(Icons.flag_outlined, _Ic.sky, '${s.laps.length}', tr('Круги', 'Laps')),
+    ];
+    final rows = <Widget>[];
+    for (var k = 0; k < tiles.length; k += 2) {
+      rows.add(Row(children: [tiles[k], if (k + 1 < tiles.length) tiles[k + 1] else const Spacer()]));
+    }
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => Dialog(
         backgroundColor: pal.surface,
-        title: Text(_titleOf(d), style: TextStyle(color: pal.title, fontSize: 17, fontWeight: FontWeight.w800)),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (d.name != null) row(Icons.label_outline, _Ic.violet, tr('Название', 'Name'), d.name!),
-          row(Icons.straighten, pal.pace, tr('Дистанция', 'Distance'),
-              '${fmtKm(d.totalDistanceM)} ${tr('км', 'km')}'),
-          row(Icons.schedule, _Ic.green, tr('Время', 'Time'), fmtHms(d.durationSec)),
-          if (s.laps.isNotEmpty && _excluded.isNotEmpty)
-            row(Icons.timer_outlined, _Ic.amber, tr('Рабочее время', 'Working time'), fmtHms(work)),
-          if (s.laps.isNotEmpty)
-            row(Icons.flag_outlined, _Ic.sky, tr('Круги', 'Laps'), '${s.laps.length}'),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
-        ],
+        surfaceTintColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 28),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(day, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: pal.title)),
+            const SizedBox(height: 2),
+            Text(hours, style: TextStyle(fontSize: 14, color: pal.muted)),
+            if (d.name != null) ...[
+              const SizedBox(height: 8),
+              Text(d.name!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: pal.text)),
+            ],
+            const SizedBox(height: 10),
+            Divider(height: 1, color: pal.muted.withOpacity(0.3)),
+            const SizedBox(height: 4),
+            ...rows,
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+            ),
+          ]),
+        ),
       ),
     );
   }
@@ -1326,7 +1363,10 @@ class _Controls extends StatelessWidget {
               ValueListenableBuilder<ViewRange>(
                 valueListenable: viewport,
                 builder: (_, vr, __) {
-                  final all = vr.t0 <= series.tMin + 1 && vr.t1 >= series.tMax - 1;
+                  final total = series.dMax - series.dMin;
+                  final all = vr.d0 != null && vr.d1 != null
+                      ? vr.d1! - vr.d0! >= total * 0.98
+                      : vr.t0 <= series.tMin + 1 && vr.t1 >= series.tMax - 1;
                   return b(all ? Icons.zoom_in_map : Icons.zoom_out_map,
                       all ? tr('Обычный масштаб', 'Normal scale') : tr('Вся тренировка', 'Whole workout'),
                       all ? onReset : onFitAll,
