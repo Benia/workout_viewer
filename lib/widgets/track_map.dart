@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -1061,7 +1062,7 @@ class _LyingPainter extends CustomPainter {
     c.drawLine(Offset(w * 0.27, y), hip, p);
     // arm folded behind the head
     c.drawPath(
-        Path()
+        ui.Path()
           ..moveTo(w * 0.34, y)
           ..lineTo(w * 0.24, y - h * 0.24)
           ..lineTo(w * 0.10, y - h * 0.20),
@@ -1069,14 +1070,14 @@ class _LyingPainter extends CustomPainter {
     // bent leg: knee up, foot on the ground
     final knee = Offset(w * 0.74, y - h * 0.30);
     c.drawPath(
-        Path()
+        ui.Path()
           ..moveTo(hip.dx, hip.dy)
           ..lineTo(knee.dx, knee.dy)
           ..lineTo(w * 0.86, y),
         p);
     // crossed leg resting over the knee
     c.drawPath(
-        Path()
+        ui.Path()
           ..moveTo(hip.dx, hip.dy)
           ..lineTo(knee.dx + w * 0.02, knee.dy - h * 0.02)
           ..lineTo(w * 0.95, knee.dy - h * 0.12),
