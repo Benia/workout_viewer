@@ -2,7 +2,7 @@ name: Build Runkee Lab (APK) and Runkee for Play (AAB)
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, sdk36 ]
   workflow_dispatch:
 
 permissions:
@@ -21,7 +21,6 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.0'
           channel: 'stable'
 
       - name: Signing key from secrets
@@ -36,7 +35,7 @@ jobs:
             echo "No RUNKEE_KEYSTORE secret: debug signing"
           fi
 
-      - run: flutter pub get
+      - run: flutter --version && flutter pub get
 
       - name: Version
         run: |
@@ -76,7 +75,7 @@ jobs:
       # Benia/runkee-releases repo when RELEASES_TOKEN is set (the code repo can
       # then be private), otherwise to this repo.
       - name: Publish Runkee Lab release
-        if: env.RUNKEE_KEYSTORE_PATH != ''
+        if: env.RUNKEE_KEYSTORE_PATH != '' && github.ref == 'refs/heads/main'
         env:
           RT: ${{ secrets.RELEASES_TOKEN }}
           GT: ${{ secrets.GITHUB_TOKEN }}
