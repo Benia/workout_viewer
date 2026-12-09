@@ -804,20 +804,40 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     return _coloredCache = _buildColored();
   }
 
+  /// Few long polylines instead of hundreds of short ones: colours are
+  /// rounded to 10 steps and neighbours of the same colour are merged, and
+  /// the points are thinned to ~1 per 4 m. Much lighter to draw each frame.
   List<Polyline> _buildColored() {
     if (widget.colorMode == 'none' || _all.length < 2) return const [];
     final f = _scale();
-    final chunk = math.max(2, _all.length ~/ 400);
-    final out = <Polyline>[];
-    for (var a = 0; a < _all.length - 1; a += chunk) {
-      final b = math.min(_all.length - 1, a + chunk);
-      final u = f(_idx[(a + b) ~/ 2]);
-      out.add(Polyline(
-        points: _all.sublist(a, b + 1),
-        color: u == null ? Colors.grey : _rampAt(u),
-        strokeWidth: 4.5,
-      ));
+    // thin: keep a point every ~4 m of track
+    final keep = <int>[0];
+    for (var k = 1; k < _all.length - 1; k++) {
+      if (_dM(_all[keep.last], _all[k]) >= 4) keep.add(k);
     }
+    keep.add(_all.length - 1);
+    // colour level (0..9) of a point
+    int? level(int k) {
+      final i = _idx[k];
+      final u = f(i);
+      return u == null ? null : (u * 9).round();
+    }
+
+    final out = <Polyline>[];
+    var pts = <LatLng>[_all[keep.first]];
+    int? cur = level(keep.first);
+    Color colOf(int? l) => l == null ? Colors.grey : _rampAt(l / 9);
+    for (var n = 1; n < keep.length; n++) {
+      final k = keep[n];
+      final l = level(k);
+      pts.add(_all[k]);
+      if (l != cur && pts.length >= 6) {
+        out.add(Polyline(points: pts, color: colOf(cur), strokeWidth: 4.5));
+        pts = <LatLng>[_all[k]];
+        cur = l;
+      }
+    }
+    if (pts.length >= 2) out.add(Polyline(points: pts, color: colOf(cur), strokeWidth: 4.5));
     return out;
   }
 
