@@ -169,7 +169,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       _error = null;
     });
     try {
-      var r = await _loadInIsolate(path, 1); // data: light smoothing only
+      var r = await _loadInIsolate(path, 0); // raw data; smoothness is drawing only
       r.series.byDistance = _byDistance;
       if (name != null && name.trim().isNotEmpty) {
         final d = r.data;

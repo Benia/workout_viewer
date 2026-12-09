@@ -1057,7 +1057,7 @@ class _ChartPainter extends CustomPainter {
   }
 
   /// Minimum spacing (px) of points kept for the curve per smoothness level.
-  static const _thinPx = [0.0, 1.5, 3.0, 6.0, 10.0];
+  static const _thinPx = [0.0, 3.0, 6.0, 10.0, 16.0];
 
   /// Drops points closer than [minDx] px, but always keeps the ends and the
   /// peaks / troughs in [keep], so a smoother line never cuts a real peak.
