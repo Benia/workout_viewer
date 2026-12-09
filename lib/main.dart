@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_displaymode/flutter_displaymode.dart';
 
 import 'flavor.dart';
 import 'l10n.dart';
@@ -9,10 +8,7 @@ import 'services/settings_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // ask the phone for its highest refresh rate (90/120 Hz) instead of the default 60
-  try {
-    await FlutterDisplayMode.setHighRefreshRate();
-  } catch (_) {}
+  // highest refresh rate is set natively in MainActivity
   await SettingsStore.loadOrientation();
   await SettingsStore.loadDark();
   await SettingsStore.loadLang();

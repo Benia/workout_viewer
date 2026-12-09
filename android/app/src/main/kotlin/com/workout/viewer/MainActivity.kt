@@ -3,6 +3,7 @@ package com.workout.viewer
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -14,6 +15,28 @@ import java.io.File
 
 /** Receives files from "Open with" / "Share", copies them to cache and hands the path to Dart. */
 class MainActivity : FlutterActivity() {
+
+    // Highest refresh rate at the current resolution (smooth scrolling on 90/120 Hz screens)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                @Suppress("DEPRECATION")
+                val d = windowManager.defaultDisplay
+                val cur = d.mode
+                val best = d.supportedModes
+                    .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+                    .maxByOrNull { it.refreshRate }
+                if (best != null) {
+                    val lp = window.attributes
+                    lp.preferredDisplayModeId = best.modeId
+                    window.attributes = lp
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private var channel: MethodChannel? = null
     private var pending: String? = null
     private var pickResult: MethodChannel.Result? = null
