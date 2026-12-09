@@ -105,7 +105,25 @@ class ProcessedSeries {
   // ---- chart time ("display" time: pauses squeezed) ------------------------
 
   /// Real elapsed seconds -> chart seconds.
+  /// Chart x by distance instead of time (stops take no room).
+  /// One chart unit = [metresPerUnit] metres, so zoom feels the same.
+  bool byDistance = false;
+  static const metresPerUnit = 3.0;
+
+  double _distAtTime(double time) {
+    if (dist.isEmpty) return 0;
+    final i = lowerBound(time);
+    if (i <= 0) return dist.first;
+    if (i >= t.length) return dist.last;
+    final a = t[i - 1], b = t[i];
+    final u = b > a ? (time - a) / (b - a) : 0.0;
+    final da = dist[i - 1].isNaN ? 0.0 : dist[i - 1];
+    final db = dist[i].isNaN ? da : dist[i];
+    return da + (db - da) * u;
+  }
+
   double toD(double t) {
+    if (byDistance) return _distAtTime(t) / metresPerUnit;
     var off = 0.0;
     for (final p in pauses) {
       if (t >= p.end) {
@@ -121,6 +139,13 @@ class ProcessedSeries {
 
   /// Chart seconds -> real elapsed seconds.
   double fromD(double d) {
+    if (byDistance) {
+      final m = d * metresPerUnit;
+      if (dist.isEmpty) return tMin;
+      if (m <= dist.first) return tMin;
+      if (m >= dist.last) return tMax;
+      return timeAtDist(m) ?? tMin;
+    }
     var off = 0.0;
     for (final p in pauses) {
       final ds = p.start - off;

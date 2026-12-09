@@ -37,6 +37,10 @@ String tr(String ru, String en) {
 }
 
 const _de = <String, String>{
+  'Lines get smoother but always pass through the real peaks. The data is not changed.': 'Linien werden glatter, gehen aber immer durch die echten Spitzen. Die Daten bleiben unverändert.',
+  'Line smoothness': 'Linienglättung',
+  'Axis: distance': 'Achse: Distanz',
+  'Axis: time': 'Achse: Zeit',
   'Start': 'Start',
   'End': 'Ende',
   'Temperature': 'Temperatur',
@@ -202,6 +206,10 @@ const _de = <String, String>{
 };
 
 const _ro = <String, String>{
+  'Lines get smoother but always pass through the real peaks. The data is not changed.': 'Liniile devin mai netede, dar trec mereu prin vârfurile reale. Datele nu se schimbă.',
+  'Line smoothness': 'Netezimea liniilor',
+  'Axis: distance': 'Axă: distanță',
+  'Axis: time': 'Axă: timp',
   'Start': 'Început',
   'End': 'Sfârșit',
   'Temperature': 'Temperatură',

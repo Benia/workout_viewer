@@ -45,7 +45,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   List<String> get _smoothNames => [
-        tr('Без сглаживания', 'Raw'),
+        tr('Ломаная', 'Raw'),
         tr('Лёгкое', 'Light'),
         tr('Среднее', 'Medium'),
         tr('Сильное', 'Strong'),
@@ -197,7 +197,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           }),
         ]),
         SummaryCard(pal: pal, icon: Icons.show_chart, title: tr('График', 'Chart'), children: [
-          _row(Icons.blur_on, tr('Сглаживание пульса и темпа', 'HR and pace smoothing'),
+          _row(Icons.blur_on, tr('Плавность линий', 'Line smoothness'),
               value: _smoothNames[_smoothing]),
           SliderTheme(
             data: SliderTheme.of(context).copyWith(trackHeight: 3),
@@ -210,11 +210,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChangeEnd: (v) => SettingsStore.saveSmoothing(v.round()),
             ),
           ),
-          _switch(Icons.trending_up, tr('Линия эффективности', 'Efficiency line'), _eff, (v) {
-            setState(() => _eff = v);
-            SettingsStore.saveEff(v);
-          }),
-          _note(tr('Метры на удар пульса: где бег стал «дороже».', 'Metres per heartbeat.')),
+          _note(tr('Линии становятся плавнее, но всегда проходят через настоящие пики. Сами данные не меняются.',
+              'Lines get smoother but always pass through the real peaks. The data is not changed.')),
         ]),
         SummaryCard(pal: pal, icon: Icons.map_outlined, title: tr('Карта', 'Map'), children: [
           _switch(Icons.chat_bubble_outline, tr('Темп и пульс рядом с бегуном', 'Pace and HR next to the runner'),

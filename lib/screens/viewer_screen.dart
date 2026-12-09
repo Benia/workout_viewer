@@ -88,6 +88,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   bool _trail = true;
   bool _bubble = false;
   bool _followRunner = false;
+  bool _byDistance = false; // chart x by distance instead of time
   bool _slide = false; // selection slides with the chart
   double _slideW = 60;
   List<FolderFile> _folder = [];
@@ -132,6 +133,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     _trail = await SettingsStore.flag('trail');
     _bubble = await SettingsStore.flag('bubble');
     _followRunner = await SettingsStore.flag('follow_runner');
+    _byDistance = await SettingsStore.flag('axis_distance');
     await FolderStore.load();
     if (!mounted) return;
     _loadFolder();
@@ -167,7 +169,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
       _error = null;
     });
     try {
-      var r = await _loadInIsolate(path, _smoothing);
+      var r = await _loadInIsolate(path, 1); // data: light smoothing only
+      r.series.byDistance = _byDistance;
       if (name != null && name.trim().isNotEmpty) {
         final d = r.data;
         r = _Loaded(
@@ -333,15 +336,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
       _bubble = bubble;
     });
     _loadFolder();
-    if (sm != _smoothing) {
-      _smoothing = sm;
-      final d = _data;
-      if (d != null) {
-        // re-smooth the open workout; the chart keeps its place
-        final ser = await _reprocess(d, sm);
-        if (mounted) setState(() => _series = ser);
-      }
-    }
+    // smoothing only changes how lines are drawn
+    if (sm != _smoothing) setState(() => _smoothing = sm);
   }
 
   Future<void> _loadWeather(WorkoutData d, ProcessedSeries s) async {
@@ -416,6 +412,20 @@ class _ViewerScreenState extends State<ViewerScreen> {
     });
     // bring the selection to the middle line; from now on it slides with it
     if (_slide) _chartKey.currentState?.centerOn((sel.t0 + sel.t1) / 2);
+  }
+
+  /// Switch the chart between time and distance, keeping the same place.
+  void _toggleAxis() {
+    final s = _series;
+    if (s == null) return;
+    final vr = _viewport.value;
+    final mid = _cursorT ?? s.fromD((s.toD(vr.t0) + s.toD(vr.t1)) / 2);
+    setState(() {
+      _byDistance = !_byDistance;
+      s.byDistance = _byDistance;
+    });
+    SettingsStore.setFlag('axis_distance', _byDistance);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _chartKey.currentState?.centerOn(mid));
   }
 
   void _toggleLock() {
@@ -894,6 +904,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       onToggleScale: _toggleScale,
       overscroll: _lock,
       showEff: _showEff,
+      curve: _smoothing,
       overviewPace: _overviewPace,
       onToggleOverview: () {
         setState(() => _overviewPace = !_overviewPace);
@@ -1037,6 +1048,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   })
               : null,
           onFull: landscape ? () => _setFull(true) : null,
+          showEff: _showEff,
+          onEff: () {
+            setState(() => _showEff = !_showEff);
+            SettingsStore.saveEff(_showEff);
+          },
+          byDistance: _byDistance,
+          onAxis: _toggleAxis,
           lock: _lock,
           onLock: _toggleLock,
         ),
@@ -1179,6 +1197,10 @@ class _Controls extends StatelessWidget {
   final VoidCallback onZoomIn, onZoomOut, onReset, onFitAll;
   final VoidCallback? onMap;
   final VoidCallback? onFull;
+  final bool showEff;
+  final VoidCallback? onEff;
+  final bool byDistance;
+  final VoidCallback? onAxis;
   final bool lock;
   final VoidCallback? onLock;
 
@@ -1196,6 +1218,10 @@ class _Controls extends StatelessWidget {
     required this.onFitAll,
     this.onMap,
     this.onFull,
+    this.showEff = false,
+    this.onEff,
+    this.byDistance = false,
+    this.onAxis,
     this.lock = false,
     this.onLock,
   });
@@ -1222,9 +1248,30 @@ class _Controls extends StatelessWidget {
               b(Icons.filter_center_focus, tr('Обычный масштаб', 'Normal scale'), onReset),
               b(Icons.zoom_in, tr('Приблизить', 'Zoom in'), onZoomIn),
               b(Icons.fit_screen, tr('Вся тренировка', 'Whole workout'), onFitAll),
+              IconButton(
+                tooltip: byDistance ? tr('Ось: дистанция', 'Axis: distance') : tr('Ось: время', 'Axis: time'),
+                visualDensity: VisualDensity.compact,
+                icon: Icon(byDistance ? Icons.straighten : Icons.schedule,
+                    size: 22, color: byDistance ? pal.distAxis : pal.timeAxis),
+                onPressed: onAxis,
+              ),
               if (cadenceAvailable)
-                b(showCadence ? Icons.directions_run : Icons.directions_walk, tr('Каденс', 'Cadence'),
-                    () => onCadence(!showCadence)),
+                IconButton(
+                  tooltip: tr('Каденс', 'Cadence'),
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.directions_run, size: 22, color: showCadence ? pal.cad : pal.muted),
+                  onPressed: () => onCadence(!showCadence),
+                ),
+              IconButton(
+                tooltip: tr('Линия эффективности', 'Efficiency line'),
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.trending_up,
+                    size: 22,
+                    color: showEff
+                        ? (pal.dark ? const Color(0xFFE1A6F0) : const Color(0xFF8E24AA))
+                        : pal.muted),
+                onPressed: onEff,
+              ),
               b(Icons.map_outlined, tr('Карта', 'Map'), onMap),
               IconButton(
                 tooltip: tr('Бегун по центру', 'Runner in the middle'),

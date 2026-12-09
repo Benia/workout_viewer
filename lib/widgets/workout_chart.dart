@@ -64,6 +64,7 @@ class WorkoutChart extends StatefulWidget {
   /// can then reach the start and the finish).
   final bool overscroll;
   final bool showEff; // efficiency line (metres per heartbeat)
+  final int curve; // line smoothness 0..4 (drawing only, data untouched)
   final bool overviewPace; // overview strip shows pace instead of HR
   final VoidCallback? onToggleOverview;
 
@@ -86,6 +87,7 @@ class WorkoutChart extends StatefulWidget {
     this.onToggleScale,
     this.overscroll = false,
     this.showEff = false,
+    this.curve = 1,
     this.overviewPace = false,
     this.onToggleOverview,
   });
@@ -457,6 +459,7 @@ class WorkoutChartState extends State<WorkoutChart>
                   right: _rw,
                   lang: Lang.code.value,
                   showEff: widget.showEff,
+                  curve: widget.curve,
                 ),
               ),
             ),
@@ -631,6 +634,7 @@ class _ChartPainter extends CustomPainter {
   final double left, right;
   final String lang;
   final bool showEff;
+  final int curve;
 
   _ChartPainter({
     required this.series,
@@ -645,6 +649,7 @@ class _ChartPainter extends CustomPainter {
     required this.right,
     required this.lang,
     this.showEff = false,
+    this.curve = 1,
     this.selection,
     this.cursorT,
   });
@@ -691,8 +696,10 @@ class _ChartPainter extends CustomPainter {
     _hrMaxLine(canvas);
     if (showEff) _effLine(canvas);
     if (showCadence) _cadence(canvas);
-    _line(canvas, series.paceMin, yPace, paceColor, 2.0, gapColor: paceColor);
+    _line(canvas, series.paceMin, yPace, paceColor, 2.0,
+        gapColor: paceColor, keep: series.paceExt.map((e) => e.abs() - 1).toSet());
     _line(canvas, series.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), hrColor, 2.2,
+        keep: series.hrExt.map((e) => e.abs() - 1).toSet(),
         gapColor: pal.hrGap);
     _valueLabels(canvas);
     _cursor(canvas);
@@ -712,6 +719,7 @@ class _ChartPainter extends CustomPainter {
     for (final p in series.pauses) {
       if (p.end < t0 || p.start > t1) continue;
       final r = Rect.fromLTRB(xT(p.start), plot.top, xT(p.end), plot.bottom);
+      if (r.width < 3) continue; // distance axis: a pause takes no room
       c.drawRect(r, fill);
       c.save();
       c.clipRect(r);
@@ -812,11 +820,11 @@ class _ChartPainter extends CustomPainter {
     final fill = Paint()..color = pal.pace;
     for (final x in [xa, xb]) {
       final r = RRect.fromRectAndRadius(
-          Rect.fromCenter(center: Offset(x, y), width: 12, height: 34), const Radius.circular(6));
+          Rect.fromCenter(center: Offset(x, y), width: 8, height: 22), const Radius.circular(4));
       c.drawRRect(r.inflate(1.5), ring);
       c.drawRRect(r, fill);
-      for (final dy in [-6.0, 0.0, 6.0]) {
-        c.drawLine(Offset(x - 3, y + dy), Offset(x + 3, y + dy),
+      for (final dy in [-4.0, 0.0, 4.0]) {
+        c.drawLine(Offset(x - 2, y + dy), Offset(x + 2, y + dy),
             Paint()
               ..color = Colors.white
               ..strokeWidth = 1.2);
@@ -824,9 +832,9 @@ class _ChartPainter extends CustomPainter {
     }
     if (!slide && xb - xa > 40) {
       final ctr = Offset((xa + xb) / 2, y);
-      c.drawCircle(ctr, 15, ring);
-      c.drawCircle(ctr, 13.5, fill);
-      final tp = _tp('↔', Colors.white, 16, true);
+      c.drawCircle(ctr, 10, ring);
+      c.drawCircle(ctr, 8.5, fill);
+      final tp = _tp('↔', Colors.white, 11, true);
       tp.paint(c, ctr - Offset(tp.width / 2, tp.height / 2));
     }
   }
@@ -971,7 +979,7 @@ class _ChartPainter extends CustomPainter {
   /// Solid polyline over the data; holes (NaN or time gaps > 15 s) are
   /// bridged with a dashed segment in [gapColor].
   void _line(Canvas c, List<double> v, double Function(double) y, Color color, double w,
-      {required Color gapColor, bool dashedAll = false}) {
+      {required Color gapColor, bool dashedAll = false, Set<int>? keep}) {
     final (a, b) = _vis();
     // extend to the nearest valid samples outside the window so gaps at the
     // edges are bridged too
@@ -983,8 +991,10 @@ class _ChartPainter extends CustomPainter {
       b2++;
     }
     final runs = <List<Offset>>[];
+    final runIdx = <List<int>>[];
     final gaps = <List<Offset>>[];
     var run = <Offset>[];
+    var idx = <int>[];
     Offset? last;
     double? lastT;
     for (var i = a2; i <= b2; i++) {
@@ -996,15 +1006,23 @@ class _ChartPainter extends CustomPainter {
         final hole = (i > 0 && v[i - 1].isNaN) || (t - lastT! > 15);
         if (hole) {
           gaps.add([last, p]);
-          if (run.length > 1) runs.add(run);
+          if (run.length > 1) {
+            runs.add(run);
+            runIdx.add(idx);
+          }
           run = <Offset>[];
+          idx = <int>[];
         }
       }
       run.add(p);
+      idx.add(i);
       last = p;
       lastT = t;
     }
-    if (run.length > 1) runs.add(run);
+    if (run.length > 1) {
+      runs.add(run);
+      runIdx.add(idx);
+    }
 
     final sp = Paint()
       ..color = color
@@ -1013,11 +1031,14 @@ class _ChartPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
     final solid = Path();
-    for (final r in runs) {
+    for (var k = 0; k < runs.length; k++) {
+      final r = runs[k];
       if (dashedAll) {
         _dashInto(solid, r, 6, 4);
-      } else {
+      } else if (curve <= 0 || r.length < 3) {
         solid.addPolygon(r, false);
+      } else {
+        _curveInto(solid, _thin(r, runIdx[k], keep ?? const {}, _thinPx[curve.clamp(0, 4)]));
       }
     }
     c.drawPath(solid, sp);
@@ -1032,6 +1053,49 @@ class _ChartPainter extends CustomPainter {
         _dashInto(gpath, g, 5, 4);
       }
       c.drawPath(gpath, gp);
+    }
+  }
+
+  /// Minimum spacing (px) of points kept for the curve per smoothness level.
+  static const _thinPx = [0.0, 1.5, 3.0, 6.0, 10.0];
+
+  /// Drops points closer than [minDx] px, but always keeps the ends and the
+  /// peaks / troughs in [keep], so a smoother line never cuts a real peak.
+  static List<Offset> _thin(List<Offset> p, List<int> idx, Set<int> keep, double minDx) {
+    if (minDx <= 0 || p.length < 3) return p;
+    final out = <Offset>[p.first];
+    var lastX = p.first.dx;
+    for (var i = 1; i < p.length - 1; i++) {
+      if (keep.contains(idx[i]) || p[i].dx - lastX >= minDx) {
+        out.add(p[i]);
+        lastX = p[i].dx;
+      }
+    }
+    out.add(p.last);
+    return out;
+  }
+
+  /// Smooth curve through every point (Catmull-Rom as cubic Béziers). Control
+  /// points stay within each segment, so the curve never overshoots a point:
+  /// peaks keep their true height.
+  static void _curveInto(Path path, List<Offset> p) {
+    path.moveTo(p.first.dx, p.first.dy);
+    if (p.length < 3) {
+      for (final q in p.skip(1)) {
+        path.lineTo(q.dx, q.dy);
+      }
+      return;
+    }
+    for (var i = 0; i < p.length - 1; i++) {
+      final p0 = p[math.max(0, i - 1)], p1 = p[i], p2 = p[i + 1];
+      final p3 = p[math.min(p.length - 1, i + 2)];
+      var c1 = p1 + (p2 - p0) / 6;
+      var c2 = p2 - (p3 - p1) / 6;
+      final lo = math.min(p1.dy, p2.dy), hi = math.max(p1.dy, p2.dy);
+      final l = math.min(p1.dx, p2.dx), r = math.max(p1.dx, p2.dx);
+      c1 = Offset(c1.dx.clamp(l, r).toDouble(), c1.dy.clamp(lo, hi).toDouble());
+      c2 = Offset(c2.dx.clamp(l, r).toDouble(), c2.dy.clamp(lo, hi).toDouble());
+      path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, p2.dx, p2.dy);
     }
   }
 
@@ -1209,9 +1273,12 @@ class _ChartPainter extends CustomPainter {
         break;
       }
     }
+    var lastTx = -1e9;
     for (var t = (t0 / ts).ceil() * ts; t <= t1; t += ts) {
       if (series.pauseAt(t) != null) continue;
       final x = xT(t);
+      if (x - lastTx < 40) continue;
+      lastTx = x;
       final major = t % 60 == 0;
       _text(c, _fmtHms(t), Offset(x, plot.bottom + 3),
           major ? pal.timeAxis : pal.timeAxis.withOpacity(0.7), 10,
@@ -1336,7 +1403,8 @@ class _ChartPainter extends CustomPainter {
       old.left != left ||
       old.right != right ||
       old.lang != lang ||
-      old.showEff != showEff;
+      old.showEff != showEff ||
+      old.curve != curve;
 }
 
 String _fmtHms(double s) {

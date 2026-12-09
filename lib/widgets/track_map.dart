@@ -108,7 +108,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
 
   // runner marker: slides to the new cursor position, legs move while sliding
   late final AnimationController _anim = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 500))
+      vsync: this, duration: const Duration(milliseconds: 110))
     ..addListener(() => setState(() {}));
   LatLng? _from, _to;
 
