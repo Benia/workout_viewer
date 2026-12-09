@@ -26,9 +26,26 @@ android {
         versionName = flutter.versionName
     }
 
+    // Permanent key from the GitHub secrets (decoded by the workflow), so every
+    // build installs over the previous one. Without it: debug key as before.
+    def ksPath = System.getenv("RUNKEE_KEYSTORE_PATH")
+    signingConfigs {
+        if (ksPath != null && file(ksPath).exists()) {
+            runkee {
+                storeFile = file(ksPath)
+                storeType = "pkcs12"
+                storePassword = System.getenv("RUNKEE_KEY_PASSWORD")
+                keyAlias = "runkee"
+                keyPassword = System.getenv("RUNKEE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.debug
+            signingConfig = (ksPath != null && file(ksPath).exists())
+                    ? signingConfigs.runkee
+                    : signingConfigs.debug
         }
     }
 }
@@ -39,4 +56,5 @@ flutter {
 
 dependencies {
     implementation "androidx.documentfile:documentfile:1.0.1"
+    implementation "androidx.core:core:1.12.0"
 }

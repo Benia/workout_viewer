@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write  # publish a GitHub release for the in-app update check
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,11 +24,45 @@ jobs:
           flutter-version: '3.24.0'
           channel: 'stable'
 
+      - name: Signing key from secrets
+        env:
+          KS: ${{ secrets.RUNKEE_KEYSTORE }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/runkee.jks"
+            echo "RUNKEE_KEYSTORE_PATH=$RUNNER_TEMP/runkee.jks" >> "$GITHUB_ENV"
+            echo "Signing with the permanent key"
+          else
+            echo "No RUNKEE_KEYSTORE secret: debug signing"
+          fi
+
       - run: flutter pub get
 
-      - run: flutter build apk --release
+      - name: Build
+        env:
+          RUNKEE_KEY_PASSWORD: ${{ secrets.RUNKEE_KEY_PASSWORD }}
+        run: flutter build apk --release
+
+      - name: Name the APK by version
+        run: |
+          VER=$(grep '^version:' pubspec.yaml | sed 's/version: *//')
+          NAME=${VER%+*}
+          BUILD=${VER#*+}
+          echo "TAG=v${NAME}-b${BUILD}" >> "$GITHUB_ENV"
+          echo "VNAME=${NAME}" >> "$GITHUB_ENV"
+          cp build/app/outputs/flutter-apk/app-release.apk "runkee-${NAME}.apk"
+          echo "APK=runkee-${NAME}.apk" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
           name: workout-viewer-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: ${{ env.APK }}
+
+      - name: Publish release (read by the in-app update check)
+        if: env.RUNKEE_KEYSTORE_PATH != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          git log -1 --pretty=%B > notes.txt
+          gh release create "$TAG" "$APK" --title "Runkee $VNAME" --notes-file notes.txt --latest

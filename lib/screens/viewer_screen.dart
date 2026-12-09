@@ -15,10 +15,12 @@ import '../models/workout_point.dart';
 import '../services/folder_store.dart';
 import '../services/series_processor.dart';
 import '../services/settings_store.dart';
+import '../services/updater.dart';
 import '../services/weather.dart';
 import '../services/workout_loader.dart';
 import '../widgets/laps_table.dart';
 import '../widgets/summary_view.dart';
+import '../widgets/update_ui.dart';
 import '../widgets/track_map.dart';
 import '../widgets/workout_chart.dart';
 import 'garmin_screen.dart';
@@ -100,6 +102,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
     super.initState();
     _loadSettings();
     _viewport.addListener(_onViewport);
+    // look for a newer version a moment after start
+    Future.delayed(const Duration(seconds: 3), () async {
+      final u = await Updater.check();
+      if (u != null && mounted) showUpdateBanner(context, u);
+    });
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'openFile' && call.arguments is String) {
         _openPath(call.arguments as String);

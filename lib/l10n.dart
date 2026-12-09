@@ -37,6 +37,15 @@ String tr(String ru, String en) {
 }
 
 const _de = <String, String>{
+  'Downloading': 'Herunterladen',
+  'Download failed': 'Download fehlgeschlagen',
+  'Allow installs from Runkee, come back and tap Update again.': 'Erlaube Installationen aus Runkee, komm zurück und tippe erneut auf Aktualisieren.',
+  'Version available': 'Version verfügbar',
+  'Later': 'Später',
+  'Update': 'Aktualisieren',
+  'You have the latest version.': 'Du hast die neueste Version.',
+  'Updates': 'Updates',
+  'Check for updates': 'Nach Updates suchen',
   'Lines get smoother but always pass through the real peaks. The data is not changed.': 'Linien werden glatter, gehen aber immer durch die echten Spitzen. Die Daten bleiben unverändert.',
   'Line smoothness': 'Linienglättung',
   'Axis: distance': 'Achse: Distanz',
@@ -206,6 +215,15 @@ const _de = <String, String>{
 };
 
 const _ro = <String, String>{
+  'Downloading': 'Se descarcă',
+  'Download failed': 'Descărcarea a eșuat',
+  'Allow installs from Runkee, come back and tap Update again.': 'Permite instalările din Runkee, revino și apasă din nou Actualizează.',
+  'Version available': 'Versiune disponibilă',
+  'Later': 'Mai târziu',
+  'Update': 'Actualizează',
+  'You have the latest version.': 'Ai cea mai nouă versiune.',
+  'Updates': 'Actualizări',
+  'Check for updates': 'Caută actualizări',
   'Lines get smoother but always pass through the real peaks. The data is not changed.': 'Liniile devin mai netede, dar trec mereu prin vârfurile reale. Datele nu se schimbă.',
   'Line smoothness': 'Netezimea liniilor',
   'Axis: distance': 'Axă: distanță',

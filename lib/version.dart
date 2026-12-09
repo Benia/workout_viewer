@@ -1,3 +1,3 @@
 /// Shown in Settings. Keep in step with `version:` in pubspec.yaml.
-const appVersion = '0.9.3';
-const appBuild = 12;
+const appVersion = '0.9.4';
+const appBuild = 13;

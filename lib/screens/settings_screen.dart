@@ -7,8 +7,10 @@ import '../l10n.dart';
 import '../models/palette.dart';
 import '../services/folder_store.dart';
 import '../services/settings_store.dart';
+import '../services/updater.dart';
 import '../version.dart';
 import '../widgets/summary_view.dart' show SummaryCard;
+import '../widgets/update_ui.dart';
 import 'zones_screen.dart';
 
 /// All settings in one place, in cards of the same style as the summary.
@@ -24,6 +26,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _eff = false;
   bool _bubble = false;
   String? _backupMsg;
+  String? _updateMsg;
+  bool _checking = false;
+
+  Future<void> _checkUpdate() async {
+    setState(() {
+      _checking = true;
+      _updateMsg = null;
+    });
+    final u = await Updater.check();
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _updateMsg = u == null
+          ? tr('Установлена последняя версия.', 'You have the latest version.')
+          : '${tr('Доступна версия', 'Version available')} ${u.version}';
+    });
+    if (u != null) await runUpdate(context, u);
+  }
 
   Palette get pal => Palette.of(Theme.of(context).brightness == Brightness.dark);
 
@@ -248,6 +268,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(32, 2, 0, 4),
               child: Text(_backupMsg!, style: TextStyle(color: pal.pace, fontSize: 13, fontWeight: FontWeight.w600)),
+            ),
+        ]),
+        SummaryCard(pal: pal, icon: Icons.system_update, title: tr('Обновления', 'Updates'), children: [
+          _row(Icons.refresh, tr('Проверить обновления', 'Check for updates'),
+              trailing: _checking
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : null,
+              onTap: _checking ? null : _checkUpdate),
+          if (_updateMsg != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(32, 2, 0, 4),
+              child: Text(_updateMsg!,
+                  style: TextStyle(color: pal.pace, fontSize: 13, fontWeight: FontWeight.w600)),
             ),
         ]),
         Padding(
