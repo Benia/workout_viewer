@@ -284,6 +284,245 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
     return out;
   }
 
+  final _ctrl = MapController();
+  bool _ready = false;
+  late List<LatLng> _all;
+  late List<int> _idx; // series index of each _all point
+
+  @override
+  void initState() {
+    super.initState();
+    _buildAll();
+    _to = _cursor();
+  }
+
+  @override
+  void didUpdateWidget(covariant TrackMap old) {
+    super.didUpdateWidget(old);
+    if (old.series != widget.series) _buildAll();
+    if (old.cursorT != widget.cursorT) {
+      _moveRunner();
+      if (widget.followRunner) _scheduleCenterRunner();
+    }
+    if (old.fitToken != widget.fitToken) {
+      _fitSegment();
+    } else if (widget.follow &&
+        !widget.followRunner &&
+        !_selecting &&
+        (old.segT0 != widget.segT0 || old.segT1 != widget.segT1)) {
+      _scheduleFollow();
+    }
+  }
+
+  // ---- follow the chart ------------------------------------------------------
+
+  bool _followQueued = false;
+  bool _centerQueued = false;
+
+  void _scheduleCenterRunner() {
+    if (_centerQueued) return;
+    _centerQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _centerQueued = false;
+      final p = _cursor();
+      if (mounted && _ready && p != null) _ctrl.move(p, _ctrl.camera.zoom);
+    });
+  }
+
+  void _scheduleFollow() {
+    if (_followQueued) return;
+    _followQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _followQueued = false;
+      if (mounted) _follow();
+    });
+  }
+
+  /// Pan (or zoom out) only when the segment leaves the visible map.
+  void _follow() {
+    if (!_ready) return;
+    final seg = _segment();
+    if (seg.length < 2) return;
+    final b = LatLngBounds.fromPoints(seg);
+    final cam = _ctrl.camera;
+    final vis = cam.visibleBounds;
+    if (vis.containsBounds(b)) return;
+    final fitsW = (b.east - b.west) < (vis.east - vis.west) * 0.9;
+    final fitsH = (b.north - b.south) < (vis.north - vis.south) * 0.9;
+    if (fitsW && fitsH) {
+      _ctrl.move(b.center, cam.zoom);
+    } else {
+      _ctrl.fitCamera(CameraFit.bounds(
+          bounds: b, padding: const EdgeInsets.all(30), maxZoom: 18));
+    }
+  }
+
+  // ---- long press + drag selection ---------------------------------------------
+
+  bool _selecting = false;
+  double _selA = 0;
+  double _selB = 0;
+
+  double _dM(LatLng a, LatLng b) {
+    final cosLat = math.cos(a.latitude * math.pi / 180);
+    final dy = (a.latitude - b.latitude) * 111320;
+    final dx = (a.longitude - b.longitude) * 111320 * cosLat;
+    return math.sqrt(dx * dx + dy * dy);
+  }
+
+  /// Track time near [ll]: among points within 40 m the one closest in time
+  /// to [refT] (the loop is run several times); otherwise the nearest point.
+  double? _timeNear(LatLng ll, double refT) {
+    final s = widget.series;
+    var best = -1, near = -1;
+    var bestDt = double.infinity, nearD = double.infinity;
+    for (var k = 0; k < _all.length; k++) {
+      final d = _dM(ll, _all[k]);
+      if (d < nearD) {
+        nearD = d;
+        near = k;
+      }
+      if (d <= 40) {
+        final dt = (s.t[_idx[k]] - refT).abs();
+        if (dt < bestDt) {
+          bestDt = dt;
+          best = k;
+        }
+      }
+    }
+    final k = best >= 0 ? best : near;
+    return k < 0 ? null : s.t[_idx[k]];
+  }
+
+  void _onLongPress(LatLng ll) {
+    if (widget.onSelect == null) return;
+    final ref = widget.cursorT ?? (widget.segT0 + widget.segT1) / 2;
+    final t = _timeNear(ll, ref);
+    if (t == null) return;
+    _selecting = true;
+    _selA = t;
+    _selB = t;
+    widget.onSelect!(ViewRange(t, t));
+  }
+
+  void _onPointerMove(PointerMoveEvent e) {
+    if (!_selecting || !_ready) return;
+    final ll = _ctrl.camera.pointToLatLng(math.Point(e.localPosition.dx, e.localPosition.dy));
+    final t = _timeNear(ll, _selB);
+    if (t == null) return;
+    _selB = t;
+    widget.onSelect!(ViewRange(math.min(_selA, _selB), math.max(_selA, _selB)));
+  }
+
+  void _onPointerUp() {
+    if (!_selecting) return;
+    _selecting = false;
+    widget.onSelectEnd?.call();
+  }
+
+  void _buildAll() {
+    _all = [];
+    _idx = [];
+    final s = widget.series;
+    for (var i = 0; i < s.length; i++) {
+      final la = s.lat[i], lo = s.lon[i];
+      if (la != null && lo != null) {
+        _all.add(LatLng(la, lo));
+        _idx.add(i);
+      }
+    }
+  }
+
+  List<LatLng> _segment() {
+    final s = widget.series;
+    final out = <LatLng>[];
+    for (var k = 0; k < _all.length; k++) {
+      final t = s.t[_idx[k]];
+      if (t >= widget.segT0 && t <= widget.segT1) out.add(_all[k]);
+    }
+    return out;
+  }
+
+  void _fitSegment() {
+    if (!_ready) return;
+    final seg = _segment();
+    final pts = seg.length >= 2 ? seg : _all;
+    if (pts.length < 2) return;
+    _ctrl.fitCamera(CameraFit.bounds(
+      bounds: LatLngBounds.fromPoints(pts),
+      padding: const EdgeInsets.all(30),
+      maxZoom: 18,
+    ));
+  }
+
+  void _fitAll() {
+    if (!_ready || _all.length < 2) return;
+    _ctrl.fitCamera(CameraFit.bounds(
+      bounds: LatLngBounds.fromPoints(_all),
+      padding: const EdgeInsets.all(24),
+      maxZoom: 18,
+    ));
+  }
+
+  /// Tap on the map -> nearest track point; prefer the highlighted segment,
+  /// then (laps repeat the same loop) the pass closest in time to the cursor.
+  void _pick(LatLng ll) {
+    final cb = widget.onPickTime;
+    if (cb == null || _all.isEmpty) return;
+    final s = widget.series;
+    final cosLat = math.cos(ll.latitude * math.pi / 180);
+    double dM(LatLng p) {
+      final dy = (p.latitude - ll.latitude) * 111320;
+      final dx = (p.longitude - ll.longitude) * 111320 * cosLat;
+      return math.sqrt(dx * dx + dy * dy);
+    }
+
+    var best = -1;
+    var bestD = double.infinity;
+    for (var k = 0; k < _all.length; k++) {
+      final t = s.t[_idx[k]];
+      if (t < widget.segT0 || t > widget.segT1) continue;
+      final d = dM(_all[k]);
+      if (d < bestD) {
+        bestD = d;
+        best = k;
+      }
+    }
+    if (best < 0 || bestD > 40) {
+      final ref = widget.cursorT ?? (widget.segT0 + widget.segT1) / 2;
+      var nearD = double.infinity;
+      var nearK = -1;
+      var bestDt = double.infinity;
+      best = -1;
+      for (var k = 0; k < _all.length; k++) {
+        final d = dM(_all[k]);
+        if (d < nearD) {
+          nearD = d;
+          nearK = k;
+        }
+        if (d <= 40) {
+          final dt = (s.t[_idx[k]] - ref).abs();
+          if (dt < bestDt) {
+            bestDt = dt;
+            best = k;
+          }
+        }
+      }
+      if (best < 0) best = nearK;
+    }
+    if (best >= 0) cb(s.t[_idx[best]]);
+  }
+
+  LatLng? _cursor() {
+    final ct = widget.cursorT;
+    if (ct == null) return null;
+    final s = widget.series;
+    final i = s.indexNearTime(ct);
+    final la = s.lat[i], lo = s.lon[i];
+    if (la == null || lo == null) return null;
+    return LatLng(la, lo);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_all.isEmpty) {
