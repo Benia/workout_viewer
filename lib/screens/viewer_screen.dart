@@ -131,7 +131,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 
   // ---- playback: the runner runs by himself at ×3 … ×50 -------------------
-  static const _speeds = [3, 5, 10, 30, 50];
+  static const _speeds = [3, 5, 10, 30, 60];
   int _speedIdx = 0;
   Timer? _playTimer;
   double _playT = 0;
@@ -427,6 +427,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     await _loadFolder();
     if (!mounted) return;
     showModalBottomSheet(
+      sheetAnimationStyle: AnimationStyle.noAnimation,
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -668,6 +669,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (s == null) return;
     final h = MediaQuery.of(context).size.height * 0.9;
     showModalBottomSheet(
+      sheetAnimationStyle: AnimationStyle.noAnimation,
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -733,6 +735,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   void _showRecent() {
     showModalBottomSheet(
+      sheetAnimationStyle: AnimationStyle.noAnimation,
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -1068,6 +1071,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
             onPressed: _openFile,
           ),
           PopupMenuButton<int>(
+            popUpAnimationStyle: AnimationStyle.noAnimation,
             padding: EdgeInsets.zero,
             icon: const Icon(Icons.more_vert, color: _Ic.violet),
             onSelected: (v) {

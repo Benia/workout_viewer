@@ -922,8 +922,6 @@ class _ChartPainter extends CustomPainter {
     const r = 10.4;
     c.drawArc(Rect.fromCircle(center: Offset(xa, y), radius: r), math.pi / 2, math.pi, false, line);
     c.drawArc(Rect.fromCircle(center: Offset(xb, y), radius: r), -math.pi / 2, math.pi, false, line);
-    c.drawCircle(Offset(xa - 4, y), 2.4, Paint()..color = col);
-    c.drawCircle(Offset(xb + 4, y), 2.4, Paint()..color = col);
     if (!slide && xb - xa > 40) {
       final ctr = Offset((xa + xb) / 2, y);
       c.drawCircle(ctr, 13, line);

@@ -197,14 +197,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         }
       }
       if (mode == RunnerMode.run) {
-        final pace = s.paceMin[i], cad = s.cad[i];
-        final hr = s.hr[i];
-        final z5 = widget.zones.bands.length >= 5 ? widget.zones.bands[4].low : 161;
-        if ((pace.isFinite && pace > 9.5) || (!cad.isNaN && cad < 130)) {
-          mode = RunnerMode.walk;
-        } else if ((!hr.isNaN && hr >= z5) || (pace.isFinite && pace < _sprintPace)) {
-          mode = RunnerMode.sprint; // zone 5 or faster than threshold pace
-        }
+        final pace = s.paceMin[i];
+        if (pace.isFinite && pace > 10) mode = RunnerMode.walk; // slower than 10:00 /km
       }
     }
 
@@ -310,10 +304,10 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         height: 30,
         alignment: const Alignment(0.6, -0.6),
         child: Stack(children: [
-          const Icon(Icons.flag, size: 22, color: Color(0xFF455A64)),
+          const CustomPaint(size: Size(24, 24), painter: _LapFlag()),
           Positioned(
-            left: 11,
-            top: 2,
+            left: 8,
+            top: 3,
             child: Text('${l.index}',
                 style: const TextStyle(fontSize: 8, color: Colors.white, fontWeight: FontWeight.w800)),
           ),
@@ -667,10 +661,20 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
             MarkerLayer(markers: _flags()),
             MarkerLayer(
               markers: [
-                if (seg.isNotEmpty)
-                  Marker(point: seg.first, width: 14, height: 14, child: _dot(Colors.black)),
                 if (seg.length > 1)
-                  Marker(point: seg.last, width: 14, height: 14, child: _dot(Colors.black)),
+                  Marker(
+                      point: seg.first,
+                      width: 18,
+                      height: 18,
+                      child: Transform.rotate(
+                          angle: (_course(seg.first, seg[math.min(4, seg.length - 1)]) - 90) * math.pi / 180,
+                          child: const CustomPaint(painter: _EndMark(start: true)))),
+                if (seg.length > 1)
+                  Marker(
+                      point: seg.last,
+                      width: 14,
+                      height: 14,
+                      child: const CustomPaint(painter: _EndMark(start: false))),
                 if (cur != null)
                   Marker(point: cur, width: 50, height: 50, child: _runner()),
                 if (cur != null && widget.bubble)
@@ -870,20 +874,17 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     return Container(
       padding: const EdgeInsets.fromLTRB(6, 3, 8, 3),
       decoration: BoxDecoration(color: _veil, borderRadius: BorderRadius.circular(10)),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.air, size: 18, color: blue),
-        const SizedBox(width: 4),
-        Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('${tr('Ветер', 'Wind')} ${sp.toStringAsFixed(sp < 10 ? 1 : 0).replaceAll('.', Lang.code.value == 'en' ? '.' : ',')} ${tr('м/с', 'm/s')}',
-              style: st),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            Text('${_compass(from)} ', style: st),
-            Transform.rotate(
-              angle: (from + 180) * math.pi / 180,
-              child: Icon(Icons.arrow_upward, size: 15, color: blue),
-            ),
-          ]),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // "Wind ↑" (where it blows to) over "NW 3.2 m/s"
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Text('${tr('Ветер', 'Wind')} ', style: st),
+          Transform.rotate(
+            angle: (from + 180) * math.pi / 180,
+            child: Icon(Icons.arrow_upward, size: 15, color: blue),
+          ),
         ]),
+        Text('${_compass(from)} ${sp.toStringAsFixed(sp < 10 ? 1 : 0).replaceAll('.', Lang.code.value == 'en' ? '.' : ',')} ${tr('м/с', 'm/s')}',
+            style: st),
       ]),
     );
   }
@@ -900,6 +901,13 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     return n[(((deg % 360) + 22.5) ~/ 45) % 8];
   }
 
+  /// Compass course from [a] to [b], degrees from north.
+  static double _course(LatLng a, LatLng b) {
+    final dy = b.latitude - a.latitude;
+    final dx = (b.longitude - a.longitude) * math.cos(a.latitude * math.pi / 180);
+    return (math.atan2(dx, dy) * 180 / math.pi + 360) % 360;
+  }
+
   Widget _dot(Color c) => Container(
         decoration: BoxDecoration(
           color: c,
@@ -912,7 +920,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   bool _wholeShown = false;
 
   /// See-through light-blue backing for everything drawn over the map.
-  static const _veil = Color(0x47B3E5FC);
+  Color get _veil => widget.dark ? const Color(0x47B3E5FC) : const Color(0xCCFFFFFF);
 
   Widget _btn(IconData i, VoidCallback? f, Color c) => Padding(
         padding: const EdgeInsets.only(bottom: 4),
@@ -931,10 +939,58 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       );
 }
 
-enum RunnerMode { run, walk, warmup, cooldown, rest, lounge, sprint }
+enum RunnerMode { run, walk, warmup, cooldown, rest, lounge }
 
-/// Faster than this (min/km, threshold pace 5:21) the runner sprints.
-const _sprintPace = 5.35;
+/// Start ▶ / finish ■ of the selected stretch, in the stretch colour.
+class _EndMark extends CustomPainter {
+  final bool start;
+  const _EndMark({required this.start});
+
+  @override
+  void paint(Canvas c, Size sz) {
+    final ctr = sz.center(Offset.zero);
+    final fill = Paint()..color = const Color(0xFFE53935);
+    final edge = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeJoin = StrokeJoin.round;
+    if (start) {
+      final p = ui.Path()
+        ..moveTo(ctr.dx - 4, ctr.dy - 6)
+        ..lineTo(ctr.dx + 6, ctr.dy)
+        ..lineTo(ctr.dx - 4, ctr.dy + 6)
+        ..close();
+      c.drawPath(p, fill);
+      c.drawPath(p, edge);
+    } else {
+      final r = RRect.fromRectAndRadius(Rect.fromCenter(center: ctr, width: 10, height: 10), const Radius.circular(2));
+      c.drawRRect(r, fill);
+      c.drawRRect(r, edge);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _EndMark old) => old.start != start;
+}
+
+/// Straight red lap flag on a pole; the lap number sits on the cloth.
+class _LapFlag extends CustomPainter {
+  const _LapFlag();
+
+  @override
+  void paint(Canvas c, Size sz) {
+    final pole = Paint()
+      ..color = const Color(0xFF37474F)
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    c.drawLine(const Offset(5, 2), Offset(5, sz.height - 1), pole);
+    c.drawRect(const Rect.fromLTWH(6, 2, 14, 10), Paint()..color = const Color(0xFFE53935));
+  }
+
+  @override
+  bool shouldRepaint(covariant _LapFlag old) => false;
+}
 
 /// The runner badge: pose by what is going on, legs in step with the cadence
 /// while moving, lean on slopes, circle in the heart-rate zone colour.
@@ -974,7 +1030,6 @@ class _RunnerMarkerState extends State<RunnerMarker> {
     // drawn by _FigurePainter
     RunnerMode.rest: [Icons.circle],
     RunnerMode.lounge: [Icons.circle],
-    RunnerMode.sprint: [Icons.circle, Icons.circle],
   };
 
   Duration? get _period {
@@ -985,7 +1040,6 @@ class _RunnerMarkerState extends State<RunnerMarker> {
         return const Duration(milliseconds: 1100);
       case RunnerMode.run:
       case RunnerMode.walk:
-      case RunnerMode.sprint:
         if (!widget.moving) return null;
         // one frame per step
         final spm = widget.cadence.clamp(60, 220);
@@ -1054,9 +1108,7 @@ class _RunnerMarkerState extends State<RunnerMarker> {
   Widget build(BuildContext context) {
     final frames = _frames[widget.mode]!;
     final icon = frames[_frame % frames.length];
-    final directional = widget.mode == RunnerMode.run ||
-        widget.mode == RunnerMode.walk ||
-        widget.mode == RunnerMode.sprint;
+    final directional = widget.mode == RunnerMode.run || widget.mode == RunnerMode.walk;
     final west = widget.bearing > 180;
     return Stack(alignment: Alignment.center, children: [
       Container(
@@ -1072,13 +1124,9 @@ class _RunnerMarkerState extends State<RunnerMarker> {
           alignment: Alignment.center,
           transform: Matrix4.diagonal3Values(directional && west ? -1 : 1, 1, 1),
           child: switch (widget.mode) {
-            RunnerMode.rest => const CustomPaint(size: Size(24, 24), painter: _FigurePainter(_Fig.hips)),
-            RunnerMode.lounge => const CustomPaint(size: Size(24, 24), painter: _FigurePainter(_Fig.lounge)),
-            RunnerMode.sprint => _pose(
-                CustomPaint(
-                    size: const Size(24, 24),
-                    painter: _FigurePainter(_frame.isOdd ? _Fig.sprintB : _Fig.sprintA)),
-                true),
+            // same height as the running icon
+            RunnerMode.rest => const CustomPaint(size: Size(19, 19), painter: _FigurePainter(_Fig.hips)),
+            RunnerMode.lounge => const CustomPaint(size: Size(19, 19), painter: _FigurePainter(_Fig.lounge)),
             _ => _pose(Icon(icon, size: 19, color: Colors.black87), directional),
           },
         ),

@@ -81,6 +81,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<String?> _choose(Map<String, String> opts, String current) {
     return showDialog<String>(
+      animationStyle: AnimationStyle.noAnimation,
       context: context,
       builder: (ctx) => SimpleDialog(
         backgroundColor: pal.surface,
