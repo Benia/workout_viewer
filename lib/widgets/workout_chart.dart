@@ -64,6 +64,9 @@ class WorkoutChart extends StatefulWidget {
 
   /// Pin (false) / slide (true) buttons drawn on top of the selection.
   final ValueChanged<bool>? onSetSlide;
+
+  /// The user touched the chart (stops playback).
+  final VoidCallback? onUserGesture;
   final bool leftOff;
   final bool rightOff;
   final ValueChanged<bool>? onToggleScale; // true = left scale
@@ -90,6 +93,7 @@ class WorkoutChart extends StatefulWidget {
     this.excluded = const {},
     this.selectionSlide = false,
     this.onSetSlide,
+    this.onUserGesture,
     this.leftOff = false,
     this.rightOff = false,
     this.onToggleScale,
@@ -244,11 +248,23 @@ class WorkoutChartState extends State<WorkoutChart>
     if (sel == null) return 0;
     final xa = _xOf(sel.t0), xb = _xOf(sel.t1);
     final gy = _chartH - _L.bottom - _gripDy; // grips sit low in the chart
-    if ((p.dy - gy).abs() > 20) return 0; // only the grips, not the whole edge
-    if (!widget.selectionSlide && (p.dx - (xa + xb) / 2).abs() < 20 && xb - xa > 40) return 3;
-    if ((p.dx - xa).abs() < 20) return 1;
-    if ((p.dx - xb).abs() < 20) return 2;
-    return 0;
+    if ((p.dy - gy).abs() > 26) return 0; // only the grips, not the whole edge
+    // nearest grip wins (on a narrow selection the zones overlap); the ears
+    // stick out of the selection, so their centres are shifted outwards
+    final cand = <int, double>{
+      1: (p.dx - (xa - 6)).abs(),
+      2: (p.dx - (xb + 6)).abs(),
+      if (!widget.selectionSlide && xb - xa > 40) 3: (p.dx - (xa + xb) / 2).abs(),
+    };
+    var best = 0;
+    var bd = 26.0;
+    cand.forEach((k, d) {
+      if (d < bd) {
+        bd = d;
+        best = k;
+      }
+    });
+    return best;
   }
 
   void _dragSelection(double x) {
@@ -289,6 +305,7 @@ class WorkoutChartState extends State<WorkoutChart>
 
   void _onScaleStart(ScaleStartDetails d) {
     _fling.stop();
+    widget.onUserGesture?.call();
     _drag = d.pointerCount == 1 ? _hitSelection(d.localFocalPoint) : 0;
     if (_drag != 0) {
       _dragX0 = d.localFocalPoint.dx;
@@ -482,7 +499,7 @@ class WorkoutChartState extends State<WorkoutChart>
             ),
               ),
               if (_selButtons() case final x?)
-                Positioned(left: x, top: _chartH - _L.bottom - _gripDy - 44, child: _modeButtons()),
+                Positioned(left: x, top: _chartH - _L.bottom - _gripDy - 54, child: _modeButtons()),
             ]),
           ),
         ],
@@ -490,7 +507,7 @@ class WorkoutChartState extends State<WorkoutChart>
     });
   }
 
-  static const _btnW = 44.0;
+  static const _btnW = 57.0;
 
   /// Left x of the pin / slide buttons: over the middle of the selection,
   /// kept inside the plot; null when nothing is selected or it is off-screen.
@@ -516,13 +533,13 @@ class WorkoutChartState extends State<WorkoutChart>
           onTap: () => widget.onSetSlide?.call(slide),
           child: Container(
             width: _btnW / 2,
-            height: 20,
+            height: 26,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: active ? pal.pace.withOpacity(0.3) : Colors.transparent,
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(13),
             ),
-            child: Icon(icon, size: 13, color: pal.pace.withOpacity(active ? 0.75 : 0.4)),
+            child: Icon(icon, size: 17, color: pal.pace.withOpacity(active ? 0.75 : 0.4)),
           ),
         ),
       );
@@ -532,7 +549,7 @@ class WorkoutChartState extends State<WorkoutChart>
       width: _btnW,
       decoration: BoxDecoration(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: pal.pace.withOpacity(0.3), width: 1),
       ),
       child: Row(children: [
@@ -901,24 +918,26 @@ class _ChartPainter extends CustomPainter {
       ..strokeWidth = 1.6
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    for (final x in [xa, xb]) {
-      c.drawCircle(Offset(x, y), 8, line);
-      c.drawCircle(Offset(x, y), 2, Paint()..color = col);
-    }
+    // ears: only the outer half of each grip, sticking out of the selection
+    const r = 10.4;
+    c.drawArc(Rect.fromCircle(center: Offset(xa, y), radius: r), math.pi / 2, math.pi, false, line);
+    c.drawArc(Rect.fromCircle(center: Offset(xb, y), radius: r), -math.pi / 2, math.pi, false, line);
+    c.drawCircle(Offset(xa - 4, y), 2.4, Paint()..color = col);
+    c.drawCircle(Offset(xb + 4, y), 2.4, Paint()..color = col);
     if (!slide && xb - xa > 40) {
       final ctr = Offset((xa + xb) / 2, y);
-      c.drawCircle(ctr, 10, line);
+      c.drawCircle(ctr, 13, line);
       // ↔ drawn with the same line
-      final a = ctr.translate(-5.5, 0), b = ctr.translate(5.5, 0);
+      final a = ctr.translate(-7.2, 0), b = ctr.translate(7.2, 0);
       c.drawLine(a, b, line);
       c.drawPath(
           Path()
-            ..moveTo(a.dx + 3, a.dy - 3)
+            ..moveTo(a.dx + 3.9, a.dy - 3.9)
             ..lineTo(a.dx, a.dy)
-            ..lineTo(a.dx + 3, a.dy + 3)
-            ..moveTo(b.dx - 3, b.dy - 3)
+            ..lineTo(a.dx + 3.9, a.dy + 3.9)
+            ..moveTo(b.dx - 3.9, b.dy - 3.9)
             ..lineTo(b.dx, b.dy)
-            ..lineTo(b.dx - 3, b.dy + 3),
+            ..lineTo(b.dx - 3.9, b.dy + 3.9),
           line);
     }
   }
@@ -996,6 +1015,9 @@ class _ChartPainter extends CustomPainter {
     }
   }
 
+  double _eLo = 0, _eHi = 1;
+  double _eleY(double e) => plot.bottom - 2 - (e - _eLo) / (_eHi - _eLo) * plot.height * 0.22;
+
   void _elevation(Canvas c) {
     final (a, b) = _vis();
     var lo = double.infinity, hi = -double.infinity;
@@ -1008,8 +1030,9 @@ class _ChartPainter extends CustomPainter {
       lo = (lo.isFinite ? lo : 0) - 5;
       hi = lo + 10;
     }
-    final h = plot.height * 0.22;
-    double y(double e) => plot.bottom - 2 - (e - lo) / (hi - lo) * h;
+    _eLo = lo;
+    _eHi = hi;
+    double y(double e) => _eleY(e);
     final path = Path()..moveTo(xT(series.t[a]), plot.bottom);
     for (var i = a; i <= b; i++) {
       path.lineTo(xT(series.t[i]), y(series.ele[i]));
@@ -1281,7 +1304,8 @@ class _ChartPainter extends CustomPainter {
         final dig = _tp('${e.round()}', pal.eleText, 10, false);
         final arr = arrow.isEmpty ? null : _tp(arrow, de > 0 ? pal.up : pal.down, 11, true);
         final w = dig.width + (arr?.width ?? 0);
-        final y0 = plot.bottom - 15;
+        // just under the elevation line, kept inside the plot
+        final y0 = math.min(_eleY(e) + 2, plot.bottom - dig.height);
         dig.paint(c, Offset(x - w / 2, y0));
         arr?.paint(c, Offset(x - w / 2 + dig.width, y0 - 1));
       }

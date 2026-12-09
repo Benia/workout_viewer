@@ -37,6 +37,8 @@ String tr(String ru, String en) {
 }
 
 const _de = <String, String>{
+  'Play': 'Abspielen',
+  'Pause': 'Pause',
   'Day theme': 'Helles Design',
   'Workout': 'Training',
   'Intervals': 'Intervalle',
@@ -229,6 +231,8 @@ const _de = <String, String>{
 };
 
 const _ro = <String, String>{
+  'Play': 'Redă',
+  'Pause': 'Pauză',
   'Day theme': 'Temă de zi',
   'Workout': 'Antrenament',
   'Intervals': 'Intervale',

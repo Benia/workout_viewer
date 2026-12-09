@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:isolate';
@@ -124,9 +125,58 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   @override
   void dispose() {
+    _playTimer?.cancel();
     _viewport.dispose();
     super.dispose();
   }
+
+  // ---- playback: the runner runs by himself at ×3 … ×50 -------------------
+  static const _speeds = [3, 5, 10, 30, 50];
+  int _speedIdx = 0;
+  Timer? _playTimer;
+  double _playT = 0;
+  DateTime _playLast = DateTime.now();
+
+  bool get _playing => _playTimer != null;
+
+  void _stopPlay() {
+    if (_playTimer == null) return;
+    _playTimer!.cancel();
+    _playTimer = null;
+    if (mounted) setState(() {});
+  }
+
+  void _togglePlay() {
+    final s = _series;
+    if (s == null) return;
+    if (_playing) return _stopPlay();
+    _playT = _cursorT ?? s.tMin;
+    if (_playT >= s.tMax - 1) _playT = s.tMin;
+    _playLast = DateTime.now();
+    _playTimer = Timer.periodic(const Duration(milliseconds: 16), (_) => _playStep());
+    setState(() {});
+  }
+
+  void _playStep() {
+    final s = _series;
+    if (s == null || !mounted) return _stopPlay();
+    final now = DateTime.now();
+    final dt = now.difference(_playLast).inMicroseconds / 1e6;
+    _playLast = now;
+    var adv = dt * _speeds[_speedIdx];
+    // pauses are squeezed on the chart: cross them at the same squeezed pace
+    final p = s.pauseAt(_playT);
+    if (p != null && p.shown > 0) adv *= p.len / p.shown;
+    _playT += adv;
+    if (_playT >= s.tMax) {
+      _playT = s.tMax;
+      _stopPlay();
+    }
+    if (!_lock) setState(() => _cursorT = _playT);
+    _chartKey.currentState?.centerOn(_playT);
+  }
+
+  void _nextSpeed() => setState(() => _speedIdx = (_speedIdx + 1) % _speeds.length);
 
   Future<void> _loadSettings() async {
     final z = await SettingsStore.loadZones();
@@ -195,6 +245,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       final key = _keyOf(r.data);
       final saved = await SettingsStore.loadExcluded(key);
       if (!mounted) return;
+      _stopPlay();
       setState(() {
         _data = r.data;
         _series = r.series;
@@ -1094,6 +1145,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       onSetSlide: (v) {
         if (v != _slide) _toggleSlide();
       },
+      onUserGesture: _stopPlay,
       leftOff: _leftOff,
       rightOff: _rightOff,
       onToggleScale: _toggleScale,
@@ -1253,6 +1305,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
           },
           byDistance: _byDistance,
           onAxis: _toggleAxis,
+          playing: _playing,
+          speed: _speeds[_speedIdx],
+          onPlay: _togglePlay,
+          onSpeed: _nextSpeed,
           lock: _lock,
           onLock: _toggleLock,
         ),
@@ -1395,6 +1451,7 @@ class _Ic {
   static const violet = Color(0xFF8E24AA);
   static const teal = Color(0xFF00897B);
   static const indigo = Color(0xFF5C6BC0);
+  static const coral = Color(0xFFF4511E);
 }
 
 class _Controls extends StatelessWidget {
@@ -1415,6 +1472,10 @@ class _Controls extends StatelessWidget {
   final VoidCallback? onAxis;
   final bool lock;
   final VoidCallback? onLock;
+  final bool playing;
+  final int speed;
+  final VoidCallback? onPlay;
+  final VoidCallback? onSpeed;
 
   const _Controls({
     required this.data,
@@ -1435,6 +1496,10 @@ class _Controls extends StatelessWidget {
     this.onAxis,
     this.lock = false,
     this.onLock,
+    this.playing = false,
+    this.speed = 3,
+    this.onPlay,
+    this.onSpeed,
   });
 
   @override
@@ -1492,6 +1557,27 @@ class _Controls extends StatelessWidget {
                         : pal.muted),
                 onPressed: onEff,
               ),
+              // play / pause and the speed (tap the ×N to change it)
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(
+                  tooltip: playing ? tr('Пауза', 'Pause') : tr('Воспроизвести', 'Play'),
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 40),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  icon: Icon(playing ? Icons.pause_circle_outline : Icons.play_circle_outline,
+                      size: 24, color: _Ic.coral),
+                  onPressed: onPlay,
+                ),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onSpeed,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
+                    child: Text('×$speed',
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: _Ic.coral)),
+                  ),
+                ),
+              ]),
               b(Icons.map_outlined, tr('Карта', 'Map'), onMap, _Ic.green),
               IconButton(
                 tooltip: tr('Бегун по центру', 'Runner in the middle'),

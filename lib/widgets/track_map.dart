@@ -191,13 +191,20 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     } else {
       for (final r in s.recoveries) {
         if (ct >= r.start && ct <= r.end) {
-          mode = r.paused ? RunnerMode.sit : RunnerMode.drink;
+          // short stop: hands on hips; 2 min or longer: half-lying
+          mode = r.end - r.start >= 120 ? RunnerMode.lounge : RunnerMode.rest;
           break;
         }
       }
       if (mode == RunnerMode.run) {
         final pace = s.paceMin[i], cad = s.cad[i];
-        if ((pace.isFinite && pace > 9.5) || (!cad.isNaN && cad < 130)) mode = RunnerMode.walk;
+        final hr = s.hr[i];
+        final z5 = widget.zones.bands.length >= 5 ? widget.zones.bands[4].low : 161;
+        if ((pace.isFinite && pace > 9.5) || (!cad.isNaN && cad < 130)) {
+          mode = RunnerMode.walk;
+        } else if ((!hr.isNaN && hr >= z5) || (pace.isFinite && pace < _sprintPace)) {
+          mode = RunnerMode.sprint; // zone 5 or faster than threshold pace
+        }
       }
     }
 
@@ -237,9 +244,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         decoration: BoxDecoration(
-          color: dark ? const Color(0xEE1F1F1F) : Colors.white.withOpacity(0.92),
+          color: _veil,
           borderRadius: BorderRadius.circular(8),
-          boxShadow: const [BoxShadow(blurRadius: 2, color: Colors.black26)],
         ),
         child: Text.rich(TextSpan(children: [
           TextSpan(
@@ -688,7 +694,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: dark ? const Color(0xEE1F1F1F) : Colors.white.withOpacity(0.9),
+                    color: _veil,
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(widget.title!,
@@ -859,24 +865,25 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     final dark = widget.dark;
     final blue = dark ? const Color(0xFF81D4FA) : const Color(0xFF0277BD);
     final txt = dark ? const Color(0xFFE8E6E3) : Colors.black87;
+    final st = TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: txt);
+    // "Wind 3.2 m/s" over "NW ↑" (the arrow shows where it blows to)
     return Container(
-      padding: const EdgeInsets.fromLTRB(6, 4, 8, 4),
-      decoration: BoxDecoration(
-        color: dark ? const Color(0xEE1F1F1F) : Colors.white.withOpacity(0.9),
-        borderRadius: BorderRadius.circular(14),
-      ),
+      padding: const EdgeInsets.fromLTRB(6, 3, 8, 3),
+      decoration: BoxDecoration(color: _veil, borderRadius: BorderRadius.circular(10)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(Icons.air, size: 18, color: blue),
         const SizedBox(width: 4),
-        // "wind from NW, 3.2 m/s" with an arrow showing where it blows to
-        Text('${tr('Ветер', 'Wind')} ${_compass(from)} ',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: txt)),
-        Transform.rotate(
-          angle: (from + 180) * math.pi / 180,
-          child: Icon(Icons.arrow_upward, size: 16, color: blue),
-        ),
-        Text(' ${sp.toStringAsFixed(sp < 10 ? 1 : 0).replaceAll('.', Lang.code.value == 'en' ? '.' : ',')} ${tr('м/с', 'm/s')}',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: txt)),
+        Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${tr('Ветер', 'Wind')} ${sp.toStringAsFixed(sp < 10 ? 1 : 0).replaceAll('.', Lang.code.value == 'en' ? '.' : ',')} ${tr('м/с', 'm/s')}',
+              style: st),
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Text('${_compass(from)} ', style: st),
+            Transform.rotate(
+              angle: (from + 180) * math.pi / 180,
+              child: Icon(Icons.arrow_upward, size: 15, color: blue),
+            ),
+          ]),
+        ]),
       ]),
     );
   }
@@ -904,12 +911,15 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
 
   bool _wholeShown = false;
 
+  /// See-through light-blue backing for everything drawn over the map.
+  static const _veil = Color(0x47B3E5FC);
+
   Widget _btn(IconData i, VoidCallback? f, Color c) => Padding(
         padding: const EdgeInsets.only(bottom: 4),
         child: Material(
-          color: widget.dark ? const Color(0xEE2A2A2A) : Colors.white.withOpacity(0.92),
+          color: _veil,
           shape: const CircleBorder(),
-          elevation: 2,
+          elevation: 0,
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: f,
@@ -921,7 +931,10 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       );
 }
 
-enum RunnerMode { run, walk, warmup, cooldown, drink, sit }
+enum RunnerMode { run, walk, warmup, cooldown, rest, lounge, sprint }
+
+/// Faster than this (min/km, threshold pace 5:21) the runner sprints.
+const _sprintPace = 5.35;
 
 /// The runner badge: pose by what is going on, legs in step with the cadence
 /// while moving, lean on slopes, circle in the heart-rate zone colour.
@@ -958,8 +971,10 @@ class _RunnerMarkerState extends State<RunnerMarker> {
     RunnerMode.warmup: [Icons.accessibility_new, Icons.accessibility_new],
     // cool-down: side stretches (bend left / bend right), see _pose
     RunnerMode.cooldown: [Icons.accessibility, Icons.accessibility],
-    RunnerMode.drink: [Icons.circle], // drawn by _LyingPainter
-    RunnerMode.sit: [Icons.airline_seat_recline_normal],
+    // drawn by _FigurePainter
+    RunnerMode.rest: [Icons.circle],
+    RunnerMode.lounge: [Icons.circle],
+    RunnerMode.sprint: [Icons.circle, Icons.circle],
   };
 
   Duration? get _period {
@@ -970,6 +985,7 @@ class _RunnerMarkerState extends State<RunnerMarker> {
         return const Duration(milliseconds: 1100);
       case RunnerMode.run:
       case RunnerMode.walk:
+      case RunnerMode.sprint:
         if (!widget.moving) return null;
         // one frame per step
         final spm = widget.cadence.clamp(60, 220);
@@ -1038,7 +1054,9 @@ class _RunnerMarkerState extends State<RunnerMarker> {
   Widget build(BuildContext context) {
     final frames = _frames[widget.mode]!;
     final icon = frames[_frame % frames.length];
-    final directional = widget.mode == RunnerMode.run || widget.mode == RunnerMode.walk;
+    final directional = widget.mode == RunnerMode.run ||
+        widget.mode == RunnerMode.walk ||
+        widget.mode == RunnerMode.sprint;
     final west = widget.bearing > 180;
     return Stack(alignment: Alignment.center, children: [
       Container(
@@ -1053,9 +1071,16 @@ class _RunnerMarkerState extends State<RunnerMarker> {
         child: Transform(
           alignment: Alignment.center,
           transform: Matrix4.diagonal3Values(directional && west ? -1 : 1, 1, 1),
-          child: widget.mode == RunnerMode.drink
-              ? const CustomPaint(size: Size(22, 22), painter: _LyingPainter())
-              : _pose(Icon(icon, size: 19, color: Colors.black87), directional),
+          child: switch (widget.mode) {
+            RunnerMode.rest => const CustomPaint(size: Size(24, 24), painter: _FigurePainter(_Fig.hips)),
+            RunnerMode.lounge => const CustomPaint(size: Size(24, 24), painter: _FigurePainter(_Fig.lounge)),
+            RunnerMode.sprint => _pose(
+                CustomPaint(
+                    size: const Size(24, 24),
+                    painter: _FigurePainter(_frame.isOdd ? _Fig.sprintB : _Fig.sprintA)),
+                true),
+            _ => _pose(Icon(icon, size: 19, color: Colors.black87), directional),
+          },
         ),
       ),
       if (directional)
@@ -1072,50 +1097,74 @@ class _RunnerMarkerState extends State<RunnerMarker> {
 }
 
 
-/// A man lying on his back, hands behind the head, one leg crossed over the
-/// raised knee of the other.
-class _LyingPainter extends CustomPainter {
-  const _LyingPainter();
+enum _Fig { hips, lounge, sprintA, sprintB }
+
+/// Stick figures for the runner badge, drawn in a 56×56 box centred on 0,0
+/// (same drawings as the icon options Andrew picked).
+class _FigurePainter extends CustomPainter {
+  final _Fig fig;
+  const _FigurePainter(this.fig);
+
+  static const _lines = <_Fig, List<List<double>>>{
+    _Fig.hips: [
+      [0, 4, -6, 24], [0, 4, 6, 24], [0, 4, 0, -10],
+      [0, -8, -9, -2, -3, 3], [0, -8, 9, -2, 3, 3],
+    ],
+    _Fig.lounge: [
+      [-4, 16, 18, 16], [-4, 16, 5, 6, 11, 16], [-4, 16, -11, -1], [-11, 1, -19, 16],
+    ],
+    _Fig.sprintA: [
+      [8, -11, -3, 4], [-3, 4, 12, 6, 12, 18], [-3, 4, -12, 14, -22, 16],
+      [7, -8, 15, -3, 20, -10], [7, -8, -3, -6, -8, -13],
+    ],
+    _Fig.sprintB: [
+      [8, -11, -3, 4], [-3, 4, 5, 12, 2, 22], [-3, 4, -6, 13, -16, 8],
+      [7, -8, 1, -2, -4, -8], [7, -8, 14, -10, 19, -4],
+    ],
+  };
+  static const _heads = {
+    _Fig.hips: [0.0, -17.0],
+    _Fig.lounge: [-13.0, -8.0],
+    _Fig.sprintA: [12.0, -16.0],
+    _Fig.sprintB: [12.0, -16.0],
+  };
 
   @override
   void paint(Canvas c, Size sz) {
-    final w = sz.width, h = sz.height;
+    final k = sz.width / 56;
+    c.save();
+    c.translate(sz.width / 2, sz.height / 2);
+    c.scale(k);
     final p = Paint()
       ..color = Colors.black87
-      ..strokeWidth = 2.2
+      ..strokeWidth = 5
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.stroke;
-    final y = h * 0.66; // ground line of the body
-    final head = Offset(w * 0.16, y - h * 0.08);
-    c.drawCircle(head, h * 0.11, Paint()..color = Colors.black87);
-    final hip = Offset(w * 0.58, y);
-    // body
-    c.drawLine(Offset(w * 0.27, y), hip, p);
-    // arm folded behind the head
-    c.drawPath(
-        ui.Path()
-          ..moveTo(w * 0.34, y)
-          ..lineTo(w * 0.24, y - h * 0.24)
-          ..lineTo(w * 0.10, y - h * 0.20),
-        p);
-    // bent leg: knee up, foot on the ground
-    final knee = Offset(w * 0.74, y - h * 0.30);
-    c.drawPath(
-        ui.Path()
-          ..moveTo(hip.dx, hip.dy)
-          ..lineTo(knee.dx, knee.dy)
-          ..lineTo(w * 0.86, y),
-        p);
-    // crossed leg resting over the knee
-    c.drawPath(
-        ui.Path()
-          ..moveTo(hip.dx, hip.dy)
-          ..lineTo(knee.dx + w * 0.02, knee.dy - h * 0.02)
-          ..lineTo(w * 0.95, knee.dy - h * 0.12),
-        p);
+    for (final l in _lines[fig]!) {
+      final path = ui.Path()..moveTo(l[0], l[1]);
+      for (var j = 2; j < l.length; j += 2) {
+        path.lineTo(l[j], l[j + 1]);
+      }
+      c.drawPath(path, p);
+    }
+    final h = _heads[fig]!;
+    c.drawCircle(Offset(h[0], h[1]), 6, Paint()..color = Colors.black87);
+    final thin = Paint()
+      ..color = Colors.black54
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round;
+    if (fig == _Fig.lounge) c.drawLine(const Offset(-24, 20), const Offset(24, 20), thin);
+    if (fig == _Fig.sprintA || fig == _Fig.sprintB) {
+      // speed lines behind
+      c.drawLine(const Offset(-28, -10), const Offset(-19, -10), thin);
+      c.drawLine(const Offset(-30, -3), const Offset(-21, -3), thin);
+      c.drawLine(const Offset(-28, 4), const Offset(-20, 4), thin);
+    }
+    c.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _LyingPainter old) => false;
+  bool shouldRepaint(covariant _FigurePainter old) => old.fig != fig;
 }
+
