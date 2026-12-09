@@ -116,7 +116,7 @@ class SettingsStore {
 
   /// Track colouring on the map: 'none', 'hr' or 'pace'.
   static Future<String> loadTrackColor() async =>
-      (await SharedPreferences.getInstance()).getString('track_color') ?? 'hr';
+      (await SharedPreferences.getInstance()).getString('track_color') ?? 'none';
   static Future<void> saveTrackColor(String v) async =>
       (await SharedPreferences.getInstance()).setString('track_color', v);
 

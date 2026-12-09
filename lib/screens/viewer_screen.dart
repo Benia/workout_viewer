@@ -771,30 +771,29 @@ class _ViewerScreenState extends State<ViewerScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(_data == null ? 'Runkee' : _titleOf(_data!),
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.title)),
-            ),
+            Text(_data == null ? 'Runkee' : _titleOf(_data!),
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: _data == null
+                    ? TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.title)
+                    : TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pal.title)),
             if (_data != null && s != null)
-              // a long workout name is cut with "…" instead of shrinking the text
-              Row(children: [
+              // a long workout name is cut with "…"; nothing runs under the icons
+              ClipRect(child: Row(children: [
                 if (_data!.name != null)
                   Flexible(
                     child: Text('${_data!.name!} · ',
                         maxLines: 1,
+                        softWrap: false,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: pal.title.withOpacity(0.85))),
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pal.title)),
                   ),
                 Text(_totals(_data!, s),
                     maxLines: 1,
-                    style: TextStyle(
-                        fontSize: 14, fontWeight: FontWeight.w600, color: pal.title.withOpacity(0.85))),
-              ]),
+                    softWrap: false,
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pal.title)),
+              ])),
           ],
         ),
         actions: [
@@ -906,6 +905,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
       onSelect: _onSelect,
       excluded: _excluded,
       selectionSlide: _slide,
+      onSetSlide: (v) {
+        if (v != _slide) _toggleSlide();
+      },
       leftOff: _leftOff,
       rightOff: _rightOff,
       onToggleScale: _toggleScale,
@@ -1172,15 +1174,6 @@ class _SelectionBar extends StatelessWidget {
                     tr('м', 'm')),
               ]),
             ),
-          ),
-          IconButton(
-            tooltip: slide
-                ? tr('Скользит с графиком', 'Slides with the chart')
-                : tr('Закреплено на трассе', 'Pinned to the track'),
-            visualDensity: VisualDensity.compact,
-            icon: Icon(slide ? Icons.swap_horiz : Icons.push_pin,
-                size: 20, color: slide ? pal.pace : pal.text),
-            onPressed: onSlide,
           ),
           IconButton(
             visualDensity: VisualDensity.compact,

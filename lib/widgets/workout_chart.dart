@@ -57,6 +57,9 @@ class WorkoutChart extends StatefulWidget {
   final Set<int> excluded;
   /// Selection slides with the chart, centred on the middle line.
   final bool selectionSlide;
+
+  /// Pin (false) / slide (true) buttons drawn on top of the selection.
+  final ValueChanged<bool>? onSetSlide;
   final bool leftOff;
   final bool rightOff;
   final ValueChanged<bool>? onToggleScale; // true = left scale
@@ -82,6 +85,7 @@ class WorkoutChart extends StatefulWidget {
     this.onSelect,
     this.excluded = const {},
     this.selectionSlide = false,
+    this.onSetSlide,
     this.leftOff = false,
     this.rightOff = false,
     this.onToggleScale,
@@ -224,7 +228,7 @@ class WorkoutChartState extends State<WorkoutChart>
     final sel = widget.selection;
     if (sel == null) return 0;
     final xa = _xOf(sel.t0), xb = _xOf(sel.t1);
-    final midY = (_L.top + _chartH - _L.bottom) / 2;
+    final midY = _chartH - _L.bottom - _gripDy; // grips sit low in the chart
     if (!widget.selectionSlide &&
         (p.dx - (xa + xb) / 2).abs() < 26 &&
         (p.dy - midY).abs() < 26 &&
@@ -417,6 +421,8 @@ class WorkoutChartState extends State<WorkoutChart>
             onToggle: widget.onToggleOverview,
           ),
           Expanded(
+            child: Stack(children: [
+              Positioned.fill(
             child: RawGestureDetector(
               behavior: HitTestBehavior.opaque,
               gestures: {
@@ -463,12 +469,71 @@ class WorkoutChartState extends State<WorkoutChart>
                 ),
               ),
             ),
+              ),
+              if (_selButtons() case final x?)
+                Positioned(left: x, top: _L.top + 4, child: _modeButtons()),
+            ]),
           ),
         ],
       );
     });
   }
+
+  static const _btnW = 64.0;
+
+  /// Left x of the pin / slide buttons: over the middle of the selection,
+  /// kept inside the plot; null when nothing is selected or it is off-screen.
+  double? _selButtons() {
+    final sel = widget.selection;
+    if (sel == null || widget.onSetSlide == null) return null;
+    final xa = _xOf(sel.t0), xb = _xOf(sel.t1);
+    if (xb < _lw || xa > _lw + _plotW) return null;
+    final lo = _lw + 2, hi = _lw + _plotW - _btnW - 2;
+    if (hi < lo) return null;
+    return ((xa + xb) / 2 - _btnW / 2).clamp(lo, hi).toDouble();
+  }
+
+  Widget _modeButtons() {
+    final pal = widget.palette;
+    final on = widget.selectionSlide;
+    Widget b(bool slide, IconData icon, String tip) {
+      final active = on == slide;
+      return Tooltip(
+        message: tip,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => widget.onSetSlide?.call(slide),
+          child: Container(
+            width: _btnW / 2,
+            height: 28,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: active ? pal.pace : Colors.transparent,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(icon, size: 18, color: active ? Colors.white : pal.pace),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      width: _btnW,
+      decoration: BoxDecoration(
+        color: pal.surface.withOpacity(0.9),
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: pal.pace, width: 1.5),
+      ),
+      child: Row(children: [
+        b(false, Icons.push_pin, tr('Закреплено на трассе', 'Pinned to the track')),
+        b(true, Icons.swap_horiz, tr('Скользит с графиком', 'Slides with the chart')),
+      ]),
+    );
+  }
 }
+
+/// Grips sit this far above the bottom of the plot.
+const _gripDy = 18.0;
 
 // ---------------------------------------------------------------------------
 // Overview strip: whole workout HR profile + current window, tap/drag to seek.
@@ -815,26 +880,25 @@ class _ChartPainter extends CustomPainter {
     final sel = selection;
     if (sel == null || sel.t1 < t0 || sel.t0 > t1) return;
     final xa = xT(sel.t0), xb = xT(sel.t1);
-    final y = plot.center.dy;
-    final ring = Paint()..color = Colors.white;
-    final fill = Paint()..color = pal.pace;
+    // outlined, see-through grips low in the chart
+    final y = plot.bottom - _gripDy;
+    final line = Paint()
+      ..color = pal.pace
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6;
     for (final x in [xa, xb]) {
       final r = RRect.fromRectAndRadius(
           Rect.fromCenter(center: Offset(x, y), width: 8, height: 22), const Radius.circular(4));
-      c.drawRRect(r.inflate(1.5), ring);
-      c.drawRRect(r, fill);
+      c.drawRRect(r, line);
       for (final dy in [-4.0, 0.0, 4.0]) {
-        c.drawLine(Offset(x - 2, y + dy), Offset(x + 2, y + dy),
-            Paint()
-              ..color = Colors.white
-              ..strokeWidth = 1.2);
+        c.drawLine(Offset(x - 1.5, y + dy), Offset(x + 1.5, y + dy), line..strokeWidth = 1.2);
       }
+      line.strokeWidth = 1.6;
     }
     if (!slide && xb - xa > 40) {
       final ctr = Offset((xa + xb) / 2, y);
-      c.drawCircle(ctr, 10, ring);
-      c.drawCircle(ctr, 8.5, fill);
-      final tp = _tp('↔', Colors.white, 11, true);
+      c.drawCircle(ctr, 10, line);
+      final tp = _tp('↔', pal.pace, 11, true);
       tp.paint(c, ctr - Offset(tp.width / 2, tp.height / 2));
     }
   }
