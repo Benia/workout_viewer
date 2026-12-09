@@ -37,6 +37,8 @@ String tr(String ru, String en) {
 }
 
 const _de = <String, String>{
+  'Trail behind the runner': 'Spur hinter dem Läufer',
+  'HR and pace next to the runner': 'HF und Pace neben dem Läufer',
   'start': 'Start',
   'end': 'Ende',
   'feels like': 'gefühlt',
@@ -164,6 +166,8 @@ const _de = <String, String>{
 };
 
 const _ro = <String, String>{
+  'Trail behind the runner': 'Urma alergătorului',
+  'HR and pace next to the runner': 'Puls și ritm lângă alergător',
   'start': 'început',
   'end': 'sfârșit',
   'feels like': 'resimțită',

@@ -120,6 +120,18 @@ class SettingsStore {
   static Future<void> saveTrackColor(String v) async =>
       (await SharedPreferences.getInstance()).setString('track_color', v);
 
+  /// Simple on/off options by key: overview_pace, trail, bubble, follow_runner.
+  static const _flagDefaults = {
+    'overview_pace': false,
+    'trail': true,
+    'bubble': false,
+    'follow_runner': false,
+  };
+  static Future<bool> flag(String k) async =>
+      (await SharedPreferences.getInstance()).getBool(k) ?? (_flagDefaults[k] ?? false);
+  static Future<void> setFlag(String k, bool v) async =>
+      (await SharedPreferences.getInstance()).setBool(k, v);
+
   // ---- runner pinned in the middle (on by default, last choice kept) ------
   static Future<bool> loadLock() async {
     final p = await SharedPreferences.getInstance();

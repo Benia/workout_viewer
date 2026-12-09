@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -7,8 +8,7 @@ import 'package:latlong2/latlong.dart';
 import '../l10n.dart';
 import '../models/hr_zones.dart';
 import '../services/series_processor.dart';
-import 'workout_chart.dart' show ViewRange;
-import '../l10n.dart';
+import 'workout_chart.dart' show ViewRange, fmtPace;
 
 /// Map of the track: whole route thin, the selected segment bold,
 /// a marker at the cursor. [fitToken] change => re-fit to the segment.
@@ -36,6 +36,13 @@ class TrackMap extends StatefulWidget {
   /// Wind at the start: where it comes from (degrees) and speed (m/s).
   final double? windFrom;
   final double? windSpeed;
+  /// Fading trail behind the runner.
+  final bool trail;
+  /// Bubble with current HR and pace next to the runner.
+  final bool bubble;
+  /// Map keeps the runner in the middle.
+  final bool followRunner;
+  final ValueChanged<bool>? onFollowRunner;
 
   const TrackMap({
     super.key,
@@ -58,6 +65,10 @@ class TrackMap extends StatefulWidget {
     this.onColorMode,
     this.windFrom,
     this.windSpeed,
+    this.trail = true,
+    this.bubble = false,
+    this.followRunner = false,
+    this.onFollowRunner,
   });
 
   @override
@@ -121,259 +132,156 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
     return (math.atan2(dx, dy) * 180 / math.pi + 360) % 360;
   }
 
+  /// Everything the runner badge needs at the cursor.
   Widget _runner() {
-    final deg = _bearing();
-    final west = deg > 180;
-    final legs = _anim.isAnimating && (DateTime.now().millisecondsSinceEpoch ~/ 130).isOdd;
-    return Stack(alignment: Alignment.center, children: [
-      // direction arrow around the badge
-      Transform.rotate(
-        angle: deg * math.pi / 180,
-        child: const Align(
-          alignment: Alignment.topCenter,
-          child: Icon(Icons.navigation, size: 14, color: Color(0xFFFFC107)),
-        ),
-      ),
-      Container(
-        width: 28,
-        height: 28,
-        decoration: BoxDecoration(
-          color: const Color(0xFFFFC107),
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.white, width: 2),
-          boxShadow: const [BoxShadow(blurRadius: 3, color: Colors.black45)],
-        ),
-        child: Transform(
-          alignment: Alignment.center,
-          transform: Matrix4.diagonal3Values(west ? -1 : 1, 1, 1),
-          child: Icon(legs ? Icons.directions_walk : Icons.directions_run,
-              size: 18, color: Colors.black87),
-        ),
-      ),
-    ]);
-  }
-  final _ctrl = MapController();
-  bool _ready = false;
-  late List<LatLng> _all;
-  late List<int> _idx; // series index of each _all point
-
-  @override
-  void initState() {
-    super.initState();
-    _buildAll();
-    _to = _cursor();
-  }
-
-  @override
-  void didUpdateWidget(covariant TrackMap old) {
-    super.didUpdateWidget(old);
-    if (old.series != widget.series) _buildAll();
-    if (old.cursorT != widget.cursorT) _moveRunner();
-    if (old.fitToken != widget.fitToken) {
-      _fitSegment();
-    } else if (widget.follow &&
-        !_selecting &&
-        (old.segT0 != widget.segT0 || old.segT1 != widget.segT1)) {
-      _scheduleFollow();
-    }
-  }
-
-  // ---- follow the chart ------------------------------------------------------
-
-  bool _followQueued = false;
-
-  void _scheduleFollow() {
-    if (_followQueued) return;
-    _followQueued = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _followQueued = false;
-      if (mounted) _follow();
-    });
-  }
-
-  /// Pan (or zoom out) only when the segment leaves the visible map.
-  void _follow() {
-    if (!_ready) return;
-    final seg = _segment();
-    if (seg.length < 2) return;
-    final b = LatLngBounds.fromPoints(seg);
-    final cam = _ctrl.camera;
-    final vis = cam.visibleBounds;
-    if (vis.containsBounds(b)) return;
-    final fitsW = (b.east - b.west) < (vis.east - vis.west) * 0.9;
-    final fitsH = (b.north - b.south) < (vis.north - vis.south) * 0.9;
-    if (fitsW && fitsH) {
-      _ctrl.move(b.center, cam.zoom);
-    } else {
-      _ctrl.fitCamera(CameraFit.bounds(
-          bounds: b, padding: const EdgeInsets.all(30), maxZoom: 18));
-    }
-  }
-
-  // ---- long press + drag selection ---------------------------------------------
-
-  bool _selecting = false;
-  double _selA = 0;
-  double _selB = 0;
-
-  double _dM(LatLng a, LatLng b) {
-    final cosLat = math.cos(a.latitude * math.pi / 180);
-    final dy = (a.latitude - b.latitude) * 111320;
-    final dx = (a.longitude - b.longitude) * 111320 * cosLat;
-    return math.sqrt(dx * dx + dy * dy);
-  }
-
-  /// Track time near [ll]: among points within 40 m the one closest in time
-  /// to [refT] (the loop is run several times); otherwise the nearest point.
-  double? _timeNear(LatLng ll, double refT) {
     final s = widget.series;
-    var best = -1, near = -1;
-    var bestDt = double.infinity, nearD = double.infinity;
-    for (var k = 0; k < _all.length; k++) {
-      final d = _dM(ll, _all[k]);
-      if (d < nearD) {
-        nearD = d;
-        near = k;
-      }
-      if (d <= 40) {
-        final dt = (s.t[_idx[k]] - refT).abs();
-        if (dt < bestDt) {
-          bestDt = dt;
-          best = k;
+    final ct = widget.cursorT ?? s.tMin;
+    final i = s.indexNearTime(ct);
+    final deg = _bearing();
+
+    // what the runner is doing
+    var mode = RunnerMode.run;
+    if (ct <= s.tMin + 3) {
+      mode = RunnerMode.warmup;
+    } else if (ct >= s.tMax - 3) {
+      mode = RunnerMode.cooldown;
+    } else {
+      for (final r in s.recoveries) {
+        if (ct >= r.start && ct <= r.end) {
+          mode = r.paused ? RunnerMode.sit : RunnerMode.drink;
+          break;
         }
       }
-    }
-    final k = best >= 0 ? best : near;
-    return k < 0 ? null : s.t[_idx[k]];
-  }
-
-  void _onLongPress(LatLng ll) {
-    if (widget.onSelect == null) return;
-    final ref = widget.cursorT ?? (widget.segT0 + widget.segT1) / 2;
-    final t = _timeNear(ll, ref);
-    if (t == null) return;
-    _selecting = true;
-    _selA = t;
-    _selB = t;
-    widget.onSelect!(ViewRange(t, t));
-  }
-
-  void _onPointerMove(PointerMoveEvent e) {
-    if (!_selecting || !_ready) return;
-    final ll = _ctrl.camera.pointToLatLng(math.Point(e.localPosition.dx, e.localPosition.dy));
-    final t = _timeNear(ll, _selB);
-    if (t == null) return;
-    _selB = t;
-    widget.onSelect!(ViewRange(math.min(_selA, _selB), math.max(_selA, _selB)));
-  }
-
-  void _onPointerUp() {
-    if (!_selecting) return;
-    _selecting = false;
-    widget.onSelectEnd?.call();
-  }
-
-  void _buildAll() {
-    _all = [];
-    _idx = [];
-    final s = widget.series;
-    for (var i = 0; i < s.length; i++) {
-      final la = s.lat[i], lo = s.lon[i];
-      if (la != null && lo != null) {
-        _all.add(LatLng(la, lo));
-        _idx.add(i);
+      if (mode == RunnerMode.run) {
+        final pace = s.paceMin[i], cad = s.cad[i];
+        if ((pace.isFinite && pace > 9.5) || (!cad.isNaN && cad < 130)) mode = RunnerMode.walk;
       }
     }
+
+    // lean: forward uphill, back downhill (grade over ±5 s)
+    final ia = s.indexNearTime(ct - 5), ib = s.indexNearTime(ct + 5);
+    final dd = s.dist[ib] - s.dist[ia];
+    final grade = dd > 3 ? (s.ele[ib] - s.ele[ia]) / dd : 0.0;
+    final lean = (grade * 3).clamp(-0.35, 0.35).toDouble();
+
+    // circle colour: heart-rate zone
+    final hr = s.hr[i];
+    var zone = 0;
+    if (!hr.isNaN) {
+      final b = widget.zones.bands;
+      for (var k = 0; k < b.length; k++) {
+        if (hr >= b[k].low) zone = k;
+      }
+    }
+
+    return RunnerMarker(
+      mode: mode,
+      bearing: deg,
+      lean: lean,
+      color: _ramp[zone.clamp(0, _ramp.length - 1)],
+      cadence: s.cad[i].isNaN ? 160 : s.cad[i],
+      moving: _anim.isAnimating,
+    );
   }
 
-  List<LatLng> _segment() {
+  Widget _bubble() {
     final s = widget.series;
-    final out = <LatLng>[];
+    final i = s.indexNearTime(widget.cursorT ?? s.tMin);
+    final hr = s.hr[i], pace = s.paceMin[i];
+    final dark = widget.dark;
+    return Align(
+      alignment: Alignment.topCenter,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: dark ? const Color(0xEE1F1F1F) : Colors.white.withOpacity(0.92),
+          borderRadius: BorderRadius.circular(8),
+          boxShadow: const [BoxShadow(blurRadius: 2, color: Colors.black26)],
+        ),
+        child: Text.rich(TextSpan(children: [
+          TextSpan(
+              text: hr.isNaN ? '–' : '♥${hr.round()}',
+              style: TextStyle(
+                  color: dark ? const Color(0xFFFF6B6B) : const Color(0xFFC62828),
+                  fontWeight: FontWeight.w800)),
+          const TextSpan(text: '  '),
+          TextSpan(
+              text: fmtPace(pace),
+              style: TextStyle(
+                  color: dark ? const Color(0xFF64B5F6) : const Color(0xFF1565C0),
+                  fontWeight: FontWeight.w800)),
+        ]), style: const TextStyle(fontSize: 12)),
+      ),
+    );
+  }
+
+  /// Last ~25 s of the path, fading out behind the runner.
+  List<Polyline> _trail() {
+    final ct = widget.cursorT;
+    if (!widget.trail || ct == null) return const [];
+    final s = widget.series;
+    final pts = <LatLng>[];
     for (var k = 0; k < _all.length; k++) {
       final t = s.t[_idx[k]];
-      if (t >= widget.segT0 && t <= widget.segT1) out.add(_all[k]);
+      if (t >= ct - 25 && t <= ct) pts.add(_all[k]);
+    }
+    if (pts.length < 3) return const [];
+    const parts = 5;
+    final out = <Polyline>[];
+    final base = widget.dark || widget.satellite ? Colors.white : const Color(0xFF263238);
+    for (var k = 0; k < parts; k++) {
+      final a = (pts.length * k / parts).floor();
+      final b = math.min(pts.length, (pts.length * (k + 1) / parts).floor() + 1);
+      if (b - a < 2) continue;
+      out.add(Polyline(
+        points: pts.sublist(a, b),
+        color: base.withOpacity(0.15 + 0.75 * (k + 1) / parts),
+        strokeWidth: 2 + 4.0 * (k + 1) / parts,
+      ));
     }
     return out;
   }
 
-  void _fitSegment() {
-    if (!_ready) return;
-    final seg = _segment();
-    final pts = seg.length >= 2 ? seg : _all;
-    if (pts.length < 2) return;
-    _ctrl.fitCamera(CameraFit.bounds(
-      bounds: LatLngBounds.fromPoints(pts),
-      padding: const EdgeInsets.all(30),
-      maxZoom: 18,
-    ));
-  }
-
-  void _fitAll() {
-    if (!_ready || _all.length < 2) return;
-    _ctrl.fitCamera(CameraFit.bounds(
-      bounds: LatLngBounds.fromPoints(_all),
-      padding: const EdgeInsets.all(24),
-      maxZoom: 18,
-    ));
-  }
-
-  /// Tap on the map -> nearest track point; prefer the highlighted segment,
-  /// then (laps repeat the same loop) the pass closest in time to the cursor.
-  void _pick(LatLng ll) {
-    final cb = widget.onPickTime;
-    if (cb == null || _all.isEmpty) return;
+  /// Small flags where laps begin, chequered flag at the finish.
+  List<Marker> _flags() {
     final s = widget.series;
-    final cosLat = math.cos(ll.latitude * math.pi / 180);
-    double dM(LatLng p) {
-      final dy = (p.latitude - ll.latitude) * 111320;
-      final dx = (p.longitude - ll.longitude) * 111320 * cosLat;
-      return math.sqrt(dx * dx + dy * dy);
+    final out = <Marker>[];
+    LatLng? at(double t) {
+      final i = s.indexNearTime(t);
+      final la = s.lat[i], lo = s.lon[i];
+      return (la == null || lo == null) ? null : LatLng(la, lo);
     }
 
-    var best = -1;
-    var bestD = double.infinity;
-    for (var k = 0; k < _all.length; k++) {
-      final t = s.t[_idx[k]];
-      if (t < widget.segT0 || t > widget.segT1) continue;
-      final d = dM(_all[k]);
-      if (d < bestD) {
-        bestD = d;
-        best = k;
-      }
+    for (final l in s.laps.skip(1)) {
+      final p = at(l.startSec);
+      if (p == null) continue;
+      out.add(Marker(
+        point: p,
+        width: 30,
+        height: 30,
+        alignment: const Alignment(0.6, -0.6),
+        child: Stack(children: [
+          const Icon(Icons.flag, size: 22, color: Color(0xFF455A64)),
+          Positioned(
+            left: 11,
+            top: 2,
+            child: Text('${l.index}',
+                style: const TextStyle(fontSize: 8, color: Colors.white, fontWeight: FontWeight.w800)),
+          ),
+        ]),
+      ));
     }
-    if (best < 0 || bestD > 40) {
-      final ref = widget.cursorT ?? (widget.segT0 + widget.segT1) / 2;
-      var nearD = double.infinity;
-      var nearK = -1;
-      var bestDt = double.infinity;
-      best = -1;
-      for (var k = 0; k < _all.length; k++) {
-        final d = dM(_all[k]);
-        if (d < nearD) {
-          nearD = d;
-          nearK = k;
-        }
-        if (d <= 40) {
-          final dt = (s.t[_idx[k]] - ref).abs();
-          if (dt < bestDt) {
-            bestDt = dt;
-            best = k;
-          }
-        }
-      }
-      if (best < 0) best = nearK;
+    final fin = at(s.tMax);
+    if (fin != null) {
+      out.add(Marker(
+        point: fin,
+        width: 30,
+        height: 30,
+        alignment: const Alignment(0.6, -0.6),
+        child: const Icon(Icons.sports_score, size: 24, color: Colors.black87),
+      ));
     }
-    if (best >= 0) cb(s.t[_idx[best]]);
-  }
-
-  LatLng? _cursor() {
-    final ct = widget.cursorT;
-    if (ct == null) return null;
-    final s = widget.series;
-    final i = s.indexNearTime(ct);
-    final la = s.lat[i], lo = s.lon[i];
-    if (la == null || lo == null) return null;
-    return LatLng(la, lo);
+    return out;
   }
 
   @override
@@ -457,6 +365,8 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
                   ..._colored(),
                 ],
               ),
+            if (widget.trail) PolylineLayer(polylines: _trail()),
+            MarkerLayer(markers: _flags()),
             MarkerLayer(
               markers: [
                 if (seg.isNotEmpty)
@@ -464,7 +374,14 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
                 if (seg.length > 1)
                   Marker(point: seg.last, width: 14, height: 14, child: _dot(Colors.black)),
                 if (cur != null)
-                  Marker(point: cur, width: 46, height: 46, child: _runner()),
+                  Marker(point: cur, width: 50, height: 50, child: _runner()),
+                if (cur != null && widget.bubble)
+                  Marker(
+                      point: cur,
+                      width: 120,
+                      height: 52,
+                      alignment: Alignment.topCenter,
+                      child: _bubble()),
               ],
             ),
           ],
@@ -502,6 +419,9 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
               _btn(Icons.zoom_out_map, _fitAll),
               if (widget.onColorMode != null)
                 _btn(_modeIcon, () => widget.onColorMode!(_nextMode)),
+              if (widget.onFollowRunner != null)
+                _btn(widget.followRunner ? Icons.gps_fixed : Icons.gps_not_fixed,
+                    () => widget.onFollowRunner!(!widget.followRunner)),
             ],
           ),
         ),
@@ -648,4 +568,133 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
           ),
         ),
       );
+}
+
+enum RunnerMode { run, walk, warmup, cooldown, drink, sit }
+
+/// The runner badge: pose by what is going on, legs in step with the cadence
+/// while moving, lean on slopes, circle in the heart-rate zone colour.
+class RunnerMarker extends StatefulWidget {
+  final RunnerMode mode;
+  final double bearing; // degrees from north
+  final double lean; // radians, + forward
+  final Color color;
+  final double cadence; // steps per minute
+  final bool moving;
+
+  const RunnerMarker({
+    super.key,
+    required this.mode,
+    required this.bearing,
+    required this.lean,
+    required this.color,
+    required this.cadence,
+    required this.moving,
+  });
+
+  @override
+  State<RunnerMarker> createState() => _RunnerMarkerState();
+}
+
+class _RunnerMarkerState extends State<RunnerMarker> {
+  Timer? _timer;
+  int _frame = 0;
+
+  static const _frames = {
+    RunnerMode.run: [Icons.directions_run, Icons.directions_walk],
+    RunnerMode.walk: [Icons.directions_walk, Icons.man],
+    // warm-up: arm swings and jumps
+    RunnerMode.warmup: [Icons.sports_gymnastics, Icons.accessibility_new, Icons.sports_handball, Icons.accessibility_new],
+    // cool-down: calm stretching, different poses and slower
+    RunnerMode.cooldown: [Icons.self_improvement, Icons.accessibility, Icons.sports_martial_arts, Icons.accessibility],
+    RunnerMode.drink: [Icons.local_drink],
+    RunnerMode.sit: [Icons.airline_seat_recline_normal],
+  };
+
+  Duration? get _period {
+    switch (widget.mode) {
+      case RunnerMode.warmup:
+        return const Duration(milliseconds: 380);
+      case RunnerMode.cooldown:
+        return const Duration(milliseconds: 900);
+      case RunnerMode.run:
+      case RunnerMode.walk:
+        if (!widget.moving) return null;
+        // one frame per step
+        final spm = widget.cadence.clamp(60, 220);
+        return Duration(milliseconds: (60000 / spm).round());
+      default:
+        return null;
+    }
+  }
+
+  void _restart() {
+    _timer?.cancel();
+    _timer = null;
+    final p = _period;
+    if (p != null) {
+      _timer = Timer.periodic(p, (_) {
+        if (mounted) setState(() => _frame++);
+      });
+    } else {
+      _frame = 0;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _restart();
+  }
+
+  @override
+  void didUpdateWidget(covariant RunnerMarker old) {
+    super.didUpdateWidget(old);
+    if (old.mode != widget.mode || old.moving != widget.moving ||
+        (old.cadence - widget.cadence).abs() > 8) {
+      _restart();
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final frames = _frames[widget.mode]!;
+    final icon = frames[_frame % frames.length];
+    final directional = widget.mode == RunnerMode.run || widget.mode == RunnerMode.walk;
+    final west = widget.bearing > 180;
+    return Stack(alignment: Alignment.center, children: [
+      if (directional)
+        Transform.rotate(
+          angle: widget.bearing * math.pi / 180,
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: Icon(Icons.navigation, size: 14, color: widget.color),
+          ),
+        ),
+      Container(
+        width: 30,
+        height: 30,
+        decoration: BoxDecoration(
+          color: widget.color,
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white, width: 2),
+          boxShadow: const [BoxShadow(blurRadius: 3, color: Colors.black45)],
+        ),
+        child: Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.diagonal3Values(directional && west ? -1 : 1, 1, 1),
+          child: Transform.rotate(
+            angle: directional ? widget.lean : 0,
+            child: Icon(icon, size: 19, color: Colors.black87),
+          ),
+        ),
+      ),
+    ]);
+  }
 }

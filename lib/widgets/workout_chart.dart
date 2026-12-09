@@ -62,6 +62,8 @@ class WorkoutChart extends StatefulWidget {
   /// can then reach the start and the finish).
   final bool overscroll;
   final bool showEff; // efficiency line (metres per heartbeat)
+  final bool overviewPace; // overview strip shows pace instead of HR
+  final VoidCallback? onToggleOverview;
 
   const WorkoutChart({
     super.key,
@@ -81,6 +83,8 @@ class WorkoutChart extends StatefulWidget {
     this.onToggleScale,
     this.overscroll = false,
     this.showEff = false,
+    this.overviewPace = false,
+    this.onToggleOverview,
   });
 
   @override
@@ -392,6 +396,8 @@ class WorkoutChartState extends State<WorkoutChart>
             pal: widget.palette,
             left: _lw,
             right: _rw,
+            pace: widget.overviewPace,
+            onToggle: widget.onToggleOverview,
           ),
           Expanded(
             child: RawGestureDetector(
@@ -455,6 +461,11 @@ class _Overview extends StatelessWidget {
   final ValueChanged<double> onSeek;
   final Palette pal;
   final double left, right;
+  final bool pace;
+  final VoidCallback? onToggle;
+
+  /// Width of the ♥ / ⏱ switch at the left end of the strip.
+  static const switchW = 22.0;
 
   const _Overview({
     required this.series,
@@ -465,24 +476,33 @@ class _Overview extends StatelessWidget {
     required this.left,
     required this.right,
     this.cursorT,
+    this.pace = false,
+    this.onToggle,
   });
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (ctx, box) {
+      final l0 = left + switchW;
       double tAt(double dx) {
-        final w = box.maxWidth - left - right;
-        final u = ((dx - left) / w).clamp(0.0, 1.0);
+        final w = box.maxWidth - l0 - right;
+        final u = ((dx - l0) / w).clamp(0.0, 1.0);
         return series.tMin + u * (series.tMax - series.tMin);
       }
 
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapDown: (d) => onSeek(tAt(d.localPosition.dx)),
+        onTapDown: (d) {
+          if (d.localPosition.dx < l0) {
+            onToggle?.call(); // ♥ / ⏱ switch
+          } else {
+            onSeek(tAt(d.localPosition.dx));
+          }
+        },
         onHorizontalDragUpdate: (d) => onSeek(tAt(d.localPosition.dx)),
         child: CustomPaint(
           size: Size(box.maxWidth, 30),
-          painter: _OverviewPainter(series, t0, t1, cursorT, pal, left, right),
+          painter: _OverviewPainter(series, t0, t1, cursorT, pal, left, right, pace),
         ),
       );
     });
@@ -495,11 +515,25 @@ class _OverviewPainter extends CustomPainter {
   final double? cursorT;
   final Palette pal;
   final double left, right;
-  _OverviewPainter(this.s, this.t0, this.t1, this.cursorT, this.pal, this.left, this.right);
+  final bool pace;
+  _OverviewPainter(
+      this.s, this.t0, this.t1, this.cursorT, this.pal, this.left, this.right, this.pace);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final r = Rect.fromLTRB(left, 3, size.width - right, size.height - 3);
+    // ♥ / ⏱ switch
+    final sw = Rect.fromLTWH(left, 3, _Overview.switchW - 2, size.height - 6);
+    canvas.drawRRect(RRect.fromRectAndRadius(sw, const Radius.circular(4)),
+        Paint()..color = pal.overviewBg);
+    final tp = TextPainter(
+      text: TextSpan(
+          text: pace ? '⏱' : '♥',
+          style: TextStyle(fontSize: 14, color: pace ? pal.pace : pal.hr)),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, sw.center - Offset(tp.width / 2, tp.height / 2));
+
+    final r = Rect.fromLTRB(left + _Overview.switchW, 3, size.width - right, size.height - 3);
     canvas.drawRect(r, Paint()..color = pal.overviewBg);
     final span = math.max(1.0, s.tMax - s.tMin);
     double x(double t) => r.left + (t - s.tMin) / span * r.width;
@@ -512,14 +546,24 @@ class _OverviewPainter extends CustomPainter {
       canvas.drawLine(Offset(x(l.startSec), r.top), Offset(x(l.startSec), r.bottom), lp);
     }
 
-    // HR profile 90..185
+    // HR profile 90..185, or pace (faster = higher)
+    var pLo = 4.0, pHi = 10.0;
+    if (pace) {
+      final fin = s.paceMin.where((v) => v.isFinite && v < 20).toList()..sort();
+      if (fin.length > 10) {
+        pLo = fin[(fin.length * 0.03).floor()];
+        pHi = fin[(fin.length * 0.90).floor()] + 1;
+      }
+    }
     final path = Path();
     var st = false;
     final step = math.max(1, s.length ~/ 800);
     for (var i = 0; i < s.length; i += step) {
-      final h = s.hr[i];
-      if (h.isNaN) continue;
-      final y = r.bottom - ((h - 90) / 95).clamp(0.0, 1.0) * r.height;
+      final h = pace ? s.paceMin[i] : s.hr[i];
+      if (h.isNaN || !h.isFinite) continue;
+      final y = pace
+          ? r.top + ((h - pLo) / (pHi - pLo)).clamp(0.0, 1.0) * r.height
+          : r.bottom - ((h - 90) / 95).clamp(0.0, 1.0) * r.height;
       if (!st) {
         path.moveTo(x(s.t[i]), y);
         st = true;
@@ -530,7 +574,7 @@ class _OverviewPainter extends CustomPainter {
     canvas.drawPath(
         path,
         Paint()
-          ..color = pal.hr
+          ..color = pace ? pal.pace : pal.hr
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1);
 
@@ -552,7 +596,7 @@ class _OverviewPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _OverviewPainter o) =>
-      o.t0 != t0 || o.t1 != t1 || o.cursorT != cursorT || o.s != s || o.pal != pal || o.left != left || o.right != right;
+      o.t0 != t0 || o.t1 != t1 || o.cursorT != cursorT || o.s != s || o.pal != pal || o.left != left || o.right != right || o.pace != pace;
 }
 
 // ---------------------------------------------------------------------------

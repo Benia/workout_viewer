@@ -73,6 +73,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
   bool _showEff = false;
   String _trackColor = 'hr';
   WorkoutWeather? _weather;
+  bool _overviewPace = false;
+  bool _trail = true;
+  bool _bubble = false;
+  bool _followRunner = false;
   List<FolderFile> _folder = [];
 
   Palette get _pal => Palette.of(Theme.of(context).brightness == Brightness.dark);
@@ -111,6 +115,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
     _smoothing = await SettingsStore.loadSmoothing();
     _showEff = await SettingsStore.loadEff();
     _trackColor = await SettingsStore.loadTrackColor();
+    _overviewPace = await SettingsStore.flag('overview_pace');
+    _trail = await SettingsStore.flag('trail');
+    _bubble = await SettingsStore.flag('bubble');
+    _followRunner = await SettingsStore.flag('follow_runner');
     await FolderStore.load();
     if (!mounted) return;
     _loadFolder();
@@ -302,10 +310,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final z = await SettingsStore.loadZones();
     final sm = await SettingsStore.loadSmoothing();
     final eff = await SettingsStore.loadEff();
+    final trail = await SettingsStore.flag('trail');
+    final bubble = await SettingsStore.flag('bubble');
     if (!mounted) return;
     setState(() {
       _zones = z;
       _showEff = eff;
+      _trail = trail;
+      _bubble = bubble;
     });
     _loadFolder();
     if (sm != _smoothing) {
@@ -823,6 +835,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
       onToggleScale: _toggleScale,
       overscroll: _lock,
       showEff: _showEff,
+      overviewPace: _overviewPace,
+      onToggleOverview: () {
+        setState(() => _overviewPace = !_overviewPace);
+        SettingsStore.setFlag('overview_pace', _overviewPace);
+      },
     );
 
     Widget main = chart;
@@ -840,8 +857,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
             cursorT: _cursorT,
             fitToken: _fitToken,
             satellite: _satellite,
-            title: '${_sel != null ? tr('Выделено', 'Selected') : tr('Участок', 'Segment')} '
-                '${fmtHms(a)}–${fmtHms(b)}',
+            title: '${fmtHms(a)}–${fmtHms(b)}',
             onClose: () => setState(() => _mapOpen = false),
             onPickTime: _onPickTime,
             onSelect: (r) => _onSelect(r, refit: false),
@@ -856,6 +872,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
             },
             windFrom: _weather?.start.windFrom,
             windSpeed: _weather?.start.wind,
+            trail: _trail,
+            bubble: _bubble,
+            followRunner: _followRunner,
+            onFollowRunner: (v) {
+              setState(() => _followRunner = v);
+              SettingsStore.setFlag('follow_runner', v);
+            },
             onToggleSatellite: () {
               setState(() => _satellite = !_satellite);
               SettingsStore.saveSatellite(_satellite);

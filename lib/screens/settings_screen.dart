@@ -17,6 +17,8 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   int _smoothing = 1;
   bool _eff = false;
+  bool _trail = true;
+  bool _bubble = false;
 
   @override
   void initState() {
@@ -24,10 +26,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     () async {
       final sm = await SettingsStore.loadSmoothing();
       final e = await SettingsStore.loadEff();
+      final tr0 = await SettingsStore.flag('trail');
+      final bu = await SettingsStore.flag('bubble');
       if (mounted) {
         setState(() {
           _smoothing = sm;
           _eff = e;
+          _trail = tr0;
+          _bubble = bu;
         });
       }
     }();
@@ -140,6 +146,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onChanged: (v) {
             setState(() => _eff = v);
             SettingsStore.saveEff(v);
+          },
+        ),
+        _head(tr('Карта', 'Map')),
+        SwitchListTile(
+          secondary: Icon(Icons.timeline, color: pal.text),
+          title: Text(tr('След за бегуном', 'Trail behind the runner'), style: TextStyle(color: pal.text)),
+          value: _trail,
+          onChanged: (v) {
+            setState(() => _trail = v);
+            SettingsStore.setFlag('trail', v);
+          },
+        ),
+        SwitchListTile(
+          secondary: Icon(Icons.chat_bubble_outline, color: pal.text),
+          title: Text(tr('Пульс и темп рядом с бегуном', 'HR and pace next to the runner'),
+              style: TextStyle(color: pal.text)),
+          value: _bubble,
+          onChanged: (v) {
+            setState(() => _bubble = v);
+            SettingsStore.setFlag('bubble', v);
           },
         ),
         _head(tr('Данные', 'Data')),
