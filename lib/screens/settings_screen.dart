@@ -190,7 +190,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final dark = SettingsStore.darkMode.value;
     return Scaffold(
       backgroundColor: pal.bg,
       appBar: AppBar(
@@ -201,10 +200,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       body: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 12), children: [
         SummaryCard(pal: pal, icon: Icons.palette_outlined, title: tr('Внешний вид', 'Appearance'), children: [
-          _switch(Icons.dark_mode_outlined, tr('Ночная тема', 'Night theme'), dark, (v) async {
-            await SettingsStore.setDark(v);
-            if (mounted) setState(() {});
-          }),
           _row(Icons.translate, tr('Язык', 'Language'), value: Lang.names[Lang.code.value], onTap: () async {
             final c = await _choose(Lang.names, Lang.code.value);
             if (c != null) await SettingsStore.setLang(c);

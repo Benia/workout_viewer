@@ -209,7 +209,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       _loadWeather(r.data, r.series);
       if (remember) _remember(path, r.data, r.series);
       if (!fromFolder && FolderStore.uri != null) {
-        FolderStore.save(path, p.basename(path)).then((_) => _loadFolder());
+        _saveToFolder(path, r.data, r.series);
       }
     } catch (e) {
       if (!mounted) return;
@@ -233,6 +233,75 @@ class _ViewerScreenState extends State<ViewerScreen> {
       if (walk && noRunCad) out.add(l.index);
     }
     return out;
+  }
+
+  /// Saves an opened workout into the folder under a readable name, once:
+  /// "2026-12-08 15-36 Порог 13,77 км · Chisinau Бег по пересеченной местности.zip".
+  Future<void> _saveToFolder(String path, WorkoutData d, ProcessedSeries s) async {
+    final name = _folderName(path, d, s);
+    if (await FolderStore.find(name) != null) return;
+    if (await FolderStore.save(path, name)) _loadFolder();
+  }
+
+  String _folderName(String path, WorkoutData d, ProcessedSeries s) {
+    var ext = p.extension(path).toLowerCase();
+    if (ext.isEmpty) ext = '.fit';
+    final st = (d.startTime ?? _firstTime(d))?.toLocal();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final when = st == null
+        ? p.basenameWithoutExtension(path).replaceFirst(RegExp(r'^(\d{12,}_)+'), '')
+        : '${st.year}-${two(st.month)}-${two(st.day)} ${two(st.hour)}-${two(st.minute)}';
+    final km = '${fmtKm(d.totalDistanceM)} ${tr('км', 'km')}';
+    final title = (d.name ?? '').trim();
+    var n = '$when ${_kindOf(s)} $km${title.isEmpty ? '' : ' · $title'}';
+    n = n.replaceAll(RegExp(r'[\\/:*?"<>|\n\r]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (n.length > 120) n = n.substring(0, 120).trim();
+    return '$n$ext';
+  }
+
+  /// Workout type from the time the working laps spent in the HR zones.
+  String _kindOf(ProcessedSeries s) {
+    final b = _zones.bands;
+    if (b.length < 5) return tr('Тренировка', 'Workout');
+    bool working(double t) {
+      for (final l in s.laps) {
+        if (t >= l.startSec && t < l.endSec) return !_excluded.contains(l.index);
+      }
+      return true;
+    }
+
+    final sec = List<double>.filled(5, 0);
+    var bouts = 0;
+    var inZ5 = false, z5Run = 0.0;
+    for (var i = 1; i < s.length; i++) {
+      final dt = s.t[i] - s.t[i - 1];
+      final h = s.hr[i];
+      if (dt <= 0 || dt > 30 || h.isNaN || !working(s.t[i])) continue;
+      var z = 0;
+      for (var k = 1; k < 5; k++) {
+        if (h >= b[k].low) z = k;
+      }
+      sec[z] += dt;
+      // count separate stretches of at least 30 s in zone 5
+      if (z == 4) {
+        z5Run += dt;
+        if (!inZ5 && z5Run >= 30) {
+          bouts++;
+          inZ5 = true;
+        }
+      } else if (h < b[3].low) {
+        inZ5 = false;
+        z5Run = 0;
+      }
+    }
+    final tot = sec.reduce((a, c) => a + c);
+    if (tot <= 0) return tr('Тренировка', 'Workout');
+    final f = sec.map((x) => x / tot).toList();
+    if (f[4] >= 0.08 && bouts >= 3) return tr('Интервалы', 'Intervals');
+    if (f[3] + f[4] >= 0.30) return tr('Порог', 'Threshold');
+    if (f[2] + f[3] + f[4] >= 0.35) return tr('Темп', 'Tempo');
+    if (f[0] >= 0.60) return tr('Восстановление', 'Recovery');
+    return tr('База', 'Base');
   }
 
   Future<void> _remember(String path, WorkoutData d, ProcessedSeries s) async {
@@ -955,6 +1024,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
               if (isLab && v == 5) _openGarmin();
               if (v == 6) _showFolder();
               if (v == 7) _openSettings();
+              if (v == 8) SettingsStore.setDark(!SettingsStore.darkMode.value);
             },
             itemBuilder: (_) => [
               if (isLab)
@@ -971,6 +1041,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   child: ListTile(
                       leading: const Icon(Icons.folder_special_outlined),
                       title: Text(tr('Папка', 'Folder')))),
+              PopupMenuItem(
+                  value: 8,
+                  child: ListTile(
+                      leading: Icon(SettingsStore.darkMode.value ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+                      title: Text(SettingsStore.darkMode.value
+                          ? tr('Дневная тема', 'Day theme')
+                          : tr('Ночная тема', 'Night theme')))),
               PopupMenuItem(
                   value: 7,
                   child: ListTile(
@@ -1100,6 +1177,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   onClose: () => _onSelect(null),
                   slide: _slide,
                   onSlide: _toggleSlide,
+                  byDistance: _byDistance,
+                  onAxis: _toggleAxis,
                 ),
               Expanded(child: main),
             ]),
@@ -1145,6 +1224,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
             onClose: () => _onSelect(null),
             slide: _slide,
             onSlide: _toggleSlide,
+            byDistance: _byDistance,
+            onAxis: _toggleAxis,
           ),
         Expanded(child: main),
         _Controls(
@@ -1251,12 +1332,16 @@ class _SelectionBar extends StatelessWidget {
   final VoidCallback onClose;
   final bool slide;
   final VoidCallback onSlide;
+  final bool byDistance;
+  final VoidCallback onAxis;
   const _SelectionBar(
       {required this.stats,
       required this.pal,
       required this.onClose,
       required this.slide,
-      required this.onSlide});
+      required this.onSlide,
+      required this.byDistance,
+      required this.onAxis});
 
   @override
   Widget build(BuildContext context) {
@@ -1270,8 +1355,16 @@ class _SelectionBar extends StatelessWidget {
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(children: [
-                const SizedBox(width: 4),
-                Icon(Icons.straighten, size: 16, color: pal.pace),
+                // axis mode; tap switches time ⇄ distance
+                InkWell(
+                  onTap: onAxis,
+                  borderRadius: BorderRadius.circular(14),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Icon(byDistance ? Icons.straighten : Icons.schedule,
+                        size: 18, color: byDistance ? pal.distAxis : pal.timeAxis),
+                  ),
+                ),
                 _item(fmtHms(l.timeSec), pal.text, pal),
                 _item(fmtKm(l.distanceM), pal.text, pal, tr('км', 'km')),
                 _item(l.pace == null ? '–' : fmtPace(l.pace!), pal.pace, pal, tr('/км', '/km')),
