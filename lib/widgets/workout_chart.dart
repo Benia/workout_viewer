@@ -232,15 +232,11 @@ class WorkoutChartState extends State<WorkoutChart>
     final sel = widget.selection;
     if (sel == null) return 0;
     final xa = _xOf(sel.t0), xb = _xOf(sel.t1);
-    final midY = _chartH - _L.bottom - _gripDy; // grips sit low in the chart
-    if (!widget.selectionSlide &&
-        (p.dx - (xa + xb) / 2).abs() < 26 &&
-        (p.dy - midY).abs() < 26 &&
-        xb - xa > 40) {
-      return 3;
-    }
-    if ((p.dx - xa).abs() < 22) return 1;
-    if ((p.dx - xb).abs() < 22) return 2;
+    final gy = _chartH - _L.bottom - _gripDy; // grips sit low in the chart
+    if ((p.dy - gy).abs() > 20) return 0; // only the grips, not the whole edge
+    if (!widget.selectionSlide && (p.dx - (xa + xb) / 2).abs() < 20 && xb - xa > 40) return 3;
+    if ((p.dx - xa).abs() < 20) return 1;
+    if ((p.dx - xb).abs() < 20) return 2;
     return 0;
   }
 
@@ -475,7 +471,7 @@ class WorkoutChartState extends State<WorkoutChart>
             ),
               ),
               if (_selButtons() case final x?)
-                Positioned(left: x, top: _L.top + 4, child: _modeButtons()),
+                Positioned(left: x, top: _chartH - _L.bottom - _gripDy - 44, child: _modeButtons()),
             ]),
           ),
         ],
@@ -512,10 +508,10 @@ class WorkoutChartState extends State<WorkoutChart>
             height: 20,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: active ? pal.pace.withOpacity(0.7) : Colors.transparent,
+              color: active ? pal.pace.withOpacity(0.3) : Colors.transparent,
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(icon, size: 13, color: active ? Colors.white : pal.pace.withOpacity(0.85)),
+            child: Icon(icon, size: 13, color: pal.pace.withOpacity(active ? 0.75 : 0.4)),
           ),
         ),
       );
@@ -524,9 +520,9 @@ class WorkoutChartState extends State<WorkoutChart>
     return Container(
       width: _btnW,
       decoration: BoxDecoration(
-        color: pal.surface.withOpacity(0.45),
+        color: Colors.transparent,
         borderRadius: BorderRadius.circular(11),
-        border: Border.all(color: pal.pace.withOpacity(0.6), width: 1),
+        border: Border.all(color: pal.pace.withOpacity(0.3), width: 1),
       ),
       child: Row(children: [
         b(false, Icons.push_pin, tr('Закреплено на трассе', 'Pinned to the track')),
@@ -891,13 +887,8 @@ class _ChartPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.6;
     for (final x in [xa, xb]) {
-      final r = RRect.fromRectAndRadius(
-          Rect.fromCenter(center: Offset(x, y), width: 8, height: 22), const Radius.circular(4));
-      c.drawRRect(r, line);
-      for (final dy in [-4.0, 0.0, 4.0]) {
-        c.drawLine(Offset(x - 1.5, y + dy), Offset(x + 1.5, y + dy), line..strokeWidth = 1.2);
-      }
-      line.strokeWidth = 1.6;
+      c.drawCircle(Offset(x, y), 8, line);
+      c.drawCircle(Offset(x, y), 2, Paint()..color = pal.pace);
     }
     if (!slide && xb - xa > 40) {
       final ctr = Offset((xa + xb) / 2, y);

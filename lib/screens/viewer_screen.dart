@@ -67,7 +67,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   WorkoutData? _data;
   ProcessedSeries? _series;
   HrZones _zones = const HrZones();
-  bool _showCadence = true;
+  bool _showCadence = false;
   bool _satellite = true;
   bool _mapOpen = false;
   int _fitToken = 0;
@@ -134,7 +134,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final (lo, ro) = await SettingsStore.loadScales();
     final lock = await SettingsStore.loadLock();
     _smoothing = await SettingsStore.loadSmoothing();
-    _showEff = await SettingsStore.loadEff();
+    _showEff = false; // efficiency and cadence lines start off every time
     _trackColor = await SettingsStore.loadTrackColor();
     _overviewPace = await SettingsStore.flag('overview_pace');
     _trail = await SettingsStore.flag('trail');

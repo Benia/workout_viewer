@@ -645,19 +645,19 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                     ),
                 ],
               )
-            else
-              PolylineLayer(
-                polylines: [
-                  // the selected stretch: wide halo under the coloured track
-                  if (seg.length >= 2)
-                    Polyline(
-                      points: seg,
-                      color: (dark || sat ? Colors.white : Colors.black).withOpacity(0.55),
-                      strokeWidth: 11,
-                    ),
-                  ..._colored(),
-                ],
-              ),
+            else ...[
+              // the selected stretch: wide halo under the coloured track
+              if (seg.length >= 2)
+                PolylineLayer(polylines: [
+                  Polyline(
+                    points: seg,
+                    color: (dark || sat ? Colors.white : Colors.black).withOpacity(0.55),
+                    strokeWidth: 11,
+                  ),
+                ]),
+              // same list instance every frame: the layer can reuse its work
+              PolylineLayer(polylines: _colored()),
+            ],
             MarkerLayer(markers: _flags()),
             MarkerLayer(
               markers: [
@@ -792,8 +792,20 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     };
   }
 
+  List<Polyline>? _coloredCache;
+  Object? _coloredKey;
+
+  /// Coloured track, rebuilt only when the workout, mode or zones change
+  /// (not on every runner step: that made the chart lag).
   List<Polyline> _colored() {
-    if (_all.length < 2) return const [];
+    final key = Object.hash(widget.series, widget.colorMode, widget.zones.bands.map((b) => b.low).join(','));
+    if (key == _coloredKey && _coloredCache != null) return _coloredCache!;
+    _coloredKey = key;
+    return _coloredCache = _buildColored();
+  }
+
+  List<Polyline> _buildColored() {
+    if (widget.colorMode == 'none' || _all.length < 2) return const [];
     final f = _scale();
     final chunk = math.max(2, _all.length ~/ 400);
     final out = <Polyline>[];
