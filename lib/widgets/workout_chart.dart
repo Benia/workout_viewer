@@ -981,9 +981,20 @@ class _ChartPainter extends CustomPainter {
   void _line(Canvas c, List<double> v, double Function(double) y, Color color, double w,
       {required Color gapColor, bool dashedAll = false, Set<int>? keep}) {
     final (a, b) = _vis();
-    // extend to the nearest valid samples outside the window so gaps at the
-    // edges are bridged too
-    var a2 = a, b2 = b;
+    // thinning step on a fixed index grid (power of two): points stay put
+    // while panning, so the line does not "breathe"
+    var step = 1;
+    if (!dashedAll && curve > 0 && series.length > 1) {
+      final pps = (xT(series.t.last) - xT(series.t.first)).abs() / (series.length - 1);
+      final need = pps > 0 ? _thinPx[curve.clamp(0, 4)] / pps : 1.0;
+      while (step < need) {
+        step *= 2;
+      }
+    }
+    // extend past the window (aligned to the grid) so the edges are stable
+    // and gaps at the edges are bridged too
+    var a2 = math.max(0, (a ~/ step) * step - 2 * step),
+        b2 = math.min(series.length - 1, b + 2 * step);
     while (a2 > 0 && v[a2].isNaN) {
       a2--;
     }
@@ -1038,7 +1049,7 @@ class _ChartPainter extends CustomPainter {
       } else if (curve <= 0 || r.length < 3) {
         solid.addPolygon(r, false);
       } else {
-        _curveInto(solid, _thin(r, runIdx[k], keep ?? const {}, _thinPx[curve.clamp(0, 4)]));
+        _curveInto(solid, _thin(r, runIdx[k], keep ?? const {}, step));
       }
     }
     c.drawPath(solid, sp);
@@ -1059,17 +1070,13 @@ class _ChartPainter extends CustomPainter {
   /// Minimum spacing (px) of points kept for the curve per smoothness level.
   static const _thinPx = [0.0, 3.0, 6.0, 10.0, 16.0];
 
-  /// Drops points closer than [minDx] px, but always keeps the ends and the
+  /// Keeps every [step]-th sample (absolute index), and always keeps the ends and the
   /// peaks / troughs in [keep], so a smoother line never cuts a real peak.
-  static List<Offset> _thin(List<Offset> p, List<int> idx, Set<int> keep, double minDx) {
-    if (minDx <= 0 || p.length < 3) return p;
+  static List<Offset> _thin(List<Offset> p, List<int> idx, Set<int> keep, int step) {
+    if (step <= 1 || p.length < 3) return p;
     final out = <Offset>[p.first];
-    var lastX = p.first.dx;
     for (var i = 1; i < p.length - 1; i++) {
-      if (keep.contains(idx[i]) || p[i].dx - lastX >= minDx) {
-        out.add(p[i]);
-        lastX = p[i].dx;
-      }
+      if (idx[i] % step == 0 || keep.contains(idx[i])) out.add(p[i]);
     }
     out.add(p.last);
     return out;
