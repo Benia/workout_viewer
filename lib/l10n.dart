@@ -37,6 +37,11 @@ String tr(String ru, String en) {
 }
 
 const _de = <String, String>{
+  'Wind': 'Wind',
+  'Name': 'Name',
+  'Distance': 'Distanz',
+  'Time': 'Zeit',
+  'Working time': 'Arbeitszeit',
   'Downloading': 'Herunterladen',
   'Download failed': 'Download fehlgeschlagen',
   'Allow installs from Runkee, come back and tap Update again.': 'Erlaube Installationen aus Runkee, komm zurück und tippe erneut auf Aktualisieren.',
@@ -215,6 +220,11 @@ const _de = <String, String>{
 };
 
 const _ro = <String, String>{
+  'Wind': 'Vânt',
+  'Name': 'Nume',
+  'Distance': 'Distanță',
+  'Time': 'Timp',
+  'Working time': 'Timp de lucru',
   'Downloading': 'Se descarcă',
   'Download failed': 'Descărcarea a eșuat',
   'Allow installs from Runkee, come back and tap Update again.': 'Permite instalările din Runkee, revino și apasă din nou Actualizează.',

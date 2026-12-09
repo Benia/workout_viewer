@@ -145,22 +145,33 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   }
 
   /// Direction of running at the cursor, degrees clockwise from north.
+  double _lastBearing = 90;
+
+  /// Direction from the track ~12 m behind to ~12 m ahead of the cursor; when
+  /// standing still (GPS jitter) the last direction is kept.
   double _bearing() {
     final ct = widget.cursorT;
-    if (ct == null) return 90;
+    if (ct == null) return _lastBearing;
     final s = widget.series;
     final i = s.indexNearTime(ct);
+    final d0 = s.dist[i];
     int? a, b;
-    for (var k = i; k >= 0 && k >= i - 8; k--) {
-      if (s.lat[k] != null) a = k;
+    for (var k = i; k >= 0 && k >= i - 120; k--) {
+      if (s.lat[k] == null || s.lon[k] == null) continue;
+      a = k;
+      if (d0 - s.dist[k] >= 12) break;
     }
-    for (var k = i; k < s.length && k <= i + 8; k++) {
-      if (s.lat[k] != null) b = k;
+    for (var k = i; k < s.length && k <= i + 120; k++) {
+      if (s.lat[k] == null || s.lon[k] == null) continue;
+      b = k;
+      if (s.dist[k] - d0 >= 12) break;
     }
-    if (a == null || b == null || a == b) return 90;
+    if (a == null || b == null || a == b) return _lastBearing;
+    if ((s.dist[b] - s.dist[a]).abs() < 6) return _lastBearing;
     final dy = s.lat[b]! - s.lat[a]!;
-    final dx = (s.lon[b]! - s.lon[a]!) * math.cos(s.lat[i]! * math.pi / 180);
-    return (math.atan2(dx, dy) * 180 / math.pi + 360) % 360;
+    final dx = (s.lon[b]! - s.lon[a]!) * math.cos(s.lat[a]! * math.pi / 180);
+    if (dx == 0 && dy == 0) return _lastBearing;
+    return _lastBearing = (math.atan2(dx, dy) * 180 / math.pi + 360) % 360;
   }
 
   /// Everything the runner badge needs at the cursor.
@@ -693,15 +704,27 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           top: 4,
           child: Column(
             children: [
-              _btn(Icons.close, widget.onClose),
-              _btn(sat ? Icons.map : Icons.satellite_alt, widget.onToggleSatellite),
-              _btn(Icons.center_focus_strong, _fitSegment),
-              _btn(Icons.zoom_out_map, _fitAll),
+              _btn(Icons.close, widget.onClose, const Color(0xFFE53935)),
+              _btn(sat ? Icons.map : Icons.satellite_alt, widget.onToggleSatellite,
+                  const Color(0xFF43A047)),
+              _btn(_wholeShown ? Icons.zoom_in_map : Icons.zoom_out_map, () {
+                if (_wholeShown) {
+                  _fitSegment();
+                } else {
+                  _fitAll();
+                }
+                setState(() => _wholeShown = !_wholeShown);
+              }, const Color(0xFF00897B)),
               if (widget.onColorMode != null)
-                _btn(_modeIcon, () => widget.onColorMode!(_nextMode)),
+                _btn(_modeIcon, () => widget.onColorMode!(_nextMode), switch (widget.colorMode) {
+                  'hr' => const Color(0xFFE53935),
+                  'pace' => const Color(0xFF1E88E5),
+                  _ => const Color(0xFF8D6E63),
+                }),
               if (widget.onFollowRunner != null)
                 _btn(widget.followRunner ? Icons.gps_fixed : Icons.gps_not_fixed,
-                    () => widget.onFollowRunner!(!widget.followRunner)),
+                    () => widget.onFollowRunner!(!widget.followRunner),
+                    widget.followRunner ? const Color(0xFF1E88E5) : const Color(0xFF9E9E9E)),
             ],
           ),
         ),
@@ -801,6 +824,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     final from = widget.windFrom, sp = widget.windSpeed;
     if (from == null || sp == null) return const SizedBox.shrink();
     final dark = widget.dark;
+    final blue = dark ? const Color(0xFF81D4FA) : const Color(0xFF0277BD);
+    final txt = dark ? const Color(0xFFE8E6E3) : Colors.black87;
     return Container(
       padding: const EdgeInsets.fromLTRB(6, 4, 8, 4),
       decoration: BoxDecoration(
@@ -808,19 +833,31 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         borderRadius: BorderRadius.circular(14),
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        // arrow points where the wind blows to
+        Icon(Icons.air, size: 18, color: blue),
+        const SizedBox(width: 4),
+        // "wind from NW, 3.2 m/s" with an arrow showing where it blows to
+        Text('${tr('Ветер', 'Wind')} ${_compass(from)} ',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: txt)),
         Transform.rotate(
           angle: (from + 180) * math.pi / 180,
-          child: Icon(Icons.navigation, size: 18, color: dark ? const Color(0xFF81D4FA) : const Color(0xFF0277BD)),
+          child: Icon(Icons.arrow_upward, size: 16, color: blue),
         ),
-        const SizedBox(width: 4),
-        Text('${sp.toStringAsFixed(sp < 10 ? 1 : 0).replaceAll('.', Lang.code.value == 'en' ? '.' : ',')} ${tr('м/с', 'm/s')}',
-            style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: dark ? const Color(0xFFE8E6E3) : Colors.black87)),
+        Text(' ${sp.toStringAsFixed(sp < 10 ? 1 : 0).replaceAll('.', Lang.code.value == 'en' ? '.' : ',')} ${tr('м/с', 'm/s')}',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: txt)),
       ]),
     );
+  }
+
+  /// Where the wind comes from: С, СВ, … (N, NE, … in other languages).
+  static String _compass(double deg) {
+    const names = {
+      'ru': ['С', 'СВ', 'В', 'ЮВ', 'Ю', 'ЮЗ', 'З', 'СЗ'],
+      'en': ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'],
+      'de': ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'],
+      'ro': ['N', 'NE', 'E', 'SE', 'S', 'SV', 'V', 'NV'],
+    };
+    final n = names[Lang.code.value] ?? names['en']!;
+    return n[(((deg % 360) + 22.5) ~/ 45) % 8];
   }
 
   Widget _dot(Color c) => Container(
@@ -832,7 +869,9 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         ),
       );
 
-  Widget _btn(IconData i, VoidCallback? f) => Padding(
+  bool _wholeShown = false;
+
+  Widget _btn(IconData i, VoidCallback? f, Color c) => Padding(
         padding: const EdgeInsets.only(bottom: 4),
         child: Material(
           color: widget.dark ? const Color(0xEE2A2A2A) : Colors.white.withOpacity(0.92),
@@ -843,8 +882,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
             onTap: f,
             child: Padding(
                 padding: const EdgeInsets.all(7),
-                child: Icon(i,
-                    size: 20, color: widget.dark ? const Color(0xFFE8E6E3) : Colors.black87)),
+                child: Icon(i, size: 20, color: c)),
           ),
         ),
       );
@@ -970,14 +1008,6 @@ class _RunnerMarkerState extends State<RunnerMarker> {
     final directional = widget.mode == RunnerMode.run || widget.mode == RunnerMode.walk;
     final west = widget.bearing > 180;
     return Stack(alignment: Alignment.center, children: [
-      if (directional)
-        Transform.rotate(
-          angle: widget.bearing * math.pi / 180,
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: const Icon(Icons.navigation, size: 14, color: Colors.black),
-          ),
-        ),
       Container(
         width: 30,
         height: 30,
@@ -993,6 +1023,15 @@ class _RunnerMarkerState extends State<RunnerMarker> {
           child: _pose(Icon(icon, size: 19, color: Colors.black87), directional),
         ),
       ),
+      if (directional)
+        Transform.rotate(
+          angle: widget.bearing * math.pi / 180,
+          child: const Align(
+            alignment: Alignment.topCenter,
+            child: Icon(Icons.navigation, size: 13, color: Colors.white,
+                shadows: [Shadow(blurRadius: 2, color: Colors.black87)]),
+          ),
+        ),
     ]);
   }
 }

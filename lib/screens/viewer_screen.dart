@@ -388,7 +388,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final s = _series;
     if (!_lock || s == null) return;
     final vr = _viewport.value;
-    final mid = s.fromD((s.toD(vr.t0) + s.toD(vr.t1)) / 2).clamp(s.tMin, s.tMax).toDouble();
+    final midD = (s.toD(vr.t0) + s.toD(vr.t1)) / 2;
+    // at (or past) the very start / end the runner stands at the start / finish,
+    // even when the distance does not change there (warm-up, cool-down)
+    final mid = midD <= s.dMin + 0.5
+        ? s.tMin
+        : midD >= s.dMax - 0.5
+            ? s.tMax
+            : s.fromD(midD).clamp(s.tMin, s.tMax).toDouble();
     if (mid == _cursorT) return;
     setState(() {
       _cursorT = mid;
@@ -645,6 +652,56 @@ class _ViewerScreenState extends State<ViewerScreen> {
         '${hm(st)}-${hm(fin)}';
   }
 
+  static String _dateOf(WorkoutData d) {
+    final st = (d.startTime ?? _firstTime(d))?.toLocal();
+    if (st == null) return d.name ?? 'Runkee';
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(st.day)}.${two(st.month)}.${st.year}';
+  }
+
+  /// Everything the short header leaves out.
+  void _showInfo(WorkoutData d, ProcessedSeries s) {
+    final pal = _pal;
+    var work = 0.0;
+    for (final l in s.laps) {
+      if (!_excluded.contains(l.index)) work += l.timeSec;
+    }
+    Widget row(IconData i, Color c, String label, String value) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5),
+          child: Row(children: [
+            Icon(i, size: 20, color: c),
+            const SizedBox(width: 10),
+            Expanded(child: Text(label, style: TextStyle(color: pal.muted, fontSize: 14))),
+            Flexible(
+              flex: 2,
+              child: Text(value,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(color: pal.text, fontSize: 15, fontWeight: FontWeight.w700)),
+            ),
+          ]),
+        );
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: pal.surface,
+        title: Text(_titleOf(d), style: TextStyle(color: pal.title, fontSize: 17, fontWeight: FontWeight.w800)),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (d.name != null) row(Icons.label_outline, _Ic.violet, tr('Название', 'Name'), d.name!),
+          row(Icons.straighten, pal.pace, tr('Дистанция', 'Distance'),
+              '${fmtKm(d.totalDistanceM)} ${tr('км', 'km')}'),
+          row(Icons.schedule, _Ic.green, tr('Время', 'Time'), fmtHms(d.durationSec)),
+          if (s.laps.isNotEmpty && _excluded.isNotEmpty)
+            row(Icons.timer_outlined, _Ic.amber, tr('Рабочее время', 'Working time'), fmtHms(work)),
+          if (s.laps.isNotEmpty)
+            row(Icons.flag_outlined, _Ic.sky, tr('Круги', 'Laps'), '${s.laps.length}'),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+        ],
+      ),
+    );
+  }
+
   static String _titleOf(WorkoutData d) {
     final st = (d.startTime ?? _firstTime(d))?.toLocal();
     if (st == null) return d.name ?? 'Runkee';
@@ -763,11 +820,24 @@ class _ViewerScreenState extends State<ViewerScreen> {
     return Scaffold(
       backgroundColor: pal.bg,
       appBar: full ? null : AppBar(
-        toolbarHeight: _data == null ? 46 : 54,
+        toolbarHeight: 48,
         backgroundColor: pal.appBar,
         surfaceTintColor: Colors.transparent,
         titleSpacing: 12,
-        title: Column(
+        title: _data != null && s != null
+            ? InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => _showInfo(_data!, s),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text(_dateOf(_data!),
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: pal.title)),
+                    Icon(Icons.expand_more, size: 20, color: pal.pace),
+                  ]),
+                ),
+              )
+            : Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -809,7 +879,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
               tooltip: tr('Погода', 'Weather'),
               visualDensity: VisualDensity.compact,
               icon: Icon(Icons.wb_cloudy_outlined,
-                  color: _weather == null ? pal.muted : pal.title),
+                  color: _weather == null ? pal.muted : _Ic.sky),
               onPressed: _weather == null ? null : _showWeather,
             ),
           IconButton(
@@ -821,7 +891,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   'landscape' => Icons.stay_current_landscape,
                   _ => Icons.screen_rotation,
                 },
-                color: pal.title),
+                color: _Ic.green),
             onPressed: () async {
               // auto -> portrait -> landscape -> auto
               final next = switch (SettingsStore.orientation) {
@@ -836,12 +906,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
           IconButton(
             visualDensity: VisualDensity.compact,
             tooltip: tr('Открыть файл', 'Open file'),
-            icon: Icon(Icons.folder_open, color: pal.title),
+            icon: const Icon(Icons.folder_open, color: _Ic.amber),
             onPressed: _openFile,
           ),
           PopupMenuButton<int>(
             padding: EdgeInsets.zero,
-            icon: Icon(Icons.more_vert, color: pal.title),
+            icon: const Icon(Icons.more_vert, color: _Ic.violet),
             onSelected: (v) {
               if (v == 1) _showRecent();
               if (v == 5) _openGarmin();
@@ -1004,7 +1074,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
             shape: const CircleBorder(),
             elevation: 2,
             child: IconButton(
-              icon: Icon(Icons.fullscreen_exit, color: pal.text),
+              icon: const Icon(Icons.fullscreen_exit, color: _Ic.indigo),
               onPressed: () => _setFull(false),
             ),
           ),
@@ -1046,8 +1116,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
           showCadence: _showCadence,
           cadenceAvailable: _data?.hasCadence ?? false,
           onCadence: (v) => setState(() => _showCadence = v),
-          onZoomIn: () => _chartKey.currentState?.zoomBy(1.6),
-          onZoomOut: () => _chartKey.currentState?.zoomBy(1 / 1.6),
+          viewport: _viewport,
           onReset: () => _chartKey.currentState?.resetZoom(),
           onFitAll: () => _chartKey.currentState?.fitAll(),
           onMap: (_data?.hasGps ?? false)
@@ -1186,6 +1255,16 @@ class _SelectionBar extends StatelessWidget {
   }
 }
 
+/// Icon colours shared by the header and the panels.
+class _Ic {
+  static const sky = Color(0xFF29B6F6);
+  static const green = Color(0xFF43A047);
+  static const amber = Color(0xFFFFA000);
+  static const violet = Color(0xFF8E24AA);
+  static const teal = Color(0xFF00897B);
+  static const indigo = Color(0xFF5C6BC0);
+}
+
 class _Controls extends StatelessWidget {
   final WorkoutData data;
   final ProcessedSeries series;
@@ -1194,7 +1273,8 @@ class _Controls extends StatelessWidget {
   final bool showCadence;
   final bool cadenceAvailable;
   final ValueChanged<bool> onCadence;
-  final VoidCallback onZoomIn, onZoomOut, onReset, onFitAll;
+  final VoidCallback onReset, onFitAll;
+  final ValueNotifier<ViewRange> viewport;
   final VoidCallback? onMap;
   final VoidCallback? onFull;
   final bool showEff;
@@ -1212,8 +1292,7 @@ class _Controls extends StatelessWidget {
     required this.showCadence,
     required this.cadenceAvailable,
     required this.onCadence,
-    required this.onZoomIn,
-    required this.onZoomOut,
+    required this.viewport,
     required this.onReset,
     required this.onFitAll,
     this.onMap,
@@ -1228,10 +1307,10 @@ class _Controls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget b(IconData i, String tip, VoidCallback? f) => IconButton(
+    Widget b(IconData i, String tip, VoidCallback? f, Color c) => IconButton(
           tooltip: tip,
           visualDensity: VisualDensity.compact,
-          icon: Icon(i, size: 22, color: f == null ? pal.muted : pal.text),
+          icon: Icon(i, size: 22, color: f == null ? pal.muted : c),
           onPressed: f,
         );
     return Material(
@@ -1244,10 +1323,16 @@ class _Controls extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              b(Icons.zoom_out, tr('Отдалить', 'Zoom out'), onZoomOut),
-              b(Icons.filter_center_focus, tr('Обычный масштаб', 'Normal scale'), onReset),
-              b(Icons.zoom_in, tr('Приблизить', 'Zoom in'), onZoomIn),
-              b(Icons.fit_screen, tr('Вся тренировка', 'Whole workout'), onFitAll),
+              ValueListenableBuilder<ViewRange>(
+                valueListenable: viewport,
+                builder: (_, vr, __) {
+                  final all = vr.t0 <= series.tMin + 1 && vr.t1 >= series.tMax - 1;
+                  return b(all ? Icons.zoom_in_map : Icons.zoom_out_map,
+                      all ? tr('Обычный масштаб', 'Normal scale') : tr('Вся тренировка', 'Whole workout'),
+                      all ? onReset : onFitAll,
+                      _Ic.teal);
+                },
+              ),
               IconButton(
                 tooltip: byDistance ? tr('Ось: дистанция', 'Axis: distance') : tr('Ось: время', 'Axis: time'),
                 visualDensity: VisualDensity.compact,
@@ -1272,15 +1357,16 @@ class _Controls extends StatelessWidget {
                         : pal.muted),
                 onPressed: onEff,
               ),
-              b(Icons.map_outlined, tr('Карта', 'Map'), onMap),
+              b(Icons.map_outlined, tr('Карта', 'Map'), onMap, _Ic.green),
               IconButton(
                 tooltip: tr('Бегун по центру', 'Runner in the middle'),
                 visualDensity: VisualDensity.compact,
                 icon: Icon(lock ? Icons.my_location : Icons.location_searching,
-                    size: 22, color: lock ? pal.pace : pal.text),
+                    size: 22, color: lock ? pal.pace : pal.muted),
                 onPressed: onLock,
               ),
-              if (onFull != null) b(Icons.fullscreen, tr('График на весь экран', 'Chart full screen'), onFull),
+              if (onFull != null)
+                b(Icons.fullscreen, tr('График на весь экран', 'Chart full screen'), onFull, _Ic.indigo),
             ],
           ),
         ),

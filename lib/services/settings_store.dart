@@ -42,7 +42,7 @@ class SettingsStore {
 
   static Future<bool> loadSatellite() async {
     final p = await SharedPreferences.getInstance();
-    return p.getBool(_kSat) ?? true;
+    return p.getBool(_kSat) ?? false;
   }
 
   static Future<void> saveSatellite(bool v) async {
@@ -116,7 +116,7 @@ class SettingsStore {
 
   /// Track colouring on the map: 'none', 'hr' or 'pace'.
   static Future<String> loadTrackColor() async =>
-      (await SharedPreferences.getInstance()).getString('track_color') ?? 'none';
+      (await SharedPreferences.getInstance()).getString('track_color') ?? 'hr';
   static Future<void> saveTrackColor(String v) async =>
       (await SharedPreferences.getInstance()).setString('track_color', v);
 
@@ -125,7 +125,7 @@ class SettingsStore {
     'overview_pace': false,
     'trail': true,
     'bubble': false,
-    'follow_runner': false,
+    'follow_runner': true,
   };
   static Future<bool> flag(String k) async =>
       (await SharedPreferences.getInstance()).getBool(k) ?? (_flagDefaults[k] ?? false);

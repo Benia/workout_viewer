@@ -479,7 +479,7 @@ class WorkoutChartState extends State<WorkoutChart>
     });
   }
 
-  static const _btnW = 64.0;
+  static const _btnW = 44.0;
 
   /// Left x of the pin / slide buttons: over the middle of the selection,
   /// kept inside the plot; null when nothing is selected or it is off-screen.
@@ -505,13 +505,13 @@ class WorkoutChartState extends State<WorkoutChart>
           onTap: () => widget.onSetSlide?.call(slide),
           child: Container(
             width: _btnW / 2,
-            height: 28,
+            height: 20,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: active ? pal.pace : Colors.transparent,
-              borderRadius: BorderRadius.circular(14),
+              color: active ? pal.pace.withOpacity(0.7) : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(icon, size: 18, color: active ? Colors.white : pal.pace),
+            child: Icon(icon, size: 13, color: active ? Colors.white : pal.pace.withOpacity(0.85)),
           ),
         ),
       );
@@ -520,9 +520,9 @@ class WorkoutChartState extends State<WorkoutChart>
     return Container(
       width: _btnW,
       decoration: BoxDecoration(
-        color: pal.surface.withOpacity(0.9),
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: pal.pace, width: 1.5),
+        color: pal.surface.withOpacity(0.45),
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: pal.pace.withOpacity(0.6), width: 1),
       ),
       child: Row(children: [
         b(false, Icons.push_pin, tr('Закреплено на трассе', 'Pinned to the track')),
