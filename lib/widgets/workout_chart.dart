@@ -12,7 +12,7 @@ import '../services/series_processor.dart';
 typedef TimeCallback = void Function(double elapsedSec);
 
 /// Hold time before a long press starts a selection.
-const longPressHold = Duration(milliseconds: 850);
+const longPressHold = Duration(milliseconds: 1100);
 
 /// Visible time window of the chart (seconds from start).
 class ViewRange {
@@ -55,6 +55,8 @@ class WorkoutChart extends StatefulWidget {
   final ViewRange? selection;
   final ValueChanged<ViewRange?>? onSelect;
   final Set<int> excluded;
+  /// Selection slides with the chart, centred on the middle line.
+  final bool selectionSlide;
   final bool leftOff;
   final bool rightOff;
   final ValueChanged<bool>? onToggleScale; // true = left scale
@@ -78,6 +80,7 @@ class WorkoutChart extends StatefulWidget {
     this.selection,
     this.onSelect,
     this.excluded = const {},
+    this.selectionSlide = false,
     this.leftOff = false,
     this.rightOff = false,
     this.onToggleScale,
@@ -220,7 +223,12 @@ class WorkoutChartState extends State<WorkoutChart>
     if (sel == null) return 0;
     final xa = _xOf(sel.t0), xb = _xOf(sel.t1);
     final midY = (_L.top + _chartH - _L.bottom) / 2;
-    if ((p.dx - (xa + xb) / 2).abs() < 26 && (p.dy - midY).abs() < 26 && xb - xa > 40) return 3;
+    if (!widget.selectionSlide &&
+        (p.dx - (xa + xb) / 2).abs() < 26 &&
+        (p.dy - midY).abs() < 26 &&
+        xb - xa > 40) {
+      return 3;
+    }
     if ((p.dx - xa).abs() < 22) return 1;
     if ((p.dx - xb).abs() < 22) return 2;
     return 0;
@@ -243,6 +251,13 @@ class WorkoutChartState extends State<WorkoutChart>
       return;
     }
     final t = s.fromD(_tLeft + (x - _lw) / _pps).clamp(s.tMin, s.tMax).toDouble();
+    if (widget.selectionSlide) {
+      // sliding window: both edges move together around the middle line
+      final mid = s.fromD(_tLeft + _span / 2);
+      final half = math.max(1.5, (t - mid).abs());
+      widget.onSelect?.call(ViewRange(mid - half, mid + half));
+      return;
+    }
     var a = _drag == 1 ? t : st.t0;
     var b = _drag == 2 ? t : st.t1;
     if (b - a < 3) {
@@ -437,6 +452,7 @@ class WorkoutChartState extends State<WorkoutChart>
                   pal: widget.palette,
                   selection: widget.selection,
                   excluded: widget.excluded,
+                  slide: widget.selectionSlide,
                   left: _lw,
                   right: _rw,
                   lang: Lang.code.value,
@@ -611,6 +627,7 @@ class _ChartPainter extends CustomPainter {
   final Palette pal;
   final ViewRange? selection;
   final Set<int> excluded;
+  final bool slide;
   final double left, right;
   final String lang;
   final bool showEff;
@@ -623,6 +640,7 @@ class _ChartPainter extends CustomPainter {
     required this.pps,
     required this.pal,
     required this.excluded,
+    this.slide = false,
     required this.left,
     required this.right,
     required this.lang,
@@ -667,7 +685,6 @@ class _ChartPainter extends CustomPainter {
     _grid(canvas);
     _elevation(canvas);
     _pauses(canvas);
-    _stops(canvas);
     _excludedLaps(canvas);
     _selection(canvas);
     _laps(canvas);
@@ -703,12 +720,7 @@ class _ChartPainter extends CustomPainter {
       }
       c.restore();
       final cx = r.center.dx;
-      final rec = series.recoveries
-          .where((x) => x.paused && (x.start - p.start).abs() < 1)
-          .firstOrNull;
-      final hrTxt = (rec?.hr0 != null && rec?.hrEnd != null)
-          ? '  ♥ ${rec!.hr0!.round()}→${rec.hrEnd!.round()}'
-          : '';
+      const hrTxt = '';
       final lbl = _tp('${tr('пауза', 'pause')} ${_fmtHms(p.len)}$hrTxt', pal.text, 10, true);
       final box = Rect.fromCenter(
           center: Offset(cx, plot.top + plot.height * 0.45),
@@ -810,7 +822,7 @@ class _ChartPainter extends CustomPainter {
               ..strokeWidth = 1.2);
       }
     }
-    if (xb - xa > 40) {
+    if (!slide && xb - xa > 40) {
       final ctr = Offset((xa + xb) / 2, y);
       c.drawCircle(ctr, 15, ring);
       c.drawCircle(ctr, 13.5, fill);

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:isolate';
 
 import 'package:file_picker/file_picker.dart';
@@ -87,6 +88,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
   bool _trail = true;
   bool _bubble = false;
   bool _followRunner = false;
+  bool _slide = false; // selection slides with the chart
+  double _slideW = 60;
   List<FolderFile> _folder = [];
 
   Palette get _pal => Palette.of(Theme.of(context).brightness == Brightness.dark);
@@ -387,11 +390,39 @@ class _ViewerScreenState extends State<ViewerScreen> {
     setState(() {
       _cursorT = mid;
       _selLap = s.lapAt(mid)?.index;
+      if (_slide && _sel != null) _sel = _slideWindow(s, mid);
     });
   }
 
+  /// Sliding selection: fixed duration around [mid], shortened at the ends.
+  ViewRange _slideWindow(ProcessedSeries s, double mid) {
+    final h = _slideW / 2;
+    return ViewRange(math.max(s.tMin, mid - h), math.min(s.tMax, mid + h));
+  }
+
+  void _toggleSlide() {
+    final sel = _sel;
+    final s = _series;
+    if (sel == null || s == null) return;
+    setState(() {
+      _slide = !_slide;
+      if (_slide) {
+        _slideW = sel.t1 - sel.t0;
+        if (!_lock) {
+          _lock = true;
+          SettingsStore.saveLock(true);
+        }
+      }
+    });
+    // bring the selection to the middle line; from now on it slides with it
+    if (_slide) _chartKey.currentState?.centerOn((sel.t0 + sel.t1) / 2);
+  }
+
   void _toggleLock() {
-    setState(() => _lock = !_lock);
+    setState(() {
+      _lock = !_lock;
+      if (!_lock) _slide = false; // a sliding selection needs the middle line
+    });
     SettingsStore.saveLock(_lock);
     if (_lock) _onViewport();
   }
@@ -438,6 +469,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final wasNull = _sel == null;
     setState(() {
       _sel = r;
+      if (r == null) _slide = false;
+      if (r != null && _slide) _slideW = r.t1 - r.t0;
       if (refit && (r == null || wasNull)) _fitToken++;
     });
   }
@@ -744,39 +777,54 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     maxLines: 1,
                     style: TextStyle(
                         fontSize: 14, fontWeight: FontWeight.w600, color: pal.title.withOpacity(0.85))),
-                if (_weather != null)
-                  GestureDetector(
-                    onTap: _showWeather,
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 6),
-                      child: Text(
-                          ' ${weatherIcon(_weather!.start)} ${_weather!.start.temp.round()}° · '
-                          '${_weather!.start.wind.round()} ${tr('м/с', 'm/s')}',
-                          maxLines: 1,
-                          style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: pal.pace,
-                              decoration: TextDecoration.underline,
-                              decorationStyle: TextDecorationStyle.dotted)),
-                    ),
-                  ),
               ]),
           ],
         ),
         actions: [
           if (s != null)
             IconButton(
+              visualDensity: VisualDensity.compact,
               tooltip: tr('Круги', 'Laps'),
               icon: Icon(Icons.analytics_rounded, color: pal.pace, size: 26),
               onPressed: _showLaps,
             ),
+          if (s != null)
+            IconButton(
+              tooltip: tr('Погода', 'Weather'),
+              visualDensity: VisualDensity.compact,
+              icon: Icon(Icons.wb_cloudy_outlined,
+                  color: _weather == null ? pal.muted : pal.title),
+              onPressed: _weather == null ? null : _showWeather,
+            ),
           IconButton(
+            tooltip: tr('Ориентация экрана', 'Screen orientation'),
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+                switch (SettingsStore.orientation) {
+                  'portrait' => Icons.stay_current_portrait,
+                  'landscape' => Icons.stay_current_landscape,
+                  _ => Icons.screen_rotation,
+                },
+                color: pal.title),
+            onPressed: () async {
+              // auto -> portrait -> landscape -> auto
+              final next = switch (SettingsStore.orientation) {
+                'auto' => 'portrait',
+                'portrait' => 'landscape',
+                _ => 'auto',
+              };
+              await SettingsStore.setOrientation(next);
+              if (mounted) setState(() {});
+            },
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
             tooltip: tr('Открыть файл', 'Open file'),
             icon: Icon(Icons.folder_open, color: pal.title),
             onPressed: _openFile,
           ),
           PopupMenuButton<int>(
+            padding: EdgeInsets.zero,
             icon: Icon(Icons.more_vert, color: pal.title),
             onSelected: (v) {
               if (v == 1) _showRecent();
@@ -840,6 +888,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       selection: _sel,
       onSelect: _onSelect,
       excluded: _excluded,
+      selectionSlide: _slide,
       leftOff: _leftOff,
       rightOff: _rightOff,
       onToggleScale: _toggleScale,
@@ -920,6 +969,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   stats: s.rangeStats(_sel!.t0, _sel!.t1),
                   pal: pal,
                   onClose: () => _onSelect(null),
+                  slide: _slide,
+                  onSlide: _toggleSlide,
                 ),
               Expanded(child: main),
             ]),
@@ -963,6 +1014,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
             stats: s.rangeStats(_sel!.t0, _sel!.t1),
             pal: pal,
             onClose: () => _onSelect(null),
+            slide: _slide,
+            onSlide: _toggleSlide,
           ),
         Expanded(child: main),
         _Controls(
@@ -1061,7 +1114,14 @@ class _SelectionBar extends StatelessWidget {
   final LapStats stats;
   final Palette pal;
   final VoidCallback onClose;
-  const _SelectionBar({required this.stats, required this.pal, required this.onClose});
+  final bool slide;
+  final VoidCallback onSlide;
+  const _SelectionBar(
+      {required this.stats,
+      required this.pal,
+      required this.onClose,
+      required this.slide,
+      required this.onSlide});
 
   @override
   Widget build(BuildContext context) {
@@ -1087,6 +1147,15 @@ class _SelectionBar extends StatelessWidget {
                     tr('м', 'm')),
               ]),
             ),
+          ),
+          IconButton(
+            tooltip: slide
+                ? tr('Скользит с графиком', 'Slides with the chart')
+                : tr('Закреплено на трассе', 'Pinned to the track'),
+            visualDensity: VisualDensity.compact,
+            icon: Icon(slide ? Icons.swap_horiz : Icons.push_pin,
+                size: 20, color: slide ? pal.pace : pal.text),
+            onPressed: onSlide,
           ),
           IconButton(
             visualDensity: VisualDensity.compact,

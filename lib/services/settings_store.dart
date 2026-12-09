@@ -132,6 +132,54 @@ class SettingsStore {
   static Future<void> setFlag(String k, bool v) async =>
       (await SharedPreferences.getInstance()).setBool(k, v);
 
+  // ---- backup of settings, marks and lap choices --------------------------
+  static const backupName = 'runkee_settings.json';
+
+  /// Everything worth keeping, without caches, sign-in keys and file paths.
+  static Future<String> exportJson() async {
+    final p = await SharedPreferences.getInstance();
+    final out = <String, Object?>{};
+    for (final k in p.getKeys()) {
+      if (k.startsWith('gc_') ||
+          k.startsWith('wx_') ||
+          k == 'recent' ||
+          k.startsWith('folder_')) {
+        continue;
+      }
+      out[k] = p.get(k);
+    }
+    return const JsonEncoder.withIndent(' ').convert({'runkee_backup': 1, 'prefs': out});
+  }
+
+  /// Restores a backup; returns the number of values restored.
+  static Future<int> importJson(String text) async {
+    final j = jsonDecode(text) as Map<String, dynamic>;
+    final prefs = j['prefs'] as Map<String, dynamic>;
+    final p = await SharedPreferences.getInstance();
+    var n = 0;
+    for (final e in prefs.entries) {
+      final v = e.value;
+      if (v is bool) {
+        await p.setBool(e.key, v);
+      } else if (v is int) {
+        await p.setInt(e.key, v);
+      } else if (v is double) {
+        await p.setDouble(e.key, v);
+      } else if (v is String) {
+        await p.setString(e.key, v);
+      } else if (v is List) {
+        await p.setStringList(e.key, v.map((x) => '$x').toList());
+      } else {
+        continue;
+      }
+      n++;
+    }
+    await loadDark();
+    await loadLang();
+    await loadOrientation();
+    return n;
+  }
+
   // ---- runner pinned in the middle (on by default, last choice kept) ------
   static Future<bool> loadLock() async {
     final p = await SharedPreferences.getInstance();

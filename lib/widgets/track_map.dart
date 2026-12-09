@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -75,7 +76,36 @@ class TrackMap extends StatefulWidget {
   State<TrackMap> createState() => _TrackMapState();
 }
 
-class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin {
+class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
+  // smooth camera: the map glides towards a target instead of jumping
+  late final Ticker _camTicker = createTicker(_camStep);
+  LatLng? _camTarget;
+
+  void _glideTo(LatLng p) {
+    _camTarget = p;
+    if (!_camTicker.isActive) _camTicker.start();
+  }
+
+  void _camStep(Duration _) {
+    final tgt = _camTarget;
+    if (!mounted || !_ready || tgt == null) {
+      _camTicker.stop();
+      return;
+    }
+    final cam = _ctrl.camera;
+    final c = cam.center;
+    final dLat = tgt.latitude - c.latitude, dLon = tgt.longitude - c.longitude;
+    // close enough (well under a pixel at this zoom): snap and stop
+    final degPerPx = 360 / (256 * math.pow(2, cam.zoom));
+    if (dLat.abs() < degPerPx * 0.3 && dLon.abs() < degPerPx * 0.3) {
+      _ctrl.move(tgt, cam.zoom);
+      _camTicker.stop();
+      return;
+    }
+    const k = 0.16; // share of the remaining distance per frame
+    _ctrl.move(LatLng(c.latitude + dLat * k, c.longitude + dLon * k), cam.zoom);
+  }
+
   // runner marker: slides to the new cursor position, legs move while sliding
   late final AnimationController _anim = AnimationController(
       vsync: this, duration: const Duration(milliseconds: 500))
@@ -84,6 +114,7 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
 
   @override
   void dispose() {
+    _camTicker.dispose();
     _anim.dispose();
     super.dispose();
   }
@@ -200,15 +231,15 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
         ),
         child: Text.rich(TextSpan(children: [
           TextSpan(
-              text: hr.isNaN ? '–' : '♥${hr.round()}',
-              style: TextStyle(
-                  color: dark ? const Color(0xFFFF6B6B) : const Color(0xFFC62828),
-                  fontWeight: FontWeight.w800)),
-          const TextSpan(text: '  '),
-          TextSpan(
               text: fmtPace(pace),
               style: TextStyle(
                   color: dark ? const Color(0xFF64B5F6) : const Color(0xFF1565C0),
+                  fontWeight: FontWeight.w800)),
+          const TextSpan(text: '  '),
+          TextSpan(
+              text: hr.isNaN ? '–' : '♥${hr.round()}',
+              style: TextStyle(
+                  color: dark ? const Color(0xFFFF6B6B) : const Color(0xFFC62828),
                   fontWeight: FontWeight.w800)),
         ]), style: const TextStyle(fontSize: 12)),
       ),
@@ -325,7 +356,7 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _centerQueued = false;
       final p = _cursor();
-      if (mounted && _ready && p != null) _ctrl.move(p, _ctrl.camera.zoom);
+      if (mounted && _ready && p != null) _glideTo(p);
     });
   }
 
@@ -350,7 +381,7 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
     final fitsW = (b.east - b.west) < (vis.east - vis.west) * 0.9;
     final fitsH = (b.north - b.south) < (vis.north - vis.south) * 0.9;
     if (fitsW && fitsH) {
-      _ctrl.move(b.center, cam.zoom);
+      _glideTo(b.center);
     } else {
       _ctrl.fitCamera(CameraFit.bounds(
           bounds: b, padding: const EdgeInsets.all(30), maxZoom: 18));
@@ -557,6 +588,13 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
             ),
             onMapReady: () => _ready = true,
             onTap: (_, ll) => _pick(ll),
+            // the user moves the map: stop gliding
+            onPositionChanged: (_, hasGesture) {
+              if (hasGesture && _camTicker.isActive) {
+                _camTicker.stop();
+                _camTarget = null;
+              }
+            },
             onLongPress: (_, ll) => _onLongPress(ll),
           ),
           children: [
@@ -566,11 +604,15 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
                         'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
                     userAgentPackageName: 'com.workout.viewer',
                     maxNativeZoom: 18,
+                    panBuffer: 1,
+                    tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
                   )
                 : TileLayer(
                     urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                     userAgentPackageName: 'com.workout.viewer',
                     maxNativeZoom: 19,
+                    panBuffer: 1,
+                    tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
                     tileBuilder: dark ? darkModeTileBuilder : null,
                   ),
             if (widget.colorMode == 'none')
@@ -604,12 +646,11 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
                   ..._colored(),
                 ],
               ),
-            if (widget.trail) PolylineLayer(polylines: _trail()),
             MarkerLayer(markers: _flags()),
             MarkerLayer(
               markers: [
                 if (seg.isNotEmpty)
-                  Marker(point: seg.first, width: 14, height: 14, child: _dot(Colors.green)),
+                  Marker(point: seg.first, width: 14, height: 14, child: _dot(Colors.black)),
                 if (seg.length > 1)
                   Marker(point: seg.last, width: 14, height: 14, child: _dot(Colors.black)),
                 if (cur != null)
@@ -752,7 +793,7 @@ class _TrackMapState extends State<TrackMap> with SingleTickerProviderStateMixin
 
   IconData get _modeIcon => switch (widget.colorMode) {
         'hr' => Icons.favorite,
-        'pace' => Icons.speed,
+        'pace' => Icons.timer_outlined,
         _ => Icons.timeline,
       };
 
@@ -842,10 +883,10 @@ class _RunnerMarkerState extends State<RunnerMarker> {
   static const _frames = {
     RunnerMode.run: [Icons.directions_run, Icons.directions_walk],
     RunnerMode.walk: [Icons.directions_walk, Icons.man],
-    // warm-up: arm swings and jumps
-    RunnerMode.warmup: [Icons.sports_gymnastics, Icons.accessibility_new, Icons.sports_handball, Icons.accessibility_new],
-    // cool-down: calm stretching, different poses and slower
-    RunnerMode.cooldown: [Icons.self_improvement, Icons.accessibility, Icons.sports_martial_arts, Icons.accessibility],
+    // warm-up: squats (standing / squashed down), see _pose
+    RunnerMode.warmup: [Icons.accessibility_new, Icons.accessibility_new],
+    // cool-down: side stretches (bend left / bend right), see _pose
+    RunnerMode.cooldown: [Icons.accessibility, Icons.accessibility],
     RunnerMode.drink: [Icons.local_drink],
     RunnerMode.sit: [Icons.airline_seat_recline_normal],
   };
@@ -853,9 +894,9 @@ class _RunnerMarkerState extends State<RunnerMarker> {
   Duration? get _period {
     switch (widget.mode) {
       case RunnerMode.warmup:
-        return const Duration(milliseconds: 380);
+        return const Duration(milliseconds: 550);
       case RunnerMode.cooldown:
-        return const Duration(milliseconds: 900);
+        return const Duration(milliseconds: 1100);
       case RunnerMode.run:
       case RunnerMode.walk:
         if (!widget.moving) return null;
@@ -901,6 +942,27 @@ class _RunnerMarkerState extends State<RunnerMarker> {
     super.dispose();
   }
 
+  /// Squat = squash the figure down; stretch = bend to one side and back.
+  Widget _pose(Widget icon, bool directional) {
+    final odd = _frame.isOdd;
+    switch (widget.mode) {
+      case RunnerMode.warmup:
+        return Transform(
+          alignment: Alignment.bottomCenter,
+          transform: Matrix4.diagonal3Values(odd ? 1.15 : 1, odd ? 0.62 : 1, 1),
+          child: icon,
+        );
+      case RunnerMode.cooldown:
+        return Transform.rotate(
+          alignment: Alignment.bottomCenter,
+          angle: odd ? 0.35 : -0.35,
+          child: icon,
+        );
+      default:
+        return Transform.rotate(angle: directional ? widget.lean : 0, child: icon);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final frames = _frames[widget.mode]!;
@@ -913,7 +975,7 @@ class _RunnerMarkerState extends State<RunnerMarker> {
           angle: widget.bearing * math.pi / 180,
           child: Align(
             alignment: Alignment.topCenter,
-            child: Icon(Icons.navigation, size: 14, color: widget.color),
+            child: const Icon(Icons.navigation, size: 14, color: Colors.black),
           ),
         ),
       Container(
@@ -928,10 +990,7 @@ class _RunnerMarkerState extends State<RunnerMarker> {
         child: Transform(
           alignment: Alignment.center,
           transform: Matrix4.diagonal3Values(directional && west ? -1 : 1, 1, 1),
-          child: Transform.rotate(
-            angle: directional ? widget.lean : 0,
-            child: Icon(icon, size: 19, color: Colors.black87),
-          ),
+          child: _pose(Icon(icon, size: 19, color: Colors.black87), directional),
         ),
       ),
     ]);

@@ -1,13 +1,17 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../l10n.dart';
 import '../models/palette.dart';
 import '../services/folder_store.dart';
 import '../services/settings_store.dart';
 import '../version.dart';
+import '../widgets/summary_view.dart' show SummaryCard;
 import 'zones_screen.dart';
 
-/// All settings in one place, grouped: appearance, data.
+/// All settings in one place, in cards of the same style as the summary.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -18,8 +22,10 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   int _smoothing = 1;
   bool _eff = false;
-  bool _trail = true;
   bool _bubble = false;
+  String? _backupMsg;
+
+  Palette get pal => Palette.of(Theme.of(context).brightness == Brightness.dark);
 
   @override
   void initState() {
@@ -27,13 +33,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     () async {
       final sm = await SettingsStore.loadSmoothing();
       final e = await SettingsStore.loadEff();
-      final tr0 = await SettingsStore.flag('trail');
       final bu = await SettingsStore.flag('bubble');
       if (mounted) {
         setState(() {
           _smoothing = sm;
           _eff = e;
-          _trail = tr0;
           _bubble = bu;
         });
       }
@@ -41,14 +45,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   List<String> get _smoothNames => [
-        tr('без сглаживания', 'raw'),
-        tr('лёгкое', 'light'),
-        tr('среднее', 'medium'),
-        tr('сильное', 'strong'),
-        tr('очень сильное', 'very strong'),
+        tr('Без сглаживания', 'Raw'),
+        tr('Лёгкое', 'Light'),
+        tr('Среднее', 'Medium'),
+        tr('Сильное', 'Strong'),
+        tr('Очень сильное', 'Very strong'),
       ];
 
-  Palette get pal => Palette.of(Theme.of(context).brightness == Brightness.dark);
+  Map<String, String> get _orientations => {
+        'auto': tr('Автоповорот', 'Auto rotate'),
+        'portrait': tr('Вертикально', 'Portrait'),
+        'landscape': tr('Горизонтально', 'Landscape'),
+      };
 
   Future<String?> _choose(Map<String, String> opts, String current) {
     return showDialog<String>(
@@ -71,26 +79,93 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Map<String, String> get _orientations => {
-        'auto': tr('Автоповорот', 'Auto rotate'),
-        'portrait': tr('Вертикально', 'Portrait'),
-        'landscape': tr('Горизонтально', 'Landscape'),
-      };
+  // ---- rows: same height, icon, text and trailing control everywhere -------
 
-  Widget _head(String t) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
-        child: Text(t,
-            style: TextStyle(color: pal.pace, fontWeight: FontWeight.w800, fontSize: 13)),
+  Widget _row(IconData icon, String title,
+      {String? value, Widget? trailing, VoidCallback? onTap, Color? iconColor}) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        child: Row(children: [
+          Icon(icon, size: 20, color: iconColor ?? pal.muted),
+          const SizedBox(width: 12),
+          Expanded(child: Text(title, style: TextStyle(color: pal.text, fontSize: 14.5))),
+          if (value != null)
+            Flexible(
+              child: Text(value,
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: pal.pace, fontSize: 14, fontWeight: FontWeight.w600)),
+            ),
+          if (trailing != null) trailing,
+          if (trailing == null && onTap != null)
+            Icon(Icons.chevron_right, size: 20, color: pal.muted),
+        ]),
+      ),
+    );
+  }
+
+  Widget _switch(IconData icon, String title, bool v, ValueChanged<bool> on) => _row(icon, title,
+      trailing: SizedBox(
+        height: 24,
+        child: Switch(value: v, onChanged: on, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap),
+      ),
+      onTap: () => on(!v));
+
+  Widget _note(String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(32, 0, 0, 6),
+        child: Text(t, style: TextStyle(color: pal.muted, fontSize: 12.5)),
       );
 
-  Widget _tile(IconData icon, String title, String? value, VoidCallback onTap,
-          {Color? iconColor}) =>
-      ListTile(
-        leading: Icon(icon, color: iconColor ?? pal.text),
-        title: Text(title, style: TextStyle(color: pal.text)),
-        subtitle: value == null ? null : Text(value, style: TextStyle(color: pal.muted)),
-        onTap: onTap,
-      );
+  // ---- backup ----------------------------------------------------------------
+
+  Future<void> _backup() async {
+    if (FolderStore.uri == null) {
+      setState(() => _backupMsg = tr('Сначала выбери папку для тренировок.', 'Choose a workouts folder first.'));
+      return;
+    }
+    final json = await SettingsStore.exportJson();
+    final tmp = File('${(await getTemporaryDirectory()).path}/${SettingsStore.backupName}');
+    await tmp.writeAsString(json);
+    final ok = await FolderStore.save(tmp.path, SettingsStore.backupName, overwrite: true);
+    if (mounted) {
+      setState(() => _backupMsg = ok
+          ? '${tr('Сохранено в папку', 'Saved to the folder')}: ${SettingsStore.backupName}'
+          : tr('Не удалось сохранить.', 'Could not save.'));
+    }
+  }
+
+  Future<void> _restore() async {
+    if (FolderStore.uri == null) {
+      setState(() => _backupMsg = tr('Сначала выбери папку для тренировок.', 'Choose a workouts folder first.'));
+      return;
+    }
+    final f = await FolderStore.find(SettingsStore.backupName);
+    if (f == null) {
+      setState(() => _backupMsg = tr('В папке нет резервной копии.', 'No backup in the folder.'));
+      return;
+    }
+    try {
+      final path = await FolderStore.read(f);
+      final n = await SettingsStore.importJson(await File(path!).readAsString());
+      final sm = await SettingsStore.loadSmoothing();
+      final e = await SettingsStore.loadEff();
+      final bu = await SettingsStore.flag('bubble');
+      if (mounted) {
+        setState(() {
+          _smoothing = sm;
+          _eff = e;
+          _bubble = bu;
+          _backupMsg = '${tr('Восстановлено значений', 'Values restored')}: $n';
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _backupMsg = tr('Не удалось восстановить.', 'Could not restore.'));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -103,32 +178,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: Text(tr('Настройки', 'Settings'),
             style: TextStyle(color: pal.title, fontWeight: FontWeight.w800)),
       ),
-      body: ListView(children: [
-        _head(tr('Внешний вид', 'Appearance')),
-        _tile(dark ? Icons.dark_mode : Icons.light_mode, tr('Тема', 'Theme'),
-            dark ? tr('Ночная', 'Night') : tr('Дневная', 'Light'), () async {
-          await SettingsStore.setDark(!dark);
-          if (mounted) setState(() {});
-        }),
-        _tile(Icons.translate, tr('Язык', 'Language'), Lang.names[Lang.code.value], () async {
-          final c = await _choose(Lang.names, Lang.code.value);
-          if (c != null) await SettingsStore.setLang(c);
-          if (mounted) setState(() {});
-        }),
-        _tile(Icons.screen_rotation, tr('Ориентация экрана', 'Screen orientation'),
-            _orientations[SettingsStore.orientation], () async {
-          final o = await _choose(_orientations, SettingsStore.orientation);
-          if (o != null) await SettingsStore.setOrientation(o);
-          if (mounted) setState(() {});
-        }),
-        _head(tr('График', 'Chart')),
-        ListTile(
-          leading: Icon(Icons.blur_on, color: pal.text),
-          title: Text(tr('Сглаживание пульса и темпа', 'HR and pace smoothing'),
-              style: TextStyle(color: pal.text)),
-          subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(_smoothNames[_smoothing], style: TextStyle(color: pal.muted)),
-            Slider(
+      body: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 12), children: [
+        SummaryCard(pal: pal, icon: Icons.palette_outlined, title: tr('Внешний вид', 'Appearance'), children: [
+          _switch(Icons.dark_mode_outlined, tr('Ночная тема', 'Night theme'), dark, (v) async {
+            await SettingsStore.setDark(v);
+            if (mounted) setState(() {});
+          }),
+          _row(Icons.translate, tr('Язык', 'Language'), value: Lang.names[Lang.code.value], onTap: () async {
+            final c = await _choose(Lang.names, Lang.code.value);
+            if (c != null) await SettingsStore.setLang(c);
+            if (mounted) setState(() {});
+          }),
+          _row(Icons.screen_rotation, tr('Ориентация экрана', 'Screen orientation'),
+              value: _orientations[SettingsStore.orientation], onTap: () async {
+            final o = await _choose(_orientations, SettingsStore.orientation);
+            if (o != null) await SettingsStore.setOrientation(o);
+            if (mounted) setState(() {});
+          }),
+        ]),
+        SummaryCard(pal: pal, icon: Icons.show_chart, title: tr('График', 'Chart'), children: [
+          _row(Icons.blur_on, tr('Сглаживание пульса и темпа', 'HR and pace smoothing'),
+              value: _smoothNames[_smoothing]),
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(trackHeight: 3),
+            child: Slider(
               value: _smoothing.toDouble(),
               min: 0,
               max: 4,
@@ -136,68 +209,54 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: (v) => setState(() => _smoothing = v.round()),
               onChangeEnd: (v) => SettingsStore.saveSmoothing(v.round()),
             ),
-          ]),
-        ),
-        SwitchListTile(
-          secondary: Icon(Icons.show_chart, color: pal.text),
-          title: Text(tr('Линия эффективности', 'Efficiency line'), style: TextStyle(color: pal.text)),
-          subtitle: Text(tr('метры на удар пульса: где бег стал «дороже»', 'metres per heartbeat'),
-              style: TextStyle(color: pal.muted)),
-          value: _eff,
-          onChanged: (v) {
+          ),
+          _switch(Icons.trending_up, tr('Линия эффективности', 'Efficiency line'), _eff, (v) {
             setState(() => _eff = v);
             SettingsStore.saveEff(v);
-          },
-        ),
-        _head(tr('Карта', 'Map')),
-        SwitchListTile(
-          secondary: Icon(Icons.timeline, color: pal.text),
-          title: Text(tr('След за бегуном', 'Trail behind the runner'), style: TextStyle(color: pal.text)),
-          value: _trail,
-          onChanged: (v) {
-            setState(() => _trail = v);
-            SettingsStore.setFlag('trail', v);
-          },
-        ),
-        SwitchListTile(
-          secondary: Icon(Icons.chat_bubble_outline, color: pal.text),
-          title: Text(tr('Пульс и темп рядом с бегуном', 'HR and pace next to the runner'),
-              style: TextStyle(color: pal.text)),
-          value: _bubble,
-          onChanged: (v) {
+          }),
+          _note(tr('Метры на удар пульса: где бег стал «дороже».', 'Metres per heartbeat.')),
+        ]),
+        SummaryCard(pal: pal, icon: Icons.map_outlined, title: tr('Карта', 'Map'), children: [
+          _switch(Icons.chat_bubble_outline, tr('Темп и пульс рядом с бегуном', 'Pace and HR next to the runner'),
+              _bubble, (v) {
             setState(() => _bubble = v);
             SettingsStore.setFlag('bubble', v);
-          },
-        ),
-        _head(tr('Данные', 'Data')),
-        _tile(Icons.favorite, tr('Зоны пульса', 'HR zones'), null, () async {
-          final z = await SettingsStore.loadZones();
-          if (!mounted) return;
-          await Navigator.push(
-              context, MaterialPageRoute(builder: (_) => ZonesScreen(initial: z)));
-        }, iconColor: const Color(0xFFE53935)),
-        _tile(Icons.folder_special_outlined, tr('Папка для тренировок', 'Workouts folder'),
-            FolderStore.name ?? tr('Не выбрана', 'Not selected'), () async {
-          await FolderStore.pick();
-          if (mounted) setState(() {});
-        }),
-        if (FolderStore.uri != null)
-          _tile(Icons.folder_off_outlined, tr('Убрать папку', 'Remove folder'), null, () async {
-            await FolderStore.clear();
+          }),
+        ]),
+        SummaryCard(pal: pal, icon: Icons.storage_outlined, title: tr('Данные', 'Data'), children: [
+          _row(Icons.favorite, tr('Зоны пульса', 'HR zones'), iconColor: const Color(0xFFE53935), onTap: () async {
+            final z = await SettingsStore.loadZones();
+            if (!mounted) return;
+            await Navigator.push(context, MaterialPageRoute(builder: (_) => ZonesScreen(initial: z)));
+          }),
+          _row(Icons.folder_special_outlined, tr('Папка для тренировок', 'Workouts folder'),
+              value: FolderStore.name ?? tr('Не выбрана', 'Not selected'), onTap: () async {
+            await FolderStore.pick();
             if (mounted) setState(() {});
           }),
+          if (FolderStore.uri != null)
+            _row(Icons.folder_off_outlined, tr('Убрать папку', 'Remove folder'), onTap: () async {
+              await FolderStore.clear();
+              if (mounted) setState(() {});
+            }),
+          _note(tr('Тренировки из Garmin и из других приложений сохраняются в эту папку, а все файлы из неё показываются в приложении.',
+              'Workouts from Garmin and from other apps are saved here; all files in it are listed in the app.')),
+        ]),
+        SummaryCard(pal: pal, icon: Icons.backup_outlined, title: tr('Резервная копия', 'Backup'), children: [
+          _row(Icons.save_alt, tr('Сохранить настройки в папку', 'Save settings to the folder'), onTap: _backup),
+          _row(Icons.restore, tr('Восстановить из папки', 'Restore from the folder'), onTap: _restore),
+          _note(tr('Зоны, тема, язык, рабочие круги и остальные настройки. Пароль и ключи Garmin не сохраняются.',
+              'Zones, theme, language, working laps and other settings. Garmin keys are not saved.')),
+          if (_backupMsg != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(32, 2, 0, 4),
+              child: Text(_backupMsg!, style: TextStyle(color: pal.pace, fontSize: 13, fontWeight: FontWeight.w600)),
+            ),
+        ]),
         Padding(
-          padding: const EdgeInsets.fromLTRB(72, 0, 16, 16),
-          child: Text(
-              tr('Тренировки из Garmin и из других приложений сохраняются в эту папку, а все файлы из неё показываются в приложении.',
-                  'Workouts from Garmin and from other apps are saved here; all files in it are listed in the app.'),
-              style: TextStyle(color: pal.muted, fontSize: 12.5)),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
+          padding: const EdgeInsets.symmetric(vertical: 12),
           child: Center(
-            child: Text('Runkee $appVersion ($appBuild)',
-                style: TextStyle(color: pal.muted, fontSize: 12.5)),
+            child: Text('Runkee $appVersion ($appBuild)', style: TextStyle(color: pal.muted, fontSize: 12.5)),
           ),
         ),
       ]),

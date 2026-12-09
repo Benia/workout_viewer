@@ -68,7 +68,11 @@ class MainActivity : FlutterActivity() {
                         val dir = DocumentFile.fromTreeUri(this, Uri.parse(call.argument<String>("tree")))
                             ?: return@background false
                         val name = call.argument<String>("name")!!
-                        if (dir.findFile(name) != null) return@background false
+                        val old = dir.findFile(name)
+                        if (old != null) {
+                            if (call.argument<Boolean>("overwrite") == true) old.delete()
+                            else return@background false
+                        }
                         val mime = if (name.lowercase().endsWith(".zip")) "application/zip"
                         else "application/octet-stream"
                         val f = dir.createFile(mime, name) ?: return@background false

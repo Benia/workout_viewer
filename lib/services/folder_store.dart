@@ -51,7 +51,7 @@ class FolderStore {
   }
 
   /// Workout files in the folder, newest first.
-  static Future<List<FolderFile>> list() async {
+  static Future<List<FolderFile>> list({bool all = false}) async {
     final u = uri;
     if (u == null) return [];
     final raw = await _ch.invokeMethod<List<dynamic>>('list', {'uri': u}) ?? [];
@@ -59,7 +59,7 @@ class FolderStore {
     for (final e in raw) {
       final m = Map<String, dynamic>.from(e as Map);
       final n = m['name'] as String? ?? '';
-      if (!exts.contains(p.extension(n).toLowerCase())) continue;
+      if (!all && !exts.contains(p.extension(n).toLowerCase())) continue;
       out.add(FolderFile(
         n,
         m['uri'] as String,
@@ -75,11 +75,23 @@ class FolderStore {
   static Future<String?> read(FolderFile f) => _ch.invokeMethod<String>('read', {'uri': f.uri});
 
   /// Saves a local file into the folder (skipped if a file of that name exists).
-  static Future<void> save(String localPath, String fileName) async {
+  static Future<bool> save(String localPath, String fileName, {bool overwrite = false}) async {
     final u = uri;
-    if (u == null) return;
+    if (u == null) return false;
     try {
-      await _ch.invokeMethod('write', {'tree': u, 'name': fileName, 'path': localPath});
-    } catch (_) {}
+      final ok = await _ch.invokeMethod<bool>(
+          'write', {'tree': u, 'name': fileName, 'path': localPath, 'overwrite': overwrite});
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// A file of the folder by exact name, if present.
+  static Future<FolderFile?> find(String fileName) async {
+    for (final f in await list(all: true)) {
+      if (f.name == fileName) return f;
+    }
+    return null;
   }
 }
