@@ -59,12 +59,14 @@ jobs:
         env:
           RUNKEE_KEY_PASSWORD: ${{ secrets.RUNKEE_KEY_PASSWORD }}
           ARCGIS_API_KEY: ${{ secrets.ARCGIS_API_KEY }}
+          VC_KEY: ${{ secrets.VISUALCROSSING_KEY }}
         run: |
           [ -n "$ARCGIS_API_KEY" ] && echo "Esri maps: key present" || echo "Esri maps: NO key (OSM fallback)"
-          flutter build appbundle --release --flavor play --dart-define=FLAVOR=play --dart-define=ARCGIS_KEY="$ARCGIS_API_KEY"
+          [ -n "$VC_KEY" ] && echo "Visual Crossing: key present" || echo "Visual Crossing: NO key"
+          flutter build appbundle --release --flavor play --dart-define=FLAVOR=play --dart-define=ARCGIS_KEY="$ARCGIS_API_KEY" --dart-define=VC_KEY="$VC_KEY"
           cp build/app/outputs/bundle/playRelease/app-play-release.aab "$AAB"
           # installable copy of the Play build, for testing on the phone
-          flutter build apk --release --flavor play --dart-define=FLAVOR=play --dart-define=ARCGIS_KEY="$ARCGIS_API_KEY" --target-platform android-arm64
+          flutter build apk --release --flavor play --dart-define=FLAVOR=play --dart-define=ARCGIS_KEY="$ARCGIS_API_KEY" --dart-define=VC_KEY="$VC_KEY" --target-platform android-arm64
           cp build/app/outputs/flutter-apk/app-play-release.apk "runkee-play-test-${VNAME}.apk"
 
       - uses: actions/upload-artifact@v4

@@ -21,6 +21,7 @@ import '../services/updater.dart';
 import '../services/weather.dart';
 import '../services/workout_loader.dart';
 import '../widgets/laps_table.dart';
+import '../widgets/lap_flag.dart';
 import '../widgets/summary_view.dart';
 import '../widgets/update_ui.dart';
 import '../widgets/track_map.dart';
@@ -493,8 +494,17 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     while (i < s.length && (s.lat[i] == null || s.lon[i] == null)) {
       i++;
     }
+    // 1) the watch's own record; 2) Lab: Open-Meteo, Play: Visual Crossing
+    final fit = WeatherService.fromFit(d, st.toUtc(), en.toUtc());
+    if (fit != null) {
+      if (mounted && identical(_data, d)) setState(() => _weather = fit);
+      return;
+    }
     if (i >= s.length) return;
-    final w = await WeatherService.get(_keyOf(d), s.lat[i]!, s.lon[i]!, st.toUtc(), en.toUtc());
+    const vcKey = String.fromEnvironment('VC_KEY');
+    if (!isLab && vcKey.isEmpty) return;
+    final w = await WeatherService.get(_keyOf(d), s.lat[i]!, s.lon[i]!, st.toUtc(), en.toUtc(),
+        provider: isLab ? 'open-meteo' : 'visualcrossing', vcKey: vcKey);
     if (mounted && identical(_data, d)) setState(() => _weather = w);
   }
 
@@ -1384,7 +1394,7 @@ class _Readout extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
-            if (lap != null) _item('${tr('К', 'L')}${lap.index}', pal.text, pal),
+            if (lap != null) Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: LapFlag(lap.index, size: 22)),
             _item(fmtHms(tt), pal.text, pal),
             _item(fmtKm(series.dist[i]), pal.text, pal, tr('км', 'km')),
             _item(hr.isNaN ? '–' : '${hr.round()}', pal.hr, pal, tr('уд', 'bpm')),

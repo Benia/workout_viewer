@@ -92,9 +92,9 @@ class Palette {
     zones: [
       Color(0xFFC9DAF0),
       Color(0xFFD9E8A8),
-      Color(0xFFF5DE90),
+      Color(0xFFF8E79A),
       Color(0xFFF7C68A),
-      Color(0xFFF5AFAF),
+      Color(0xFFF7A9AE),
     ],
     eleText: Color(0xFF4E342E),
     up: Color(0xFFD32F2F),
@@ -102,11 +102,11 @@ class Palette {
     timeAxis: Color(0xFF1B5E20),
     distAxis: Color(0xFF6A1B9A),
     pillZones: [
-      Color(0xFFC5D3E3),
-      Color(0xFFCFE08F),
-      Color(0xFFF2D57E),
-      Color(0xFFF4B26C),
-      Color(0xFFF09090),
+      Color(0xFFC5D5EA),
+      Color(0xFFCDE38C),
+      Color(0xFFF7E27A),
+      Color(0xFFF8B46A),
+      Color(0xFFF4949A),
     ],
     pillText: Color(0xFF8E0000),
   );
@@ -138,9 +138,9 @@ class Palette {
     zones: [
       Color(0xFF1E3550),
       Color(0xFF26431F),
-      Color(0xFF4A4120),
-      Color(0xFF55381F),
-      Color(0xFF572424),
+      Color(0xFF4F4812),
+      Color(0xFF583717),
+      Color(0xFF5C1F24),
     ],
     eleText: Color(0xFFD7B899),
     up: Color(0xFFFF6B6B),
@@ -148,11 +148,11 @@ class Palette {
     timeAxis: Color(0xFF81C784),
     distAxis: Color(0xFFCE93D8),
     pillZones: [
-      Color(0xFF4A6585),
-      Color(0xFF5E7F2E),
-      Color(0xFF9A7A1F),
-      Color(0xFFA85A1E),
-      Color(0xFFA83232),
+      Color(0xFF4A6A92),
+      Color(0xFF5E8A2A),
+      Color(0xFFB09514),
+      Color(0xFFC0681A),
+      Color(0xFFBC3A40),
     ],
     pillText: Color(0xFFFFD1DC), // pale pink
   );

@@ -111,6 +111,20 @@ class WeatherCard extends StatelessWidget {
         row('${tr('Осадки', 'Precipitation')}, ${tr('мм', 'mm')}', _num(w.start.precip),
             _num(w.end.precip)),
         row(tr('Облачность', 'Cloud cover'), '${w.start.cloud.round()} %', '${w.end.cloud.round()} %'),
+        TableRow(children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+                switch (w.source) {
+                  'watch' => tr('Из часов', 'From the watch'),
+                  'visualcrossing' => 'Weather data by Visual Crossing',
+                  _ => 'Weather data by Open-Meteo.com',
+                },
+                style: TextStyle(color: pal.muted, fontSize: 11)),
+          ),
+          const SizedBox(),
+          const SizedBox(),
+        ]),
       ],
     );
   }

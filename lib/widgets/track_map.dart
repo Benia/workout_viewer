@@ -9,6 +9,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../flavor.dart';
 import '../l10n.dart';
+import 'lap_flag.dart';
 import '../models/hr_zones.dart';
 import '../services/series_processor.dart';
 import 'workout_chart.dart' show ViewRange, fmtPace;
@@ -246,13 +247,13 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           TextSpan(
               text: fmtPace(pace),
               style: TextStyle(
-                  color: dark ? const Color(0xFF64B5F6) : const Color(0xFF1565C0),
+                  color: _ink,
                   fontWeight: FontWeight.w800)),
           const TextSpan(text: '  '),
           TextSpan(
               text: hr.isNaN ? '–' : '♥${hr.round()}',
               style: TextStyle(
-                  color: dark ? const Color(0xFFFF6B6B) : const Color(0xFFC62828),
+                  color: const Color(0xFFC62828),
                   fontWeight: FontWeight.w800)),
         ]), style: const TextStyle(fontSize: 12)),
       ),
@@ -304,19 +305,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         width: 30,
         height: 30,
         alignment: const Alignment(0.6, -0.6),
-        child: Stack(children: [
-          const CustomPaint(size: Size(24, 24), painter: _LapFlag()),
-          Positioned(
-            left: 6,
-            top: 2,
-            width: 14,
-            height: 10,
-            child: Center(
-              child: Text('${l.index}',
-                  style: const TextStyle(fontSize: 8, height: 1, color: Colors.white, fontWeight: FontWeight.w800)),
-            ),
-          ),
-        ]),
+        child: LapFlag(l.index),
       ));
     }
     final fin = at(s.tMax);
@@ -724,7 +713,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                       style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: dark ? const Color(0xFFE8E6E3) : Colors.black87)),
+                          color: _ink)),
                 ),
             ],
           ),
@@ -888,9 +877,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   Widget _wind() {
     final from = widget.windFrom, sp = widget.windSpeed;
     if (from == null || sp == null) return const SizedBox.shrink();
-    final dark = widget.dark;
-    final blue = dark ? const Color(0xFF81D4FA) : const Color(0xFF0277BD);
-    final txt = dark ? const Color(0xFFE8E6E3) : Colors.black87;
+    const blue = _ink;
+    const txt = _ink;
     final st = TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: txt);
     // "Wind 3.2 m/s" over "NW ↑" (the arrow shows where it blows to)
     return Container(
@@ -941,7 +929,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
             sat
                 ? 'Powered by Esri · Esri, Maxar, Earthstar Geographics'
                 : 'Powered by Esri · Esri, TomTom, Garmin, © OpenStreetMap',
-            style: TextStyle(fontSize: 9, color: widget.dark ? Colors.white70 : Colors.black87),
+            style: const TextStyle(fontSize: 9, color: Colors.black87),
           ),
         ),
       );
@@ -965,7 +953,9 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   bool _wholeShown = false;
 
   /// See-through light-blue backing for everything drawn over the map.
-  Color get _veil => widget.dark ? const Color(0x47B3E5FC) : const Color(0xCCFFFFFF);
+  /// Dense white in both themes; what sits on it uses the day colours.
+  static const _veil = Color(0xE6FFFFFF);
+  static const _ink = Color(0xFF1565C0); // app blue (pace)
 
   Widget _btn(IconData i, VoidCallback? f, Color c) => Padding(
         padding: const EdgeInsets.only(bottom: 4),
@@ -994,7 +984,7 @@ class _EndMark extends CustomPainter {
   @override
   void paint(Canvas c, Size sz) {
     final ctr = sz.center(Offset.zero);
-    final a = ctr.translate(-6, 0), b = ctr.translate(6, 0);
+    final a = ctr.translate(-4, 0), b = ctr.translate(4, 0);
     c.drawLine(a, b, Paint()
       ..color = Colors.white
       ..strokeWidth = 5

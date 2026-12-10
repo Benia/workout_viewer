@@ -50,6 +50,23 @@ class Lap {
   });
 }
 
+/// Weather the watch recorded (FIT weather_conditions, from the phone).
+class WeatherObs {
+  final DateTime time;
+  final double temp; // °C
+  final double? feels, humidity, windMps, windFrom;
+  final int? condition; // FIT enum: 0 clear, 1 partly cloudy, 2 mostly cloudy, 3 rain, …
+  const WeatherObs({
+    required this.time,
+    required this.temp,
+    this.feels,
+    this.humidity,
+    this.windMps,
+    this.windFrom,
+    this.condition,
+  });
+}
+
 class WorkoutData {
   final String sourceName;
   final DateTime? startTime;
@@ -58,11 +75,13 @@ class WorkoutData {
   final String? name; // activity / workout name from the file
   /// What the watch itself computed: te, anaerobicTe, load, vo2max, recoveryMin.
   final Map<String, double> garmin;
+  final List<WeatherObs> weatherObs;
 
   const WorkoutData({
     required this.sourceName,
     this.name,
     this.garmin = const {},
+    this.weatherObs = const [],
     required this.points,
     this.startTime,
     this.laps = const [],

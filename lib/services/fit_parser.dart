@@ -32,6 +32,7 @@ class FitParser {
     final recs = <Map<int, num>>[];
     final recTs = <int>[];
     final lapMsgs = <Map<int, num>>[];
+    final wxMsgs = <Map<int, num>>[];
     final extra = <int, Map<int, num>>{}; // session (18), physiological metrics (140)
 
     var pos = headerSize;
@@ -50,7 +51,7 @@ class FitParser {
         }
         final vals = _readData(bd, pos, def, names);
         pos += def.totalSize;
-        _dispatch(def.global, vals, lastTs, recs, recTs, lapMsgs, extra);
+        _dispatch(def.global, vals, lastTs, recs, recTs, lapMsgs, extra, wxMsgs);
         continue;
       }
 
@@ -85,7 +86,7 @@ class FitParser {
         pos += def.totalSize;
         final ts = vals[253];
         if (ts != null) lastTs = ts.toInt();
-        _dispatch(def.global, vals, lastTs, recs, recTs, lapMsgs, extra);
+        _dispatch(def.global, vals, lastTs, recs, recTs, lapMsgs, extra, wxMsgs);
       }
     }
 
@@ -155,6 +156,19 @@ class FitParser {
       startTime: points.first.timestamp,
       points: points,
       laps: laps,
+      weatherObs: [
+        for (final w in wxMsgs)
+          if (w[253] != null && w[1] != null)
+            WeatherObs(
+              time: DateTime.fromMillisecondsSinceEpoch(_fitEpochMs + w[253]!.toInt() * 1000, isUtc: true),
+              temp: w[1]!.toDouble(),
+              feels: w[6]?.toDouble(),
+              humidity: w[7]?.toDouble(),
+              windMps: w[4] != null ? w[4]! / 1000.0 : null,
+              windFrom: w[3]?.toDouble(),
+              condition: w[2]?.toInt(),
+            ),
+      ],
     );
   }
 
@@ -166,6 +180,7 @@ class FitParser {
     List<int> recTs,
     List<Map<int, num>> laps,
     Map<int, Map<int, num>> extra,
+    List<Map<int, num>> wx,
   ) {
     if (global == 20) {
       if (ts == null) return;
@@ -176,6 +191,10 @@ class FitParser {
       laps.add(vals);
     } else if (global == 18 || global == 140) {
       (extra[global] ??= {}).addAll(vals);
+    } else if (global == 128) {
+      // weather_conditions: written when the watch is connected to the phone
+      if (ts != null && vals[253] == null) vals[253] = ts;
+      wx.add(vals);
     }
   }
 
