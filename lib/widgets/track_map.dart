@@ -1150,8 +1150,12 @@ class _RunnerMarkerState extends State<RunnerMarker> {
           transform: Matrix4.diagonal3Values(directional && west ? -1 : 1, 1, 1),
           child: switch (widget.mode) {
             // same height as the running icon
-            RunnerMode.rest => const CustomPaint(size: Size(15, 15), painter: _FigurePainter(_Fig.hips)),
-            RunnerMode.lounge => const CustomPaint(size: Size(15, 15), painter: _FigurePainter(_Fig.lounge)),
+            // Center: without it the 30 px badge stretched the drawing to its
+            // full size, so the figure came out much bigger than the icon
+            RunnerMode.rest => const Center(
+                child: SizedBox(width: 18, height: 18, child: CustomPaint(painter: _FigurePainter(_Fig.hips)))),
+            RunnerMode.lounge => const Center(
+                child: SizedBox(width: 18, height: 18, child: CustomPaint(painter: _FigurePainter(_Fig.lounge)))),
             _ => _pose(Icon(icon, size: 19, color: Colors.black87), directional),
           },
         ),
