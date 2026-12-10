@@ -48,6 +48,15 @@ class TrackMap extends StatefulWidget {
   final bool followRunner;
   final ValueChanged<bool>? onFollowRunner;
 
+  /// Lap flags on the map (off by default; toggled from the data line).
+  final bool lapFlags;
+
+  /// Bumped when the phone is shaken during playback: the runner flips.
+  final int flipToken;
+
+  /// Start of the workout (for day / night).
+  final DateTime? start;
+
   const TrackMap({
     super.key,
     required this.series,
@@ -73,6 +82,9 @@ class TrackMap extends StatefulWidget {
     this.bubble = false,
     this.followRunner = false,
     this.onFollowRunner,
+    this.lapFlags = false,
+    this.flipToken = 0,
+    this.start,
   });
 
   @override
@@ -119,6 +131,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   void dispose() {
     _camTicker.dispose();
     _anim.dispose();
+    _confetti.dispose();
     super.dispose();
   }
 
@@ -220,6 +233,25 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       }
     }
 
+    // after dusk / before dawn: a head torch
+    final la = s.lat[i], lo = s.lon[i];
+    final st = widget.start;
+    final night = st != null &&
+        la != null &&
+        lo != null &&
+        _sunAltitude(st.toUtc().add(Duration(milliseconds: (ct * 1000).round())), la, lo) < -4;
+    // marathon finish: confetti once when the runner gets there
+    final km = s.dist.isEmpty ? 0.0 : s.dist.last;
+    if (km >= 42195) {
+      if (ct >= s.tMax - 2 && !_confettiShown) {
+        _confettiShown = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _confetti.forward(from: 0);
+        });
+      } else if (ct < s.tMax - 60) {
+        _confettiShown = false;
+      }
+    }
     return RunnerMarker(
       mode: mode,
       bearing: deg,
@@ -227,6 +259,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       color: _ramp[zone.clamp(0, _ramp.length - 1)],
       cadence: s.cad[i].isNaN ? 160 : s.cad[i],
       moving: _anim.isAnimating,
+      lamp: night,
+      flipToken: widget.flipToken,
     );
   }
 
@@ -242,6 +276,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         decoration: BoxDecoration(
           color: _veil,
           borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: _rim, width: 1),
         ),
         child: Text.rich(TextSpan(children: [
           TextSpan(
@@ -253,7 +288,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           TextSpan(
               text: hr.isNaN ? '–' : '♥${hr.round()}',
               style: TextStyle(
-                  color: const Color(0xFFC62828),
+                  color: _hrInk,
                   fontWeight: FontWeight.w800)),
         ]), style: const TextStyle(fontSize: 12)),
       ),
@@ -297,7 +332,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       return (la == null || lo == null) ? null : LatLng(la, lo);
     }
 
-    for (final l in s.laps.skip(1)) {
+    for (final l in widget.lapFlags ? s.laps.skip(1) : const <LapStats>[]) {
       final p = at(l.startSec);
       if (p == null) continue;
       out.add(Marker(
@@ -317,12 +352,45 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         alignment: const Alignment(0.6, -0.6),
         child: const Icon(Icons.sports_score, size: 24, color: Colors.black87),
       ));
+      // half marathon / marathon: a medal at the finish
+      final km = s.dist.isEmpty ? 0.0 : s.dist.last;
+      if (km >= 21097.5) {
+        out.add(Marker(
+          point: fin,
+          width: 30,
+          height: 30,
+          alignment: const Alignment(-0.9, -0.2),
+          child: const Icon(Icons.military_tech, size: 26, color: Color(0xFFFFB300),
+              shadows: [Shadow(blurRadius: 2, color: Colors.black54)]),
+        ));
+      }
     }
     return out;
   }
 
   final _ctrl = MapController();
   bool _ready = false;
+  late final AnimationController _confetti =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 2600))
+        ..addListener(() => setState(() {}));
+  bool _confettiShown = false;
+
+  /// Sun height above the horizon, degrees (NOAA-style approximation).
+  static double _sunAltitude(DateTime utc, double lat, double lon) {
+    final d = utc.millisecondsSinceEpoch / 86400000.0 + 2440587.5 - 2451545.0;
+    double rad(double x) => x * math.pi / 180;
+    final g = rad((357.529 + 0.98560028 * d) % 360);
+    final q = (280.459 + 0.98564736 * d) % 360;
+    final l = rad(q + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g));
+    final e = rad(23.439 - 0.00000036 * d);
+    final ra = math.atan2(math.cos(e) * math.sin(l), math.cos(l));
+    final dec = math.asin(math.sin(e) * math.sin(l));
+    final gmst = (18.697374558 + 24.06570982441908 * d) % 24;
+    final ha = rad(gmst * 15 + lon) - ra;
+    final alt = math.asin(math.sin(rad(lat)) * math.sin(dec) +
+        math.cos(rad(lat)) * math.cos(dec) * math.cos(ha));
+    return alt * 180 / math.pi;
+  }
   late List<LatLng> _all;
   late List<int> _idx; // series index of each _all point
 
@@ -606,6 +674,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           children: [
             if (_esri)
               TileLayer(
+                key: ValueKey('esri-${sat ? 'imagery' : dark ? 'night' : 'outdoor'}'),
                 // Esri static basemap tiles (licensed, Play build): 512 px tiles
                 urlTemplate: '$_esriBase/${sat ? 'arcgis/imagery' : dark ? 'arcgis/navigation-night' : 'arcgis/outdoor'}'
                     '/static/tile/{z}/{y}/{x}?token=$_arcgisKey',
@@ -708,6 +777,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                   decoration: BoxDecoration(
                     color: _veil,
                     borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: _rim, width: 1),
                   ),
                   child: Text(widget.title!,
                       style: TextStyle(
@@ -748,6 +818,9 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           ),
         ),
         Positioned(left: 6, bottom: 16, child: _wind()),
+        if (_confetti.isAnimating)
+          Positioned.fill(
+              child: IgnorePointer(child: CustomPaint(painter: _ConfettiPainter(_confetti.value)))),
         if (_esri)
           _esriCredit(sat)
         else
@@ -877,20 +950,20 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   Widget _wind() {
     final from = widget.windFrom, sp = widget.windSpeed;
     if (from == null || sp == null) return const SizedBox.shrink();
-    const blue = _ink;
-    const txt = _ink;
+    final txt = _ink;
     final st = TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: txt);
     // "Wind 3.2 m/s" over "NW ↑" (the arrow shows where it blows to)
     return Container(
       padding: const EdgeInsets.fromLTRB(6, 3, 8, 3),
-      decoration: BoxDecoration(color: _veil, borderRadius: BorderRadius.circular(10)),
+      decoration: BoxDecoration(
+          color: _veil, borderRadius: BorderRadius.circular(10), border: Border.all(color: _rim, width: 1)),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         // "Wind ↑" (where it blows to) over "NW 3.2 m/s"
         Row(mainAxisSize: MainAxisSize.min, children: [
           Text('${tr('Ветер', 'Wind')} ', style: st),
           Transform.rotate(
             angle: (from + 180) * math.pi / 180,
-            child: Icon(Icons.arrow_upward, size: 15, color: blue),
+            child: const Icon(Icons.arrow_upward, size: 15, color: Color(0xFFE53935)),
           ),
         ]),
         Text('${_compass(from)} ${sp.toStringAsFixed(sp < 10 ? 1 : 0).replaceAll('.', Lang.code.value == 'en' ? '.' : ',')} ${tr('м/с', 'm/s')}',
@@ -922,14 +995,13 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   Widget _esriCredit(bool sat) => Positioned(
         right: 4,
         bottom: 2,
-        child: Container(
+        child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-          decoration: BoxDecoration(color: _veil, borderRadius: BorderRadius.circular(4)),
           child: Text(
             sat
                 ? 'Powered by Esri · Esri, Maxar, Earthstar Geographics'
                 : 'Powered by Esri · Esri, TomTom, Garmin, © OpenStreetMap',
-            style: const TextStyle(fontSize: 9, color: Colors.black87),
+            style: TextStyle(fontSize: 9, color: (sat || widget.dark) ? Colors.white70 : Colors.black54),
           ),
         ),
       );
@@ -953,15 +1025,18 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   bool _wholeShown = false;
 
   /// See-through light-blue backing for everything drawn over the map.
-  /// Dense white in both themes; what sits on it uses the day colours.
-  static const _veil = Color(0xE6FFFFFF);
-  static const _ink = Color(0xFF1565C0); // app blue (pace)
+  /// Backing for everything drawn over the map: dark by night, white by day,
+  /// 65 % dense, with a barely visible rim.
+  Color get _veil => widget.dark ? const Color(0xA61B1D20) : const Color(0xA6FFFFFF);
+  Color get _rim => widget.dark ? const Color(0xFF3E4247) : const Color(0xFFD5D8DC);
+  Color get _ink => widget.dark ? const Color(0xFF90CAF9) : const Color(0xFF1565C0);
+  Color get _hrInk => widget.dark ? const Color(0xFFFF6B6B) : const Color(0xFFC62828);
 
   Widget _btn(IconData i, VoidCallback? f, Color c) => Padding(
         padding: const EdgeInsets.only(bottom: 4),
         child: Material(
           color: _veil,
-          shape: const CircleBorder(),
+          shape: CircleBorder(side: BorderSide(color: _rim, width: 1)),
           elevation: 0,
           child: InkWell(
             customBorder: const CircleBorder(),
@@ -1026,6 +1101,8 @@ class RunnerMarker extends StatefulWidget {
   final Color color;
   final double cadence; // steps per minute
   final bool moving;
+  final bool lamp; // head torch at night
+  final int flipToken; // changes -> somersault
 
   const RunnerMarker({
     super.key,
@@ -1035,15 +1112,34 @@ class RunnerMarker extends StatefulWidget {
     required this.color,
     required this.cadence,
     required this.moving,
+    this.lamp = false,
+    this.flipToken = 0,
   });
 
   @override
   State<RunnerMarker> createState() => _RunnerMarkerState();
 }
 
-class _RunnerMarkerState extends State<RunnerMarker> {
+class _RunnerMarkerState extends State<RunnerMarker> with SingleTickerProviderStateMixin {
   Timer? _timer;
   int _frame = 0;
+  late final AnimationController _flip =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 550))
+        ..addListener(() => setState(() {}));
+
+  // long press: turns round and waves
+  Timer? _waveTimer;
+  int _wave = 0; // ticks left
+
+  void _startWave() {
+    _waveTimer?.cancel();
+    setState(() => _wave = 8);
+    _waveTimer = Timer.periodic(const Duration(milliseconds: 220), (t) {
+      if (!mounted) return t.cancel();
+      setState(() => _wave--);
+      if (_wave <= 0) t.cancel();
+    });
+  }
 
   static const _frames = {
     RunnerMode.run: [Icons.directions_run, Icons.directions_walk],
@@ -1096,6 +1192,7 @@ class _RunnerMarkerState extends State<RunnerMarker> {
   @override
   void didUpdateWidget(covariant RunnerMarker old) {
     super.didUpdateWidget(old);
+    if (old.flipToken != widget.flipToken) _flip.forward(from: 0);
     if (old.mode != widget.mode || old.moving != widget.moving ||
         (old.cadence - widget.cadence).abs() > 8) {
       _restart();
@@ -1105,6 +1202,8 @@ class _RunnerMarkerState extends State<RunnerMarker> {
   @override
   void dispose() {
     _timer?.cancel();
+    _waveTimer?.cancel();
+    _flip.dispose();
     super.dispose();
   }
 
@@ -1135,7 +1234,51 @@ class _RunnerMarkerState extends State<RunnerMarker> {
     final icon = frames[_frame % frames.length];
     final directional = widget.mode == RunnerMode.run || widget.mode == RunnerMode.walk;
     final west = widget.bearing > 180;
-    return Stack(alignment: Alignment.center, children: [
+    if (_wave > 0) {
+      // facing us, waving
+      return GestureDetector(
+        onLongPress: _startWave,
+        child: Stack(alignment: Alignment.center, children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: widget.color,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 2),
+              boxShadow: const [BoxShadow(blurRadius: 3, color: Colors.black45)],
+            ),
+            child: Transform.rotate(
+              angle: _wave.isOdd ? 0.18 : -0.18,
+              child: const Icon(Icons.emoji_people, size: 19, color: Colors.black87),
+            ),
+          ),
+        ]),
+      );
+    }
+    return GestureDetector(
+      onLongPress: _startWave,
+      child: Transform.rotate(
+        angle: _flip.isAnimating ? _flip.value * 2 * math.pi : 0,
+        child: _body(icon, directional, west),
+      ),
+    );
+  }
+
+  Widget _body(IconData icon, bool directional, bool west) {
+    return Stack(alignment: Alignment.center, clipBehavior: Clip.none, children: [
+      if (widget.lamp && directional)
+        // head torch: a soft beam ahead (does not change the badge size)
+        Positioned(
+          left: -10,
+          top: -10,
+          right: -10,
+          bottom: -10,
+          child: Transform.rotate(
+            angle: widget.bearing * math.pi / 180,
+            child: const CustomPaint(painter: _BeamPainter()),
+          ),
+        ),
       Container(
         width: 30,
         height: 30,
@@ -1245,3 +1388,62 @@ class _FigurePainter extends CustomPainter {
   bool shouldRepaint(covariant _FigurePainter old) => old.fig != fig;
 }
 
+
+
+/// Head-torch beam, pointing up (the box is turned to the course).
+class _BeamPainter extends CustomPainter {
+  const _BeamPainter();
+
+  @override
+  void paint(Canvas c, Size sz) {
+    final ctr = sz.center(Offset.zero);
+    final path = ui.Path()
+      ..moveTo(ctr.dx - 3, ctr.dy - 13)
+      ..lineTo(ctr.dx - 11, ctr.dy - 25)
+      ..lineTo(ctr.dx + 11, ctr.dy - 25)
+      ..lineTo(ctr.dx + 3, ctr.dy - 13)
+      ..close();
+    c.drawPath(
+        path,
+        Paint()
+          ..shader = ui.Gradient.linear(Offset(ctr.dx, ctr.dy - 13), Offset(ctr.dx, ctr.dy - 25),
+              [const Color(0xCCFFF59D), const Color(0x00FFF59D)]));
+    c.drawCircle(Offset(ctr.dx, ctr.dy - 12), 2.2, Paint()..color = const Color(0xFFFFEB3B));
+  }
+
+  @override
+  bool shouldRepaint(covariant _BeamPainter old) => false;
+}
+
+/// Marathon finish: confetti falling for a couple of seconds.
+class _ConfettiPainter extends CustomPainter {
+  final double t; // 0..1
+  const _ConfettiPainter(this.t);
+
+  static const _cols = [
+    Color(0xFFE53935), Color(0xFFFFB300), Color(0xFF43A047),
+    Color(0xFF1E88E5), Color(0xFF8E24AA), Color(0xFFFF7043),
+  ];
+
+  @override
+  void paint(Canvas c, Size sz) {
+    final r = math.Random(7);
+    final fade = t < 0.8 ? 1.0 : (1 - t) / 0.2;
+    for (var k = 0; k < 90; k++) {
+      final x0 = r.nextDouble() * sz.width;
+      final speed = 0.6 + r.nextDouble() * 0.8;
+      final sway = r.nextDouble() * 2 * math.pi;
+      final y = -20 + (sz.height + 40) * (t * speed + r.nextDouble() * 0.15);
+      final x = x0 + math.sin(t * 10 + sway) * 14;
+      c.save();
+      c.translate(x, y);
+      c.rotate(t * 12 + sway);
+      c.drawRect(const Rect.fromLTWH(-3, -1.5, 6, 3),
+          Paint()..color = _cols[k % _cols.length].withOpacity(fade.clamp(0.0, 1.0)));
+      c.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ConfettiPainter old) => old.t != t;
+}

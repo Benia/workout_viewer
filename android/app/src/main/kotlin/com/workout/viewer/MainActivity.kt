@@ -1,6 +1,11 @@
 package com.workout.viewer
 
+import android.content.Context
 import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -10,6 +15,7 @@ import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
@@ -45,8 +51,41 @@ class MainActivity : FlutterActivity() {
         private const val PICK_TREE = 4711
     }
 
+    // Shake detector, listened to only while Dart subscribes (during playback)
+    private var shakeListener: SensorEventListener? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/shake").setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(args: Any?, sink: EventChannel.EventSink) {
+                    val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+                    val acc = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+                        ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+                    val linear = acc.type == Sensor.TYPE_LINEAR_ACCELERATION
+                    var last = 0L
+                    shakeListener = object : SensorEventListener {
+                        override fun onSensorChanged(e: SensorEvent) {
+                            val x = e.values[0]; val y = e.values[1]; val z = e.values[2]
+                            var g = Math.sqrt((x * x + y * y + z * z).toDouble())
+                            if (!linear) g = Math.abs(g - 9.81)
+                            val now = System.currentTimeMillis()
+                            if (g > 14 && now - last > 1200) {
+                                last = now
+                                sink.success(now)
+                            }
+                        }
+                        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+                    }
+                    sm.registerListener(shakeListener, acc, SensorManager.SENSOR_DELAY_GAME)
+                }
+
+                override fun onCancel(args: Any?) {
+                    val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+                    shakeListener?.let { sm.unregisterListener(it) }
+                    shakeListener = null
+                }
+            })
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/open").also {
             it.setMethodCallHandler { call, result ->
                 if (call.method == "getInitialFile") {

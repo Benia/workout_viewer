@@ -143,12 +143,17 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _playTimer?.cancel();
+    _shakeSub?.cancel();
     _viewport.dispose();
     super.dispose();
   }
 
   // ---- playback: the runner runs by himself at ×3 … ×50 -------------------
   static const _speeds = [3, 5, 10, 30, 60];
+  static const _shake = EventChannel('runkee/shake');
+  StreamSubscription<dynamic>? _shakeSub;
+  int _flipToken = 0;
+  bool _lapFlags = false; // lap flags on the map
   int _speedIdx = 0;
   Timer? _playTimer;
   double _playT = 0;
@@ -160,6 +165,8 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     if (_playTimer == null) return;
     _playTimer!.cancel();
     _playTimer = null;
+    _shakeSub?.cancel();
+    _shakeSub = null;
     if (mounted) setState(() {});
   }
 
@@ -171,6 +178,10 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     if (_playT >= s.tMax - 1) _playT = s.tMin;
     _playLast = DateTime.now();
     _playTimer = Timer.periodic(const Duration(milliseconds: 16), (_) => _playStep());
+    // shake the phone while playing: the runner does a somersault
+    _shakeSub = _shake.receiveBroadcastStream().listen((_) {
+      if (mounted) setState(() => _flipToken++);
+    }, onError: (_) {});
     setState(() {});
   }
 
@@ -751,7 +762,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
           },
         ),
       ),
-              SummaryView(data: _data!, series: s, weather: _weather, pal: _pal),
+              SummaryView(data: _data!, series: s, pal: _pal, excluded: _excluded, zones: _zones),
             ]),
           ),
         ]),
@@ -1221,6 +1232,9 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
             windSpeed: _weather?.start.wind,
             trail: _trail,
             bubble: _bubble,
+            lapFlags: _lapFlags,
+            flipToken: _flipToken,
+            start: _data?.startTime,
             followRunner: _followRunner,
             onFollowRunner: (v) {
               setState(() => _followRunner = v);
@@ -1251,7 +1265,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
         Positioned.fill(
           child: SafeArea(
             child: Column(children: [
-              _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff),
+              _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, lapFlags: _lapFlags, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
               if (_sel != null)
                 _SelectionBar(
                   stats: s.rangeStats(_sel!.t0, _sel!.t1),
@@ -1298,7 +1312,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
 
     return Column(
       children: [
-        _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff),
+        _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, lapFlags: _lapFlags, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
         if (_sel != null)
           _SelectionBar(
             stats: s.rangeStats(_sel!.t0, _sel!.t1),
@@ -1364,7 +1378,10 @@ class _Readout extends StatelessWidget {
   final double? t;
   final Palette pal;
   final bool eff;
-  const _Readout({required this.series, required this.pal, this.t, this.eff = false});
+  final bool lapFlags;
+  final VoidCallback? onLapFlags;
+  const _Readout(
+      {required this.series, required this.pal, this.t, this.eff = false, this.lapFlags = false, this.onLapFlags});
 
   @override
   Widget build(BuildContext context) {
@@ -1394,7 +1411,16 @@ class _Readout extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
-            if (lap != null) Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: LapFlag(lap.index, size: 22)),
+            // tap: lap flags on the map on / off (faded while off)
+            if (lap != null)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onLapFlags,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Opacity(opacity: lapFlags ? 1 : 0.55, child: LapFlag(lap.index, size: 22)),
+                ),
+              ),
             _item(fmtHms(tt), pal.text, pal),
             _item(fmtKm(series.dist[i]), pal.text, pal, tr('км', 'km')),
             _item(hr.isNaN ? '–' : '${hr.round()}', pal.hr, pal, tr('уд', 'bpm')),

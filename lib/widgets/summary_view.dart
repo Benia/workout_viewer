@@ -1,6 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../l10n.dart';
+import '../models/hr_zones.dart';
+import '../services/workout_stats.dart';
 import '../models/palette.dart';
 import '../models/workout_point.dart';
 import '../services/series_processor.dart';
@@ -134,10 +138,87 @@ class WeatherCard extends StatelessWidget {
 class SummaryView extends StatelessWidget {
   final WorkoutData data;
   final ProcessedSeries series;
-  final WorkoutWeather? weather;
   final Palette pal;
+  final Set<int> excluded;
+  final HrZones zones;
   const SummaryView(
-      {super.key, required this.data, required this.series, required this.pal, this.weather});
+      {super.key,
+      required this.data,
+      required this.series,
+      required this.pal,
+      this.excluded = const {},
+      this.zones = const HrZones()});
+
+  String _mmss(double sec) {
+    final m = sec ~/ 60, s = (sec % 60).round();
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
+
+  /// Five-colour bar with the minutes in each zone.
+  Widget _zonesBar(List<double> sec) {
+    final tot = sec.fold(0.0, (a, x) => a + x);
+    if (tot <= 0) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 4),
+      ClipRRect(
+        borderRadius: BorderRadius.circular(5),
+        child: SizedBox(
+          height: 14,
+          child: Row(children: [
+            for (var z = 0; z < 5; z++)
+              if (sec[z] > 0) Expanded(flex: (sec[z] * 10).round().clamp(1, 1 << 30), child: Container(color: pal.pillZones[z])),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 6),
+      Row(children: [
+        for (var z = 0; z < 5; z++)
+          Expanded(
+            child: Column(children: [
+              Text('Z${z + 1}', style: TextStyle(color: pal.muted, fontSize: 11.5)),
+              Text(_mmss(sec[z]),
+                  style: TextStyle(color: pal.text, fontWeight: FontWeight.w700, fontSize: 13)),
+              Text('${(sec[z] / tot * 100).round()} %', style: TextStyle(color: pal.muted, fontSize: 11.5)),
+            ]),
+          ),
+      ]),
+    ]);
+  }
+
+  /// Small bars: metres per heart beat for each working lap.
+  Widget _lapEffBars(List<(int, double)> e) {
+    if (e.isEmpty) return const SizedBox.shrink();
+    final hi = e.map((x) => x.$2).reduce(math.max);
+    final lo = e.map((x) => x.$2).reduce(math.min);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: SizedBox(
+        height: 92,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          for (final (lap, v) in e)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  Text(v.toStringAsFixed(2).replaceAll('.', Lang.code.value == 'en' || Lang.code.value == 'ja' ? '.' : ','),
+                      style: TextStyle(color: pal.text, fontSize: 11, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  Container(
+                    height: 10 + 44 * (hi - lo < 1e-6 ? 1 : (v - lo) / (hi - lo)),
+                    decoration: BoxDecoration(
+                      color: v == hi ? pal.pace : pal.pace.withOpacity(0.45),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text('$lap', style: TextStyle(color: pal.muted, fontSize: 11)),
+                ]),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
 
   String _teLabel(double te) {
     if (te < 1) return tr('Нет эффекта', 'No benefit');
@@ -191,13 +272,51 @@ class SummaryView extends StatelessWidget {
           if (g['vo2max'] != null) summaryRow(pal, 'VO₂max', _num(g['vo2max']!)),
         ],
       ),
-      if (weather != null)
-        SummaryCard(
-          pal: pal,
-          icon: Icons.wb_cloudy_outlined,
-          title: tr('Погода', 'Weather'),
-          children: [WeatherCard(w: weather!, pal: pal)],
-        ),
+      ..._work(),
     ]);
+  }
+
+  List<Widget> _work() {
+    final w = WorkStats.of(series, excluded, zones);
+    final dec = Lang.code.value == 'en' || Lang.code.value == 'ja' ? '.' : ',';
+    return [
+      SummaryCard(
+        pal: pal,
+        icon: Icons.donut_large,
+        title: tr('Время в зонах', 'Time in zones'),
+        children: [_zonesBar(w.zoneSec)],
+      ),
+      SummaryCard(
+        pal: pal,
+        icon: Icons.directions_run,
+        title: tr('Бег', 'Running'),
+        children: [
+          if (w.strideM != null)
+            summaryRow(pal, tr('Средняя длина шага', 'Average step length'),
+                '${w.strideM!.toStringAsFixed(2).replaceAll('.', dec)} ${tr('м', 'm')}'),
+          if (w.driftPct != null)
+            summaryRow(
+                pal,
+                tr('Дрейф пульса', 'Heart-rate drift'),
+                '${w.driftPct! >= 0 ? '' : '−'}${w.driftPct!.abs().toStringAsFixed(1).replaceAll('.', dec)} %'),
+          if (w.driftPct != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                  w.driftPct! <= 5
+                      ? tr('До 5 % — выносливость в порядке.', 'Up to 5 % — endurance is fine.')
+                      : tr('Больше 5 % — пульс заметно «уплывает» к концу.',
+                          'Over 5 % — heart rate drifts up towards the end.'),
+                  style: TextStyle(color: pal.muted, fontSize: 12)),
+            ),
+          if (w.lapEff.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(tr('Эффективность по кругам, м на удар', 'Efficiency by lap, m per beat'),
+                style: TextStyle(color: pal.muted, fontSize: 13.5)),
+            _lapEffBars(w.lapEff),
+          ],
+        ],
+      ),
+    ];
   }
 }
