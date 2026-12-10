@@ -352,9 +352,9 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   String _kindOf(ProcessedSeries s) {
     // the type is judged on five zones from the threshold HR, whatever the
     // user's own zone scheme looks like
-    final f = _zonesNow.friel5;
+    final fb = _zonesNow.friel5;
     final b = [
-      for (var k = 0; k < 5; k++) ZoneBand(k == 0 ? 0 : f[k - 1].round(), k < 4 ? f[k].round() : 240, Colors.transparent, ''),
+      for (var k = 0; k < 5; k++) ZoneBand(k == 0 ? 0 : fb[k - 1].round(), k < 4 ? fb[k].round() : 240, Colors.transparent, ''),
     ];
     bool working(double t) {
       for (final l in s.laps) {
