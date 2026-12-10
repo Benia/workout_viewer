@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../flavor.dart';
 import '../l10n.dart';
 import '../models/hr_zones.dart';
 import '../services/series_processor.dart';
@@ -306,10 +307,14 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         child: Stack(children: [
           const CustomPaint(size: Size(24, 24), painter: _LapFlag()),
           Positioned(
-            left: 8,
-            top: 3,
-            child: Text('${l.index}',
-                style: const TextStyle(fontSize: 8, color: Colors.white, fontWeight: FontWeight.w800)),
+            left: 6,
+            top: 2,
+            width: 14,
+            height: 10,
+            child: Center(
+              child: Text('${l.index}',
+                  style: const TextStyle(fontSize: 8, height: 1, color: Colors.white, fontWeight: FontWeight.w800)),
+            ),
           ),
         ]),
       ));
@@ -610,7 +615,19 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
             onLongPress: (_, ll) => _onLongPress(ll),
           ),
           children: [
-            sat
+            if (_esri)
+              TileLayer(
+                // Esri static basemap tiles (licensed, Play build): 512 px tiles
+                urlTemplate: '$_esriBase/${sat ? 'arcgis/imagery' : dark ? 'arcgis/navigation-night' : 'arcgis/outdoor'}'
+                    '/static/tile/{z}/{y}/{x}?token=$_arcgisKey',
+                userAgentPackageName: 'app.runkee',
+                tileSize: 512,
+                zoomOffset: -1,
+                maxNativeZoom: 19,
+                panBuffer: 1,
+                tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
+              )
+            else sat
                 ? TileLayer(
                     urlTemplate:
                         'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
@@ -667,14 +684,16 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                       width: 18,
                       height: 18,
                       child: Transform.rotate(
-                          angle: (_course(seg.first, seg[math.min(4, seg.length - 1)]) - 90) * math.pi / 180,
-                          child: const CustomPaint(painter: _EndMark(start: true)))),
+                          angle: _course(seg.first, seg[math.min(4, seg.length - 1)]) * math.pi / 180,
+                          child: const CustomPaint(painter: _EndMark()))),
                 if (seg.length > 1)
                   Marker(
                       point: seg.last,
-                      width: 14,
-                      height: 14,
-                      child: const CustomPaint(painter: _EndMark(start: false))),
+                      width: 18,
+                      height: 18,
+                      child: Transform.rotate(
+                          angle: _course(seg[math.max(0, seg.length - 5)], seg.last) * math.pi / 180,
+                          child: const CustomPaint(painter: _EndMark()))),
                 if (cur != null)
                   Marker(point: cur, width: 50, height: 50, child: _runner()),
                 if (cur != null && widget.bubble)
@@ -740,6 +759,9 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           ),
         ),
         Positioned(left: 6, bottom: 16, child: _wind()),
+        if (_esri)
+          _esriCredit(sat)
+        else
         Positioned(
           right: 4,
           bottom: 2,
@@ -901,6 +923,29 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     return n[(((deg % 360) + 22.5) ~/ 45) % 8];
   }
 
+  static const _arcgisKey = String.fromEnvironment('ARCGIS_KEY');
+  static const _esriBase =
+      'https://static-map-tiles-api.arcgis.com/arcgis/rest/services/static-basemap-tiles-service/v1';
+
+  /// Licensed Esri maps in the Play build (needs the key); Lab keeps OSM.
+  static const bool _esri = !isLab && _arcgisKey != '';
+
+  /// Attribution the Esri licence asks for.
+  Widget _esriCredit(bool sat) => Positioned(
+        right: 4,
+        bottom: 2,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+          decoration: BoxDecoration(color: _veil, borderRadius: BorderRadius.circular(4)),
+          child: Text(
+            sat
+                ? 'Powered by Esri · Esri, Maxar, Earthstar Geographics'
+                : 'Powered by Esri · Esri, TomTom, Garmin, © OpenStreetMap',
+            style: TextStyle(fontSize: 9, color: widget.dark ? Colors.white70 : Colors.black87),
+          ),
+        ),
+      );
+
   /// Compass course from [a] to [b], degrees from north.
   static double _course(LatLng a, LatLng b) {
     final dy = b.latitude - a.latitude;
@@ -941,37 +986,27 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
 
 enum RunnerMode { run, walk, warmup, cooldown, rest, lounge }
 
-/// Start ▶ / finish ■ of the selected stretch, in the stretch colour.
+/// End of the selected stretch: a short tick across the track (the box is
+/// turned to the track's course, so the tick lies east-west before turning).
 class _EndMark extends CustomPainter {
-  final bool start;
-  const _EndMark({required this.start});
+  const _EndMark();
 
   @override
   void paint(Canvas c, Size sz) {
     final ctr = sz.center(Offset.zero);
-    final fill = Paint()..color = const Color(0xFFE53935);
-    final edge = Paint()
+    final a = ctr.translate(-6, 0), b = ctr.translate(6, 0);
+    c.drawLine(a, b, Paint()
       ..color = Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5
-      ..strokeJoin = StrokeJoin.round;
-    if (start) {
-      final p = ui.Path()
-        ..moveTo(ctr.dx - 4, ctr.dy - 6)
-        ..lineTo(ctr.dx + 6, ctr.dy)
-        ..lineTo(ctr.dx - 4, ctr.dy + 6)
-        ..close();
-      c.drawPath(p, fill);
-      c.drawPath(p, edge);
-    } else {
-      final r = RRect.fromRectAndRadius(Rect.fromCenter(center: ctr, width: 10, height: 10), const Radius.circular(2));
-      c.drawRRect(r, fill);
-      c.drawRRect(r, edge);
-    }
+      ..strokeWidth = 5
+      ..strokeCap = StrokeCap.round);
+    c.drawLine(a, b, Paint()
+      ..color = const Color(0xFFE53935)
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round);
   }
 
   @override
-  bool shouldRepaint(covariant _EndMark old) => old.start != start;
+  bool shouldRepaint(covariant _EndMark old) => false;
 }
 
 /// Straight red lap flag on a pole; the lap number sits on the cloth.
@@ -1125,8 +1160,8 @@ class _RunnerMarkerState extends State<RunnerMarker> {
           transform: Matrix4.diagonal3Values(directional && west ? -1 : 1, 1, 1),
           child: switch (widget.mode) {
             // same height as the running icon
-            RunnerMode.rest => const CustomPaint(size: Size(19, 19), painter: _FigurePainter(_Fig.hips)),
-            RunnerMode.lounge => const CustomPaint(size: Size(19, 19), painter: _FigurePainter(_Fig.lounge)),
+            RunnerMode.rest => const CustomPaint(size: Size(15, 15), painter: _FigurePainter(_Fig.hips)),
+            RunnerMode.lounge => const CustomPaint(size: Size(15, 15), painter: _FigurePainter(_Fig.lounge)),
             _ => _pose(Icon(icon, size: 19, color: Colors.black87), directional),
           },
         ),

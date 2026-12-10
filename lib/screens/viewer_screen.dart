@@ -60,7 +60,21 @@ class ViewerScreen extends StatefulWidget {
   State<ViewerScreen> createState() => _ViewerScreenState();
 }
 
-class _ViewerScreenState extends State<ViewerScreen> {
+class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver {
+  DateTime _lastUpdateCheck = DateTime.now();
+
+  /// Runkee Lab: look for a newer version also when coming back to the app
+  /// (Android keeps it in memory), at most every 30 minutes.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!isLab || state != AppLifecycleState.resumed) return;
+    if (DateTime.now().difference(_lastUpdateCheck).inMinutes < 30) return;
+    _lastUpdateCheck = DateTime.now();
+    Updater.check().then((u) {
+      if (u != null && mounted) showUpdateBanner(context, u);
+    });
+  }
+
   static const _channel = MethodChannel('runkee/open');
 
   final _chartKey = GlobalKey<WorkoutChartState>();
@@ -103,6 +117,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   void initState() {
     super.initState();
     _loadSettings();
+    WidgetsBinding.instance.addObserver(this);
     _viewport.addListener(_onViewport);
     // look for a newer version a moment after start
     if (isLab) Future.delayed(const Duration(seconds: 3), () async {
@@ -125,6 +140,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _playTimer?.cancel();
     _viewport.dispose();
     super.dispose();

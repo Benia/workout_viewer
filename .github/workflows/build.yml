@@ -58,9 +58,14 @@ jobs:
       - name: Build Runkee for Google Play (AAB)
         env:
           RUNKEE_KEY_PASSWORD: ${{ secrets.RUNKEE_KEY_PASSWORD }}
+          ARCGIS_API_KEY: ${{ secrets.ARCGIS_API_KEY }}
         run: |
-          flutter build appbundle --release --flavor play --dart-define=FLAVOR=play
+          [ -n "$ARCGIS_API_KEY" ] && echo "Esri maps: key present" || echo "Esri maps: NO key (OSM fallback)"
+          flutter build appbundle --release --flavor play --dart-define=FLAVOR=play --dart-define=ARCGIS_KEY="$ARCGIS_API_KEY"
           cp build/app/outputs/bundle/playRelease/app-play-release.aab "$AAB"
+          # installable copy of the Play build, for testing on the phone
+          flutter build apk --release --flavor play --dart-define=FLAVOR=play --dart-define=ARCGIS_KEY="$ARCGIS_API_KEY" --target-platform android-arm64
+          cp build/app/outputs/flutter-apk/app-play-release.apk "runkee-play-test-${VNAME}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -71,6 +76,11 @@ jobs:
         with:
           name: runkee-play-aab
           path: ${{ env.AAB }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runkee-play-test-apk
+          path: runkee-play-test-*.apk
 
       # Lab release, read by the in-app update check. Goes to the public
       # Benia/runkee-releases repo when RELEASES_TOKEN is set (the code repo can
