@@ -156,6 +156,10 @@ class FitParser {
       startTime: points.first.timestamp,
       points: points,
       laps: laps,
+      watchZones: names['216:6']?.split(',').map((e) => int.tryParse(e) ?? 0).where((v) => v > 0).toList() ?? const [],
+      watchMax: extra[216]?[11]?.toInt(),
+      watchRest: extra[216]?[12]?.toInt(),
+      watchLthr: extra[216]?[13]?.toInt(),
       weatherObs: [
         for (final w in wxMsgs)
           if (w[253] != null && w[1] != null)
@@ -191,6 +195,8 @@ class FitParser {
       laps.add(vals);
     } else if (global == 18 || global == 140) {
       (extra[global] ??= {}).addAll(vals);
+    } else if (global == 216) {
+      extra[216] ??= vals; // first time_in_zone: max HR, rest HR, threshold HR
     } else if (global == 128) {
       // weather_conditions: written when the watch is connected to the phone
       if (ts != null && vals[253] == null) vals[253] = ts;
@@ -235,6 +241,15 @@ class FitParser {
       }
       final bt = f.baseType & 0x1F;
       final bs = bt < _baseSize.length ? _baseSize[bt] : 1;
+      // time_in_zone: the watch's HR zone bounds (an array)
+      if (def.global == 216 && f.num == 6 && !names.containsKey('216:6') && p + f.size <= bd.lengthInBytes) {
+        final vals = <num>[];
+        for (var q = 0; q + bs <= f.size; q += bs) {
+          final v = _readValue(bd, p + q, bt, def.endian);
+          if (v != null) vals.add(v);
+        }
+        if (vals.length >= 4) names['216:6'] = vals.join(',');
+      }
       if (f.size >= bs && bt != 7 && bt != 13 && p + bs <= bd.lengthInBytes) {
         final v = _readValue(bd, p, bt, def.endian);
         if (v != null) out[f.num] = v;

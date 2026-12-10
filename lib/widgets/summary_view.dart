@@ -155,7 +155,7 @@ class SummaryView extends StatelessWidget {
   }
 
   /// Five-colour bar with the minutes in each zone.
-  Widget _zonesBar(List<double> sec) {
+  Widget _zonesBar(List<double> sec, {bool pace = false}) {
     final tot = sec.fold(0.0, (a, x) => a + x);
     if (tot <= 0) return const SizedBox.shrink();
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -165,14 +165,17 @@ class SummaryView extends StatelessWidget {
         child: SizedBox(
           height: 14,
           child: Row(children: [
-            for (var z = 0; z < 5; z++)
-              if (sec[z] > 0) Expanded(flex: (sec[z] * 10).round().clamp(1, 1 << 30), child: Container(color: pal.pillZones[z])),
+            for (var z = 0; z < sec.length; z++)
+              if (sec[z] > 0)
+                Expanded(
+                    flex: (sec[z] * 10).round().clamp(1, 1 << 30),
+                    child: Container(color: zoneColorOf(pal.pillZones, z, sec.length))),
           ]),
         ),
       ),
       const SizedBox(height: 6),
       Row(children: [
-        for (var z = 0; z < 5; z++)
+        for (var z = 0; z < sec.length; z++)
           Expanded(
             child: Column(children: [
               Text('Z${z + 1}', style: TextStyle(color: pal.muted, fontSize: 11.5)),
@@ -291,7 +294,19 @@ class SummaryView extends StatelessWidget {
         pal: pal,
         icon: Icons.donut_large,
         title: tr('Время в зонах', 'Time in zones'),
-        children: [_zonesBar(w.zoneSec)],
+        children: [
+          Text(
+              zones.source == 'watch'
+                  ? tr('Пульс · зоны из часов', 'Heart rate · zones from the watch')
+                  : tr('Пульс · мои зоны', 'Heart rate · my zones'),
+              style: TextStyle(color: pal.muted, fontSize: 12.5)),
+          _zonesBar(w.zoneSec),
+          if (w.paceZoneSec.fold(0.0, (a, x) => a + x) > 0) ...[
+            const SizedBox(height: 10),
+            Text(tr('Темп · от порога', 'Pace · from threshold'), style: TextStyle(color: pal.muted, fontSize: 12.5)),
+            _zonesBar(w.paceZoneSec, pace: true),
+          ],
+        ],
       ),
       SummaryCard(
         pal: pal,

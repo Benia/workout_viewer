@@ -77,11 +77,20 @@ class WorkoutData {
   final Map<String, double> garmin;
   final List<WeatherObs> weatherObs;
 
+  /// HR zones the watch wrote (Garmin time_in_zone): zone bounds, max, rest
+  /// and threshold HR. Empty / null when the file has none.
+  final List<int> watchZones;
+  final int? watchMax, watchRest, watchLthr;
+
   const WorkoutData({
     required this.sourceName,
     this.name,
     this.garmin = const {},
     this.weatherObs = const [],
+    this.watchZones = const [],
+    this.watchMax,
+    this.watchRest,
+    this.watchLthr,
     required this.points,
     this.startTime,
     this.laps = const [],

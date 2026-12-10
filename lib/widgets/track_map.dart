@@ -231,10 +231,9 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     final hr = s.hr[i];
     var zone = 0;
     if (!hr.isNaN) {
-      final b = widget.zones.bands;
-      for (var k = 0; k < b.length; k++) {
-        if (hr >= b[k].low) zone = k;
-      }
+      // spread the user's 3..7 zones over the five ramp colours
+      final n = widget.zones.count;
+      zone = (widget.zones.zoneOf(hr) * (_ramp.length - 1) / math.max(1, n - 1)).round();
     }
 
     // after dusk / before dawn: a head torch
@@ -893,20 +892,19 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       };
     }
     // HR: zone middles sit on the five ramp colours, smooth in between
-    final z = widget.zones;
+    final up = widget.zones.uppers;
     final mids = [
-      z.z1Max - 8.0,
-      (z.z1Max + z.z2Max) / 2,
-      (z.z2Max + z.z3Max) / 2,
-      (z.z3Max + z.z4Max) / 2,
-      z.z4Max + 8.0,
+      up.first - 8.0,
+      for (var k = 1; k < up.length; k++) (up[k - 1] + up[k]) / 2,
+      up.last + 8.0,
     ];
     return (i) {
       final v = s.hr[i];
       if (v.isNaN) return null;
       if (v <= mids.first) return 0;
-      for (var k = 0; k < 4; k++) {
-        if (v <= mids[k + 1]) return (k + (v - mids[k]) / (mids[k + 1] - mids[k])) / 4;
+      final m = mids.length - 1;
+      for (var k = 0; k < m; k++) {
+        if (v <= mids[k + 1]) return (k + (v - mids[k]) / (mids[k + 1] - mids[k])) / m;
       }
       return 1;
     };
@@ -918,7 +916,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   /// Coloured track, rebuilt only when the workout, mode or zones change
   /// (not on every runner step: that made the chart lag).
   List<Polyline> _colored() {
-    final key = Object.hash(widget.series, widget.colorMode, widget.zones.bands.map((b) => b.low).join(','));
+    final key = Object.hash(widget.series, widget.colorMode, widget.zones.uppers.join(','));
     if (key == _coloredKey && _coloredCache != null) return _coloredCache!;
     _coloredKey = key;
     return _coloredCache = _buildColored();
@@ -1554,7 +1552,7 @@ class _StridePainter extends CustomPainter {
     c.translate(0, -bob * math.sin(phase).abs());
     final p = Paint()
       ..color = Colors.black87
-      ..strokeWidth = 3.2
+      ..strokeWidth = 4.8
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.stroke;
@@ -1571,14 +1569,14 @@ class _StridePainter extends CustomPainter {
       final (kn, ft) = limb(hip, th, 9, th - knee, 9);
       c.drawLine(hip, kn, p);
       c.drawLine(kn, ft, p);
-      final ua = walk ? -0.14 - 0.26 * math.sin(q) : -0.34 - 0.32 * math.sin(q);
-      final el = walk ? 0.45 : 1.65;
+      final ua = walk ? -0.26 - 0.26 * math.sin(q) : -0.48 - 0.32 * math.sin(q);
+      final el = walk ? 0.5 : 1.75;
       final (eb, hd) = limb(sh, ua, 6.5, ua + el, 5);
       c.drawLine(sh, eb, p);
       c.drawLine(eb, hd, p);
     }
     c.drawLine(hip, sh, p);
-    c.drawCircle(Offset(sh.dx + math.sin(lean) * 5.5, sh.dy - 5.5), 3.6, Paint()..color = Colors.black87);
+    c.drawCircle(Offset(sh.dx + math.sin(lean) * 5.8, sh.dy - 5.8), 4.3, Paint()..color = Colors.black87);
     c.restore();
   }
 

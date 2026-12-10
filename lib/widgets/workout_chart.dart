@@ -985,7 +985,7 @@ class _ChartPainter extends CustomPainter {
       final bot = yHr(math.max(z.low.toDouble(), hrLo));
       if (bot <= top) continue;
       c.drawRect(Rect.fromLTRB(plot.left, top, plot.right, bot),
-          Paint()..color = pal.zones[math.min(k, pal.zones.length - 1)]);
+          Paint()..color = zoneColorOf(pal.zones, k, zones.bands.length));
     }
     final line = Paint()
       ..color = pal.zoneLine

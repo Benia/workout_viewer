@@ -6,12 +6,13 @@ import 'series_processor.dart';
 /// Figures for the summary, from the working laps only (no stops, no walking
 /// home): time in zones, stride length, efficiency per lap, heart-rate drift.
 class WorkStats {
-  final List<double> zoneSec; // 5 zones
+  final List<double> zoneSec; // one per HR zone
+  final List<double> paceZoneSec; // one per pace zone (running only)
   final double? strideM; // average step length while running
   final List<(int, double)> lapEff; // lap number, metres per heart beat
   final double? driftPct; // how much speed per beat fell in the 2nd half
 
-  const WorkStats(this.zoneSec, this.strideM, this.lapEff, this.driftPct);
+  const WorkStats(this.zoneSec, this.strideM, this.lapEff, this.driftPct, [this.paceZoneSec = const []]);
 
   static WorkStats of(ProcessedSeries s, Set<int> excluded, HrZones zones) {
     final b = zones.bands;
@@ -22,7 +23,8 @@ class WorkStats {
       return true;
     }
 
-    final zoneSec = List<double>.filled(5, 0);
+    final zoneSec = List<double>.filled(zones.count, 0);
+    final paceZoneSec = List<double>.filled(zones.paceCount, 0);
     var strideSum = 0.0, strideT = 0.0;
     // running samples for the drift: time, grade-adjusted speed, hr
     final runT = <double>[], runV = <double>[], runH = <double>[], runDt = <double>[];
@@ -30,15 +32,10 @@ class WorkStats {
       final dt = s.t[i] - s.t[i - 1];
       if (dt <= 0 || dt > 30 || !working(s.t[i])) continue;
       final h = s.hr[i];
-      if (!h.isNaN && b.length >= 5) {
-        var z = 0;
-        for (var k = 1; k < 5; k++) {
-          if (h >= b[k].low) z = k;
-        }
-        zoneSec[z] += dt;
-      }
+      if (!h.isNaN && b.isNotEmpty) zoneSec[zones.zoneOf(h)] += dt;
       final p = s.paceMin[i];
       if (!p.isFinite || p <= 0 || p >= 10) continue; // running only
+      paceZoneSec[zones.paceZoneOf(p)] += dt;
       final v = 1000 / (p * 60); // m/s
       final c = s.cad[i];
       if (!c.isNaN && c > 100) {
@@ -87,6 +84,6 @@ class WorkStats {
     }
 
     return WorkStats(zoneSec, strideT > 60 ? strideSum / strideT : null, lapEff,
-        drift == null ? null : math.max(-50.0, math.min(50.0, drift)));
+        drift == null ? null : math.max(-50.0, math.min(50.0, drift)), paceZoneSec);
   }
 }

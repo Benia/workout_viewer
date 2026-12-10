@@ -55,11 +55,22 @@ class _LapsTableState extends State<LapsTable> {
 
   Color _zoneColor(double? hr) {
     if (hr == null) return Colors.transparent;
-    final b = widget.zones.bands;
-    for (var k = 0; k < b.length; k++) {
-      if (hr >= b[k].low && hr < b[k].high) return pal.pillZones[k];
-    }
-    return pal.pillZones.last;
+    final z = widget.zones;
+    return zoneColorOf(pal.pillZones, z.zoneOf(hr), z.count);
+  }
+
+  /// Pace with its pace-zone colour behind it.
+  Widget _pacePill(double? pace, TextStyle st) {
+    if (pace == null || !pace.isFinite) return Text('–', style: st);
+    final z = widget.zones;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: zoneColorOf(pal.pillZones, z.paceZoneOf(pace), z.paceCount),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(fmtPace(pace), style: st.copyWith(color: pal.pillText, fontWeight: FontWeight.w700)),
+    );
   }
 
   Widget _cell(int col, Widget child, {Alignment align = Alignment.centerRight}) => Expanded(
@@ -225,10 +236,7 @@ class _LapsTableState extends State<LapsTable> {
                   _cell(1, Text('${l.index}', style: hs), align: Alignment.centerLeft),
                   _cell(2, Text(_km(l.distanceM), style: cs)),
                   _cell(3, Text(fmtHms(l.timeSec), style: cs)),
-                  _cell(
-                      4,
-                      Text(l.pace == null ? '–' : fmtPace(l.pace!),
-                          style: cs.copyWith(color: pal.pace, fontWeight: FontWeight.w600))),
+                  _cell(4, _pacePill(l.pace, cs)),
                   _cell(5, _pill(l.avgHr, cs)),
                   _cell(6, _pill(l.maxHr, cs)),
                   _cell(7,

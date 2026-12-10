@@ -83,7 +83,17 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
 
   WorkoutData? _data;
   ProcessedSeries? _series;
-  HrZones _zones = const HrZones();
+  HrZones _zones = const HrZones(); // from the settings
+
+  /// Zones in use for this workout: the watch's own (from the FIT) when the
+  /// file has them and the setting allows it, otherwise the settings.
+  HrZones get _zonesNow {
+    final d = _data;
+    if (d != null && _zones.useWatch && d.watchZones.length >= 4) {
+      return _zones.fromWatch(d.watchZones, max: d.watchMax, lthr: d.watchLthr, rest: d.watchRest);
+    }
+    return _zones;
+  }
   bool _showCadence = false;
   bool _satellite = true;
   bool _mapOpen = false;
@@ -340,8 +350,12 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
 
   /// Workout type from the time the working laps spent in the HR zones.
   String _kindOf(ProcessedSeries s) {
-    final b = _zones.bands;
-    if (b.length < 5) return tr('Тренировка', 'Workout');
+    // the type is judged on five zones from the threshold HR, whatever the
+    // user's own zone scheme looks like
+    final f = _zonesNow.friel5;
+    final b = [
+      for (var k = 0; k < 5; k++) ZoneBand(k == 0 ? 0 : f[k - 1].round(), k < 4 ? f[k].round() : 240, Colors.transparent, ''),
+    ];
     bool working(double t) {
       for (final l in s.laps) {
         if (t >= l.startSec && t < l.endSec) return !_excluded.contains(l.index);
@@ -537,7 +551,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   Future<void> _editZones() async {
     final r = await Navigator.push<HrZones>(
       context,
-      MaterialPageRoute(builder: (_) => ZonesScreen(initial: _zones)),
+      MaterialPageRoute(builder: (_) => ZonesScreen(initial: _zones, workout: _data)),
     );
     if (r != null) setState(() => _zones = r);
   }
@@ -727,7 +741,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
       StatefulBuilder(
         builder: (ctx, setSheet) => LapsTable(
           series: s,
-          zones: _zones,
+          zones: _zonesNow,
           pal: _pal,
           selected: _selLap,
           excluded: _excluded,
@@ -762,7 +776,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
           },
         ),
       ),
-              SummaryView(data: _data!, series: s, pal: _pal, excluded: _excluded, zones: _zones),
+              SummaryView(data: _data!, series: s, pal: _pal, excluded: _excluded, zones: _zonesNow),
             ]),
           ),
         ]),
@@ -1196,7 +1210,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     final chart = WorkoutChart(
       key: _chartKey,
       series: s,
-      zones: _zones,
+      zones: _zonesNow,
       showCadence: _showCadence && (_data?.hasCadence ?? false),
       cursorT: _cursorT,
       onTapTime: _onTapTime,
@@ -1248,7 +1262,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
             follow: true,
             dark: pal.dark,
             colorMode: _trackColor,
-            zones: _zones,
+            zones: _zonesNow,
             onColorMode: (m) {
               setState(() => _trackColor = m);
               SettingsStore.saveTrackColor(m);
