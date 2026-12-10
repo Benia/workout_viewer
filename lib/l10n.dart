@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'l10n_more.dart';
+
 /// Interface language: 'ru', 'en', 'de' or 'ro'.
 class Lang {
   static final code = ValueNotifier<String>('ru');
@@ -10,14 +12,23 @@ class Lang {
   static String fromSystem(String phoneLang) =>
       names.containsKey(phoneLang) ? phoneLang : 'en';
 
-  /// Decimal comma for Russian and German.
-  static String num(String s) => code.value == 'en' ? s : s.replaceAll('.', ',');
+  /// Decimal point for English and Japanese, comma elsewhere.
+  static bool get point => code.value == 'en' || code.value == 'ja';
+  static String num(String s) => point ? s : s.replaceAll('.', ',');
 
   static const names = {
     'ru': 'Русский',
     'en': 'English',
     'de': 'Deutsch',
     'ro': 'Română',
+    'es': 'Español',
+    'fr': 'Français',
+    'it': 'Italiano',
+    'pl': 'Polski',
+    'pt': 'Português (Brasil)',
+    'ja': '日本語',
+    'uk': 'Українська',
+    'nl': 'Nederlands',
   };
 }
 
@@ -31,6 +42,22 @@ String tr(String ru, String en) {
       return _de[en] ?? en;
     case 'ro':
       return _ro[en] ?? en;
+    case 'es':
+      return trEs[en] ?? en;
+    case 'fr':
+      return trFr[en] ?? en;
+    case 'it':
+      return trIt[en] ?? en;
+    case 'pl':
+      return trPl[en] ?? en;
+    case 'pt':
+      return trPt[en] ?? en;
+    case 'ja':
+      return trJa[en] ?? en;
+    case 'uk':
+      return trUk[en] ?? en;
+    case 'nl':
+      return trNl[en] ?? en;
     default:
       return ru;
   }

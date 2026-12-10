@@ -966,7 +966,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
             child: const Icon(Icons.arrow_upward, size: 15, color: Color(0xFFE53935)),
           ),
         ]),
-        Text('${_compass(from)} ${sp.toStringAsFixed(sp < 10 ? 1 : 0).replaceAll('.', Lang.code.value == 'en' ? '.' : ',')} ${tr('м/с', 'm/s')}',
+        Text('${_compass(from)} ${sp.toStringAsFixed(sp < 10 ? 1 : 0).replaceAll('.', Lang.point ? '.' : ',')} ${tr('м/с', 'm/s')}',
             style: st),
       ]),
     );
@@ -979,6 +979,14 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       'en': ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'],
       'de': ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'],
       'ro': ['N', 'NE', 'E', 'SE', 'S', 'SV', 'V', 'NV'],
+      'es': ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'],
+      'fr': ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'],
+      'it': ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'],
+      'pl': ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'],
+      'pt': ['N', 'NE', 'L', 'SE', 'S', 'SO', 'O', 'NO'],
+      'ja': ['北', '北東', '東', '南東', '南', '南西', '西', '北西'],
+      'uk': ['Пн', 'ПнС', 'С', 'ПдС', 'Пд', 'ПдЗ', 'З', 'ПнЗ'],
+      'nl': ['N', 'NO', 'O', 'ZO', 'Z', 'ZW', 'W', 'NW'],
     };
     final n = names[Lang.code.value] ?? names['en']!;
     return n[(((deg % 360) + 22.5) ~/ 45) % 8];

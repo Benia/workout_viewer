@@ -798,12 +798,28 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     'en': ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
     'de': ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'],
     'ro': ['Lu', 'Ma', 'Mi', 'Jo', 'Vi', 'Sâ', 'Du'],
+    'es': ['lu', 'ma', 'mi', 'ju', 'vi', 'sá', 'do'],
+    'fr': ['lun', 'mar', 'mer', 'jeu', 'ven', 'sam', 'dim'],
+    'it': ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'],
+    'pl': ['pn', 'wt', 'śr', 'cz', 'pt', 'sb', 'nd'],
+    'pt': ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'],
+    'ja': ['月', '火', '水', '木', '金', '土', '日'],
+    'uk': ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'],
+    'nl': ['ma', 'di', 'wo', 'do', 'vr', 'za', 'zo'],
   };
   static const _mon = {
     'ru': ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'],
     'en': ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
     'de': ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'],
     'ro': ['ian', 'feb', 'mar', 'apr', 'mai', 'iun', 'iul', 'aug', 'sep', 'oct', 'noi', 'dec'],
+    'es': ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'],
+    'fr': ['janv', 'févr', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc'],
+    'it': ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'],
+    'pl': ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'],
+    'pt': ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'],
+    'ja': ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'],
+    'uk': ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'],
+    'nl': ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'],
   };
 
   /// "Вт 08 дек 2026 15:36-17:31" in the interface language.
