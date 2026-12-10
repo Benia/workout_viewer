@@ -145,27 +145,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
   // ---- backup ----------------------------------------------------------------
 
   Future<void> _backup() async {
-    if (FolderStore.uri == null) {
-      setState(() => _backupMsg = tr('Сначала выбери папку для тренировок.', 'Choose a workouts folder first.'));
-      return;
+    if (FolderStore.backupUri == null) {
+      if (!await FolderStore.pickRoot()) return;
+      if (mounted) setState(() {});
     }
     final json = await SettingsStore.exportJson();
     final tmp = File('${(await getTemporaryDirectory()).path}/${SettingsStore.backupName}');
     await tmp.writeAsString(json);
-    final ok = await FolderStore.save(tmp.path, SettingsStore.backupName, overwrite: true);
+    final ok = await FolderStore.save(tmp.path, SettingsStore.backupName, overwrite: true, dir: FolderStore.backupUri);
     if (mounted) {
       setState(() => _backupMsg = ok
-          ? '${tr('Сохранено в папку', 'Saved to the folder')}: ${SettingsStore.backupName}'
+          ? '${tr('Сохранено в папку', 'Saved to the folder')} ${FolderStore.backupName}: ${SettingsStore.backupName}'
           : tr('Не удалось сохранить.', 'Could not save.'));
     }
   }
 
   Future<void> _restore() async {
-    if (FolderStore.uri == null) {
-      setState(() => _backupMsg = tr('Сначала выбери папку для тренировок.', 'Choose a workouts folder first.'));
-      return;
+    if (FolderStore.backupUri == null) {
+      if (!await FolderStore.pickRoot()) return;
+      if (mounted) setState(() {});
     }
-    final f = await FolderStore.find(SettingsStore.backupName);
+    final f = await FolderStore.find(SettingsStore.backupName, dir: FolderStore.backupUri);
     if (f == null) {
       setState(() => _backupMsg = tr('В папке нет резервной копии.', 'No backup in the folder.'));
       return;
@@ -243,6 +243,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             if (!mounted) return;
             await Navigator.push(context, MaterialPageRoute(builder: (_) => ZonesScreen(initial: z)));
           }),
+          _row(Icons.folder_outlined, tr('Папка Runkee', 'Runkee folder'),
+              value: FolderStore.rootName ?? tr('Не выбрана', 'Not selected'), onTap: () async {
+            await FolderStore.pickRoot();
+            if (mounted) setState(() {});
+          }),
+          _note(tr('Внутри неё приложение создаёт папки files (тренировки) и keys (настройки).',
+              'The app makes the folders files (workouts) and keys (settings) inside it.')),
           _row(Icons.folder_special_outlined, tr('Папка для тренировок', 'Workouts folder'),
               value: FolderStore.name ?? tr('Не выбрана', 'Not selected'), onTap: () async {
             await FolderStore.pick();
@@ -257,7 +264,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               'FIT files from other apps are saved here; all files in it are listed in the app.')),
         ]),
         SummaryCard(pal: pal, icon: Icons.backup_outlined, title: tr('Резервная копия', 'Backup'), children: [
-          _row(Icons.save_alt, tr('Сохранить настройки в папку', 'Save settings to the folder'), onTap: _backup),
+          _row(Icons.save_alt, tr('Сохранить настройки в папку', 'Save settings to the folder'),
+              value: FolderStore.backupName, onTap: _backup),
           _row(Icons.restore, tr('Восстановить из папки', 'Restore from the folder'), onTap: _restore),
           _note(isLab
               ? tr('Зоны, тема, язык, рабочие круги и остальные настройки. Пароль и ключи Garmin не сохраняются.',

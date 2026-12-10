@@ -15,15 +15,54 @@ class FolderFile {
 /// Files opened from Garmin or from other apps are also saved there.
 class FolderStore {
   static const _ch = MethodChannel('runkee/folder');
-  static const exts = ['.fit', '.gpx', '.csv', '.zip'];
+  static const exts = ['.fit', '.gpx', '.tcx', '.csv', '.zip', '.gz'];
 
   static String? uri;
   static String? name;
+
+  /// Runkee folder: holds "files" (workouts, = [uri]) and "keys" (settings
+  /// backup); both are created when missing.
+  static String? rootUri, rootName, keysUri;
 
   static Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     uri = p.getString('folder_uri');
     name = p.getString('folder_name');
+    rootUri = p.getString('root_uri');
+    rootName = p.getString('root_name');
+    keysUri = p.getString('keys_uri');
+  }
+
+  /// Picks the Runkee folder and makes files/ and keys/ inside it.
+  static Future<bool> pickRoot() async {
+    final u = await _ch.invokeMethod<String>('pick');
+    if (u == null) return false;
+    String? n;
+    try {
+      n = await _ch.invokeMethod<String>('name', {'uri': u});
+    } catch (_) {}
+    final files = await _ch.invokeMethod<String>('subdir', {'tree': u, 'name': 'files'});
+    final keys = await _ch.invokeMethod<String>('subdir', {'tree': u, 'name': 'keys'});
+    if (files == null || keys == null) return false;
+    rootUri = u;
+    rootName = n ?? u;
+    keysUri = keys;
+    uri = files;
+    name = '$rootName/files';
+    final p = await SharedPreferences.getInstance();
+    await p.setString('root_uri', u);
+    await p.setString('root_name', rootName!);
+    await p.setString('keys_uri', keys);
+    await p.setString('folder_uri', files);
+    await p.setString('folder_name', name!);
+    return true;
+  }
+
+  static Future<void> _dropRoot(SharedPreferences p) async {
+    rootUri = rootName = keysUri = null;
+    await p.remove('root_uri');
+    await p.remove('root_name');
+    await p.remove('keys_uri');
   }
 
   /// Opens the system folder picker. Returns false if cancelled.
@@ -37,6 +76,7 @@ class FolderStore {
     uri = u;
     name = n ?? u;
     final p = await SharedPreferences.getInstance();
+    await _dropRoot(p); // a workouts folder of its own replaces the Runkee folder
     await p.setString('folder_uri', u);
     await p.setString('folder_name', name!);
     return true;
@@ -48,11 +88,17 @@ class FolderStore {
     final p = await SharedPreferences.getInstance();
     await p.remove('folder_uri');
     await p.remove('folder_name');
+    await _dropRoot(p);
   }
 
+  /// Folder for the settings backup: keys/ of the Runkee folder, else the
+  /// workouts folder.
+  static String? get backupUri => keysUri ?? uri;
+  static String? get backupName => keysUri != null ? '$rootName/keys' : name;
+
   /// Workout files in the folder, newest first.
-  static Future<List<FolderFile>> list({bool all = false}) async {
-    final u = uri;
+  static Future<List<FolderFile>> list({bool all = false, String? dir}) async {
+    final u = dir ?? uri;
     if (u == null) return [];
     final raw = await _ch.invokeMethod<List<dynamic>>('list', {'uri': u}) ?? [];
     final out = <FolderFile>[];
@@ -75,8 +121,8 @@ class FolderStore {
   static Future<String?> read(FolderFile f) => _ch.invokeMethod<String>('read', {'uri': f.uri});
 
   /// Saves a local file into the folder (skipped if a file of that name exists).
-  static Future<bool> save(String localPath, String fileName, {bool overwrite = false}) async {
-    final u = uri;
+  static Future<bool> save(String localPath, String fileName, {bool overwrite = false, String? dir}) async {
+    final u = dir ?? uri;
     if (u == null) return false;
     try {
       final ok = await _ch.invokeMethod<bool>(
@@ -88,8 +134,8 @@ class FolderStore {
   }
 
   /// A file of the folder by exact name, if present.
-  static Future<FolderFile?> find(String fileName) async {
-    for (final f in await list(all: true)) {
+  static Future<FolderFile?> find(String fileName, {String? dir}) async {
+    for (final f in await list(all: true, dir: dir)) {
       if (f.name == fileName) return f;
     }
     return null;

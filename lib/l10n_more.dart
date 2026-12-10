@@ -213,6 +213,12 @@ const trEs = <String, String>{
   'Sign in to Garmin Connect first.': 'Primero inicia sesión en Garmin Connect.',
   'Sign in and download': 'Entrar y descargar',
   'Download all': 'Descargar todo',
+  'Runkee folder': 'Carpeta Runkee',
+  'The app makes the folders files (workouts) and keys (settings) inside it.': 'Dentro, la app crea las carpetas files (entrenamientos) y keys (ajustes).',
+  'Archive (ZIP)': 'Archivo (ZIP)',
+  'Choose archive': 'Elegir archivo',
+  'Archive': 'Archivo',
+  'Garmin: Garmin Connect website → Account → Data Management → Export your data; a link comes by e-mail in 1–2 days.\nStrava: website → Settings → My Account → Download or Delete Your Account → Request your archive.\nAny ZIP with FIT, GPX or TCX files works too. Everything is done on the phone.': 'Garmin: web de Garmin Connect → Cuenta → Gestión de datos → Exportar datos; el enlace llega por correo en 1–2 días.\nStrava: web → Ajustes → Mi cuenta → Descargar o eliminar tu cuenta → Solicitar archivo.\nTambién sirve cualquier ZIP con archivos FIT, GPX o TCX. Todo se hace en el teléfono.',
 };
 
 const trFr = <String, String>{
@@ -428,6 +434,12 @@ const trFr = <String, String>{
   'Sign in to Garmin Connect first.': 'Connecte-toi d’abord à Garmin Connect.',
   'Sign in and download': 'Se connecter et télécharger',
   'Download all': 'Tout télécharger',
+  'Runkee folder': 'Dossier Runkee',
+  'The app makes the folders files (workouts) and keys (settings) inside it.': 'L’app y crée les dossiers files (séances) et keys (réglages).',
+  'Archive (ZIP)': 'Archive (ZIP)',
+  'Choose archive': 'Choisir l’archive',
+  'Archive': 'Archive',
+  'Garmin: Garmin Connect website → Account → Data Management → Export your data; a link comes by e-mail in 1–2 days.\nStrava: website → Settings → My Account → Download or Delete Your Account → Request your archive.\nAny ZIP with FIT, GPX or TCX files works too. Everything is done on the phone.': 'Garmin : site Garmin Connect → Compte → Gestion des données → Exporter vos données ; le lien arrive par e-mail sous 1–2 jours.\nStrava : site → Paramètres → Mon compte → Télécharger ou supprimer votre compte → Demander votre archive.\nTout ZIP avec des fichiers FIT, GPX ou TCX convient aussi. Tout se fait sur le téléphone.',
 };
 
 const trIt = <String, String>{
@@ -643,6 +655,12 @@ const trIt = <String, String>{
   'Sign in to Garmin Connect first.': 'Prima accedi a Garmin Connect.',
   'Sign in and download': 'Accedi e scarica',
   'Download all': 'Scarica tutto',
+  'Runkee folder': 'Cartella Runkee',
+  'The app makes the folders files (workouts) and keys (settings) inside it.': 'Al suo interno l’app crea le cartelle files (allenamenti) e keys (impostazioni).',
+  'Archive (ZIP)': 'Archivio (ZIP)',
+  'Choose archive': 'Scegli archivio',
+  'Archive': 'Archivio',
+  'Garmin: Garmin Connect website → Account → Data Management → Export your data; a link comes by e-mail in 1–2 days.\nStrava: website → Settings → My Account → Download or Delete Your Account → Request your archive.\nAny ZIP with FIT, GPX or TCX files works too. Everything is done on the phone.': 'Garmin: sito Garmin Connect → Account → Gestione dati → Esporta i tuoi dati; il link arriva via e-mail in 1–2 giorni.\nStrava: sito → Impostazioni → Il mio account → Scarica o elimina l’account → Richiedi l’archivio.\nVa bene anche qualsiasi ZIP con file FIT, GPX o TCX. Tutto avviene sul telefono.',
 };
 
 const trPl = <String, String>{
@@ -858,6 +876,12 @@ const trPl = <String, String>{
   'Sign in to Garmin Connect first.': 'Najpierw zaloguj się do Garmin Connect.',
   'Sign in and download': 'Zaloguj i pobierz',
   'Download all': 'Pobierz wszystko',
+  'Runkee folder': 'Folder Runkee',
+  'The app makes the folders files (workouts) and keys (settings) inside it.': 'Aplikacja tworzy w nim foldery files (treningi) i keys (ustawienia).',
+  'Archive (ZIP)': 'Archiwum (ZIP)',
+  'Choose archive': 'Wybierz archiwum',
+  'Archive': 'Archiwum',
+  'Garmin: Garmin Connect website → Account → Data Management → Export your data; a link comes by e-mail in 1–2 days.\nStrava: website → Settings → My Account → Download or Delete Your Account → Request your archive.\nAny ZIP with FIT, GPX or TCX files works too. Everything is done on the phone.': 'Garmin: strona Garmin Connect → Konto → Zarządzanie danymi → Eksportuj dane; link przyjdzie e-mailem w 1–2 dni.\nStrava: strona → Ustawienia → Moje konto → Pobierz lub usuń konto → Poproś o archiwum.\nPasuje też każdy ZIP z plikami FIT, GPX lub TCX. Wszystko dzieje się w telefonie.',
 };
 
 const trPt = <String, String>{
@@ -1073,6 +1097,12 @@ const trPt = <String, String>{
   'Sign in to Garmin Connect first.': 'Primeiro entre no Garmin Connect.',
   'Sign in and download': 'Entrar e baixar',
   'Download all': 'Baixar tudo',
+  'Runkee folder': 'Pasta Runkee',
+  'The app makes the folders files (workouts) and keys (settings) inside it.': 'O app cria dentro dela as pastas files (treinos) e keys (configurações).',
+  'Archive (ZIP)': 'Arquivo (ZIP)',
+  'Choose archive': 'Escolher arquivo',
+  'Archive': 'Arquivo',
+  'Garmin: Garmin Connect website → Account → Data Management → Export your data; a link comes by e-mail in 1–2 days.\nStrava: website → Settings → My Account → Download or Delete Your Account → Request your archive.\nAny ZIP with FIT, GPX or TCX files works too. Everything is done on the phone.': 'Garmin: site do Garmin Connect → Conta → Gerenciamento de dados → Exportar seus dados; o link chega por e-mail em 1–2 dias.\nStrava: site → Configurações → Minha conta → Baixar ou excluir sua conta → Solicitar arquivo.\nQualquer ZIP com arquivos FIT, GPX ou TCX também serve. Tudo é feito no celular.',
 };
 
 const trJa = <String, String>{
@@ -1288,6 +1318,12 @@ const trJa = <String, String>{
   'Sign in to Garmin Connect first.': '先に Garmin Connect にサインインしてください。',
   'Sign in and download': 'サインインしてダウンロード',
   'Download all': 'すべてダウンロード',
+  'Runkee folder': 'Runkee フォルダ',
+  'The app makes the folders files (workouts) and keys (settings) inside it.': 'その中にアプリが files（ワークアウト）と keys（設定）フォルダを作ります。',
+  'Archive (ZIP)': 'アーカイブ (ZIP)',
+  'Choose archive': 'アーカイブを選択',
+  'Archive': 'アーカイブ',
+  'Garmin: Garmin Connect website → Account → Data Management → Export your data; a link comes by e-mail in 1–2 days.\nStrava: website → Settings → My Account → Download or Delete Your Account → Request your archive.\nAny ZIP with FIT, GPX or TCX files works too. Everything is done on the phone.': 'Garmin: Garmin Connect のウェブ → アカウント → データ管理 → データのエクスポート。1〜2日でメールにリンクが届きます。\nStrava: ウェブ → 設定 → マイアカウント → アカウントのダウンロードまたは削除 → アーカイブをリクエスト。\nFIT・GPX・TCX を含む ZIP なら何でも使えます。処理はすべて端末内です。',
 };
 
 const trUk = <String, String>{
@@ -1503,6 +1539,12 @@ const trUk = <String, String>{
   'Sign in to Garmin Connect first.': 'Спершу увійди в Garmin Connect.',
   'Sign in and download': 'Увійти й завантажити',
   'Download all': 'Завантажити все',
+  'Runkee folder': 'Папка Runkee',
+  'The app makes the folders files (workouts) and keys (settings) inside it.': 'Усередині застосунок створює папки files (тренування) і keys (налаштування).',
+  'Archive (ZIP)': 'Архів (ZIP)',
+  'Choose archive': 'Вибрати архів',
+  'Archive': 'Архів',
+  'Garmin: Garmin Connect website → Account → Data Management → Export your data; a link comes by e-mail in 1–2 days.\nStrava: website → Settings → My Account → Download or Delete Your Account → Request your archive.\nAny ZIP with FIT, GPX or TCX files works too. Everything is done on the phone.': 'Garmin: сайт Garmin Connect → Акаунт → Керування даними → Експорт даних; посилання прийде листом за 1–2 дні.\nStrava: сайт → Налаштування → Мій акаунт → Завантажити або видалити акаунт → Запросити архів.\nПідійде й будь-який ZIP із файлами FIT, GPX або TCX. Усе відбувається на телефоні.',
 };
 
 const trNl = <String, String>{
@@ -1718,5 +1760,11 @@ const trNl = <String, String>{
   'Sign in to Garmin Connect first.': 'Meld je eerst aan bij Garmin Connect.',
   'Sign in and download': 'Aanmelden en downloaden',
   'Download all': 'Alles downloaden',
+  'Runkee folder': 'Runkee-map',
+  'The app makes the folders files (workouts) and keys (settings) inside it.': 'De app maakt daarin de mappen files (trainingen) en keys (instellingen).',
+  'Archive (ZIP)': 'Archief (ZIP)',
+  'Choose archive': 'Archief kiezen',
+  'Archive': 'Archief',
+  'Garmin: Garmin Connect website → Account → Data Management → Export your data; a link comes by e-mail in 1–2 days.\nStrava: website → Settings → My Account → Download or Delete Your Account → Request your archive.\nAny ZIP with FIT, GPX or TCX files works too. Everything is done on the phone.': 'Garmin: Garmin Connect-website → Account → Gegevensbeheer → Je gegevens exporteren; de link komt binnen 1–2 dagen per e-mail.\nStrava: website → Instellingen → Mijn account → Je account downloaden of verwijderen → Archief aanvragen.\nElke ZIP met FIT-, GPX- of TCX-bestanden werkt ook. Alles gebeurt op de telefoon.',
 };
 

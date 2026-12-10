@@ -31,22 +31,43 @@ class _Info {
   final String? stamp;
   final String cat;
   final bool bad;
-  const _Info(this.path, {this.name, this.stamp, this.cat = 'other', this.bad = false});
+  final bool defer; // GPX/TCX without a sport: wait for Strava's activities.csv
+  const _Info(this.path, {this.name, this.stamp, this.cat = 'other', this.bad = false, this.defer = false});
 }
 
 /// Runs in a background isolate: parses the files, works out sport, start
 /// stamp and folder name; skips duplicates and other sports.
+/// Key of an archive file for Strava's activities.csv: "12345.gpx" from
+/// "a17_12345.gpx.gz" (our counter prefix and .gz removed).
+String _metaKey(String path) {
+  var n = p.basename(path).replaceFirst(RegExp(r'^a\d+_'), '').toLowerCase();
+  if (n.endsWith('.gz')) n = n.substring(0, n.length - 3);
+  return n;
+}
+
 List<_Info> _inspect(List<(String, String?)> files, Map<String, dynamic> zonesJson, String lang,
-    Set<String> cats, Set<String> known, String ext) {
+    Set<String> cats, Set<String> known, String ext,
+    {Map<String, List<String>> meta = const {}, bool canDefer = false}) {
   Lang.code.value = lang;
   final mine = HrZones.fromJson(zonesJson);
   final out = <_Info>[];
   for (final (path, title) in files) {
     try {
       final bytes = File(path).readAsBytesSync();
-      var d = WorkoutLoader.fromBytes(bytes, p.basename(path));
+      var d = WorkoutLoader.fromBytes(bytes, p.basename(path).replaceFirst(RegExp(r'^a\d+_'), ''));
       if (d.points.length < 10) {
         out.add(_Info(path, bad: true));
+        continue;
+      }
+      final m = meta[_metaKey(path)];
+      if (m != null) {
+        // Strava: type and title from activities.csv
+        d = d.withMeta(
+          sport: d.sport == null || d.sport == 0 ? WorkoutLoader.sportOf(m[0]) : null,
+          name: (d.name ?? '').isEmpty && m[1].trim().isNotEmpty ? m[1].trim() : null,
+        );
+      } else if (d.sport == null && canDefer) {
+        out.add(_Info(path, defer: true));
         continue;
       }
       final cat = WorkoutNaming.categoryOf(d.sport);
@@ -60,10 +81,15 @@ List<_Info> _inspect(List<(String, String?)> files, Map<String, dynamic> zonesJs
         continue;
       }
       if (title != null && title.trim().isNotEmpty && (d.name ?? '').isEmpty) {
-        d = d.withName(title.trim());
+        d = d.withMeta(name: title.trim());
       }
       final s = SeriesProcessor.process(d);
-      final name = WorkoutNaming.folderName('x$ext', d, s, WorkoutNaming.zonesFor(d, mine), const {});
+      var e = ext;
+      if (e.isEmpty) {
+        e = p.extension(_metaKey(path));
+        if (e.isEmpty) e = '.fit';
+      }
+      final name = WorkoutNaming.folderName('x$e', d, s, WorkoutNaming.zonesFor(d, mine), const {});
       out.add(_Info(path, name: name, stamp: stamp, cat: cat));
     } catch (_) {
       out.add(_Info(path, bad: true));
@@ -74,12 +100,65 @@ List<_Info> _inspect(List<(String, String?)> files, Map<String, dynamic> zonesJs
 
 /// Top-level so the closure sent to the isolate carries nothing else.
 Future<List<_Info>> _inspectBg(List<(String, String?)> files, Map<String, dynamic> zones, String lang,
-    Set<String> cats, Set<String> known, String ext) async {
+    Set<String> cats, Set<String> known, String ext, Map<String, List<String>> meta, bool canDefer) async {
   try {
-    return await Isolate.run(() => _inspect(files, zones, lang, cats, known, ext));
+    return await Isolate.run(
+        () => _inspect(files, zones, lang, cats, known, ext, meta: meta, canDefer: canDefer));
   } catch (_) {
-    return _inspect(files, zones, lang, cats, known, ext);
+    return _inspect(files, zones, lang, cats, known, ext, meta: meta, canDefer: canDefer);
   }
+}
+
+/// Strava's activities.csv: file name -> [type, title].
+Map<String, List<String>> _stravaCsv(String text) {
+  final rows = <List<String>>[];
+  var row = <String>[];
+  final cell = StringBuffer();
+  var q = false;
+  for (var i = 0; i < text.length; i++) {
+    final c = text[i];
+    if (q) {
+      if (c == '"') {
+        if (i + 1 < text.length && text[i + 1] == '"') {
+          cell.write('"');
+          i++;
+        } else {
+          q = false;
+        }
+      } else {
+        cell.write(c);
+      }
+    } else if (c == '"') {
+      q = true;
+    } else if (c == ',') {
+      row.add(cell.toString());
+      cell.clear();
+    } else if (c == '\n') {
+      row.add(cell.toString());
+      cell.clear();
+      rows.add(row);
+      row = <String>[];
+    } else if (c != '\r') {
+      cell.write(c);
+    }
+  }
+  if (cell.isNotEmpty || row.isNotEmpty) {
+    row.add(cell.toString());
+    rows.add(row);
+  }
+  if (rows.isEmpty) return {};
+  final h = [for (final x in rows.first) x.trim().toLowerCase()];
+  int col(String a) => h.indexOf(a);
+  final iF = col('filename'), iT = col('activity type'), iN = col('activity name');
+  if (iF < 0) return {};
+  final out = <String, List<String>>{};
+  for (final r in rows.skip(1)) {
+    if (r.length <= iF || r[iF].trim().isEmpty) continue;
+    var n = p.basename(r[iF].trim()).toLowerCase();
+    if (n.endsWith('.gz')) n = n.substring(0, n.length - 3);
+    out[n] = [iT >= 0 && iT < r.length ? r[iT] : '', iN >= 0 && iN < r.length ? r[iN] : ''];
+  }
+  return out;
 }
 
 /// Imports a Garmin data-export ZIP, or every activity of a Garmin Connect
@@ -94,6 +173,8 @@ class ArchiveImport {
   bool _cancel = false;
   late Set<String> _known;
   late Map<String, dynamic> _zones;
+  Map<String, List<String>> _meta = {};
+  final List<String> _deferred = [];
 
   ArchiveImport({required this.cats, required this.onProgress});
 
@@ -120,11 +201,17 @@ class ArchiveImport {
   /// Inspects a batch in the background and saves what is new.
   /// [filter]: sort out other sports here (the ZIP); Connect sorts by its own
   /// activity type before downloading.
-  Future<void> _take(List<(String, String?)> files, String ext, {bool filter = true}) async {
+  Future<void> _take(List<(String, String?)> files, String ext,
+      {bool filter = true, bool canDefer = false}) async {
     if (files.isEmpty) return;
     final cs = filter ? Set<String>.from(cats) : <String>{};
-    final infos = await _inspectBg(files, _zones, Lang.code.value, cs, Set<String>.from(_known), ext);
+    final infos =
+        await _inspectBg(files, _zones, Lang.code.value, cs, Set<String>.from(_known), ext, _meta, canDefer);
     for (final i in infos) {
+      if (i.defer) {
+        _deferred.add(i.path);
+        continue;
+      }
       stats.seen++;
       if (i.bad) {
         stats.failed++;
@@ -145,9 +232,10 @@ class ArchiveImport {
     onProgress(stats);
   }
 
-  /// Garmin "Export your data" ZIP: FIT files are inside nested ZIPs
-  /// (DI_CONNECT/DI-Connect-Uploaded-Files/...). Read as a stream, nothing
-  /// is unpacked to storage as a whole.
+  /// Any export ZIP: Garmin (FIT inside nested ZIPs), Strava (activities/
+  /// with .fit/.gpx/.tcx, often .gz, plus activities.csv with type and
+  /// title), Coros, Suunto, Wahoo… Read as a stream, nothing is unpacked
+  /// to storage as a whole.
   Future<void> fromZip(String uri) async {
     await keepScreenOn(true);
     try {
@@ -156,11 +244,24 @@ class ArchiveImport {
       final size = (info['size'] as num?)?.toDouble() ?? -1;
       while (!_cancel) {
         final r = Map<String, dynamic>.from(await _zip.invokeMethod('next', {'max': 12}) as Map);
-        final files = [for (final f in (r['files'] as List)) (f as String, null as String?)];
+        final files = <(String, String?)>[];
+        for (final f in (r['files'] as List).cast<String>()) {
+          if (f.toLowerCase().endsWith('activities.csv')) {
+            try {
+              _meta = _stravaCsv(await File(f).readAsString());
+              await File(f).delete();
+            } catch (_) {}
+          } else {
+            files.add((f, null));
+          }
+        }
         if (size > 0) stats.progress = ((r['read'] as num).toDouble() / size).clamp(0.0, 1.0);
-        await _take(files, '.fit');
+        // GPX/TCX without a sport wait until activities.csv is read (or the end)
+        await _take(files, '', canDefer: _meta.isEmpty);
+        if (_meta.isNotEmpty && _deferred.isNotEmpty) await _flushDeferred();
         if (r['done'] == true) break;
       }
+      await _flushDeferred();
       if (!_cancel) stats.progress = 1;
     } catch (e) {
       stats.error = '$e';
@@ -168,6 +269,12 @@ class ArchiveImport {
       try {
         await _zip.invokeMethod('close');
       } catch (_) {}
+      for (final f in _deferred) {
+        try {
+          await File(f).delete();
+        } catch (_) {}
+      }
+      _deferred.clear();
       await keepScreenOn(false);
       stats.done = true;
       onProgress(stats);
@@ -218,6 +325,15 @@ class ArchiveImport {
       await keepScreenOn(false);
       stats.done = true;
       onProgress(stats);
+    }
+  }
+
+  Future<void> _flushDeferred() async {
+    while (_deferred.isNotEmpty && !_cancel) {
+      final n = _deferred.length < 12 ? _deferred.length : 12;
+      final batch = [for (final f in _deferred.take(n)) (f, null as String?)];
+      _deferred.removeRange(0, n);
+      await _take(batch, '');
     }
   }
 

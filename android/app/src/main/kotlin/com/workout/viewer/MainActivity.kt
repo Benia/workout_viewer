@@ -97,7 +97,9 @@ class MainActivity : FlutterActivity() {
             val n = e.name.lowercase()
             if (n.endsWith(".zip")) {
                 zipStack.add(ZipInputStream(z))
-            } else if (n.endsWith(".fit")) {
+            } else if (Regex(".*\\.(fit|gpx|tcx)(\\.gz)?$").matches(n) ||
+                File(n).name == "activities.csv") {
+                // keep the original name after a counter: Strava's activities.csv refers to it
                 val f = File(dir, "a${zipSeq++}_" + File(e.name).name.replace(Regex("[^A-Za-z0-9._-]"), "_"))
                 f.outputStream().use { z.copyTo(it) }
                 out.add(f.absolutePath)
@@ -250,7 +252,7 @@ class MainActivity : FlutterActivity() {
                         DocumentFile.fromTreeUri(this, Uri.parse(call.argument<String>("uri")))?.name
                     }
                     "list" -> background(result) {
-                        val dir = DocumentFile.fromTreeUri(this, Uri.parse(call.argument<String>("uri")))
+                        val dir = dirOf(call.argument<String>("uri")!!)
                         dir?.listFiles()?.filter { it.isFile }?.map {
                             mapOf(
                                 "name" to (it.name ?: ""),
@@ -260,12 +262,19 @@ class MainActivity : FlutterActivity() {
                             )
                         } ?: emptyList<Map<String, Any>>()
                     }
+                    "subdir" -> background(result) {
+                        // child folder of the tree, created when missing; its document URI
+                        val dir = DocumentFile.fromTreeUri(this, Uri.parse(call.argument<String>("tree")))
+                            ?: return@background null
+                        val name = call.argument<String>("name")!!
+                        val f = dir.findFile(name)?.takeIf { it.isDirectory } ?: dir.createDirectory(name)
+                        if (f == null) null else call.argument<String>("tree") + "#sub=" + name
+                    }
                     "read" -> background(result) {
                         copyToCache(Uri.parse(call.argument<String>("uri")))
                     }
                     "write" -> background(result) {
-                        val dir = DocumentFile.fromTreeUri(this, Uri.parse(call.argument<String>("tree")))
-                            ?: return@background false
+                        val dir = dirOf(call.argument<String>("tree")!!) ?: return@background false
                         val name = call.argument<String>("name")!!
                         val old = dir.findFile(name)
                         if (old != null) {
@@ -283,6 +292,15 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /** A tree URI, or "<tree>#sub=<name>" for a folder inside it (created when missing). */
+    private fun dirOf(s: String): DocumentFile? {
+        val i = s.indexOf("#sub=")
+        if (i < 0) return DocumentFile.fromTreeUri(this, Uri.parse(s))
+        val root = DocumentFile.fromTreeUri(this, Uri.parse(s.substring(0, i))) ?: return null
+        val n = s.substring(i + 5)
+        return root.findFile(n)?.takeIf { it.isDirectory } ?: root.createDirectory(n)
     }
 
     private fun background(result: MethodChannel.Result, work: () -> Any?) {

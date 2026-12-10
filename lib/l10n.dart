@@ -313,6 +313,12 @@ const _de = <String, String>{
   'Sign in to Garmin Connect first.': 'Zuerst bei Garmin Connect anmelden.',
   'Sign in and download': 'Anmelden und laden',
   'Download all': 'Alles laden',
+  'Runkee folder': 'Runkee-Ordner',
+  'The app makes the folders files (workouts) and keys (settings) inside it.': 'Darin legt die App die Ordner files (Trainings) und keys (Einstellungen) an.',
+  'Archive (ZIP)': 'Archiv (ZIP)',
+  'Choose archive': 'Archiv wählen',
+  'Archive': 'Archiv',
+  'Garmin: Garmin Connect website → Account → Data Management → Export your data; a link comes by e-mail in 1–2 days.\nStrava: website → Settings → My Account → Download or Delete Your Account → Request your archive.\nAny ZIP with FIT, GPX or TCX files works too. Everything is done on the phone.': 'Garmin: Garmin Connect im Browser → Konto → Datenverwaltung → Daten exportieren; der Link kommt in 1–2 Tagen per E-Mail.\nStrava: Website → Einstellungen → Mein Konto → Konto herunterladen oder löschen → Archiv anfordern.\nAuch jede ZIP mit FIT-, GPX- oder TCX-Dateien passt. Alles passiert auf dem Telefon.',
 };
 
 const _ro = <String, String>{
@@ -564,4 +570,10 @@ const _ro = <String, String>{
   'Sign in to Garmin Connect first.': 'Mai întâi conectează-te la Garmin Connect.',
   'Sign in and download': 'Conectare și descărcare',
   'Download all': 'Descarcă tot',
+  'Runkee folder': 'Dosarul Runkee',
+  'The app makes the folders files (workouts) and keys (settings) inside it.': 'Aplicația creează în el dosarele files (antrenamente) și keys (setări).',
+  'Archive (ZIP)': 'Arhivă (ZIP)',
+  'Choose archive': 'Alege arhiva',
+  'Archive': 'Arhivă',
+  'Garmin: Garmin Connect website → Account → Data Management → Export your data; a link comes by e-mail in 1–2 days.\nStrava: website → Settings → My Account → Download or Delete Your Account → Request your archive.\nAny ZIP with FIT, GPX or TCX files works too. Everything is done on the phone.': 'Garmin: site Garmin Connect → Cont → Gestionarea datelor → Exportă datele; linkul vine pe e-mail în 1–2 zile.\nStrava: site → Setări → Contul meu → Descarcă sau șterge contul → Solicită arhiva.\nMerge și orice ZIP cu fișiere FIT, GPX sau TCX. Totul se face pe telefon.',
 };

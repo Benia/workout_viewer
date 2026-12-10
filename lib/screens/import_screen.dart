@@ -94,7 +94,7 @@ class _ImportScreenState extends State<ImportScreen> {
     setState(() {
       _job = job;
       _stats = job.stats;
-      _what = tr('Архив Garmin', 'Garmin archive');
+      _what = tr('Архив', 'Archive');
     });
     await job.fromZip(uri);
   }
@@ -223,12 +223,16 @@ class _ImportScreenState extends State<ImportScreen> {
               style: TextStyle(color: pal.muted, fontSize: 12.5)),
           const SizedBox(height: 14),
           _card(
-            tr('Архив Garmin (ZIP)', 'Garmin archive (ZIP)'),
-            tr('Garmin Connect на сайте: Аккаунт → Конфиденциальность → Экспорт данных. Через 1–2 дня придёт '
-                    'письмо со ссылкой на ZIP. Скачай его и выбери здесь. Весь разбор — на телефоне.',
-                'Garmin Connect website: Account → Data Management → Export your data. In 1–2 days an e-mail '
-                    'brings a link to a ZIP. Download it and choose it here. Everything is done on the phone.'),
-            tr('Выбрать ZIP', 'Choose ZIP'),
+            tr('Архив (ZIP)', 'Archive (ZIP)'),
+            tr('Garmin: сайт Garmin Connect → Аккаунт → Конфиденциальность → Экспорт данных, через 1–2 дня придёт '
+                    'письмо со ссылкой.\nStrava: сайт → Настройки → Моя учётная запись → Загрузить или удалить '
+                    'учётную запись → Запросить архив.\nПодойдёт и любой ZIP с файлами FIT, GPX или TCX. '
+                    'Весь разбор — на телефоне.',
+                'Garmin: Garmin Connect website → Account → Data Management → Export your data; a link comes '
+                    'by e-mail in 1–2 days.\nStrava: website → Settings → My Account → Download or Delete Your '
+                    'Account → Request your archive.\nAny ZIP with FIT, GPX or TCX files works too. '
+                    'Everything is done on the phone.'),
+            tr('Выбрать архив', 'Choose archive'),
             Icons.archive_outlined,
             busy ? null : _zip,
           ),

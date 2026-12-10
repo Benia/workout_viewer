@@ -1120,7 +1120,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
               if (v == 6) _showFolder();
               if (v == 7) _openSettings();
               if (v == 8) SettingsStore.setDark(!SettingsStore.darkMode.value);
-              if (v == 9) _openImport();
+              if (isLab && v == 9) _openImport();
             },
             itemBuilder: (_) => [
               if (isLab)
@@ -1137,7 +1137,8 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
                   child: ListTile(
                       leading: const Icon(Icons.folder_special_outlined),
                       title: Text(tr('Папка', 'Folder')))),
-              PopupMenuItem(
+              if (isLab)
+                PopupMenuItem(
                   value: 9,
                   child: ListTile(
                       leading: const Icon(Icons.archive_outlined),

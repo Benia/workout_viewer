@@ -17,9 +17,27 @@ class WorkoutLoader {
     return fromBytes(bytes, p.basename(path));
   }
 
-  static const _exts = ['.fit', '.gpx', '.csv'];
+  static const _exts = ['.fit', '.gpx', '.tcx', '.csv'];
+
+  /// FIT sport number from a sport name (GPX <type>, TCX Sport, Strava).
+  static int? sportOf(String? t) {
+    final s = (t ?? '').toLowerCase();
+    if (s.isEmpty) return null;
+    if (s.contains('run') || s.contains('бег') || s == '9') return 1;
+    if (s.contains('ride') || s.contains('bik') || s.contains('cycl') || s.contains('вел') || s == '1') return 2;
+    if (s.contains('hik')) return 17;
+    if (s.contains('walk') || s.contains('ход')) return 11;
+    if (s.contains('swim') || s.contains('пла')) return 5;
+    return 0;
+  }
 
   static WorkoutData fromBytes(Uint8List bytes, String name) {
+    if (bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) {
+      // gzip (Strava archive: .fit.gz, .gpx.gz, .tcx.gz)
+      final raw = Uint8List.fromList(GZipDecoder().decodeBytes(bytes));
+      final n = name.toLowerCase().endsWith('.gz') ? name.substring(0, name.length - 3) : name;
+      return fromBytes(raw, n);
+    }
     final ext = p.extension(name).toLowerCase();
     if (ext == '.zip' || _isZip(bytes)) {
       final arc = ZipDecoder().decodeBytes(bytes);
@@ -34,7 +52,7 @@ class WorkoutLoader {
         if (pick != null) break;
       }
       if (pick == null) {
-        throw UnsupportedError('В архиве нет FIT / GPX / CSV');
+        throw UnsupportedError('В архиве нет FIT / GPX / TCX / CSV');
       }
       final data = Uint8List.fromList(pick.content as List<int>);
       return fromBytes(data, p.basename(pick.name));
@@ -43,6 +61,7 @@ class WorkoutLoader {
     final text = utf8.decode(bytes, allowMalformed: true);
     if (ext == '.csv') return _loadCsv(text, name);
     if (ext == '.gpx') return _loadGpx(text, name);
+    if (ext == '.tcx') return _loadTcx(text, name);
     // unknown extension: sniff
     if (bytes.length > 12 && String.fromCharCodes(bytes.sublist(8, 12)) == '.FIT') {
       return FitParser.parse(bytes, name);
@@ -182,7 +201,104 @@ class WorkoutLoader {
     }
 
     if (points.isEmpty) throw StateError('GPX: нет точек');
-    return WorkoutData(sourceName: name, points: points);
+    final trk = doc.findAllElements('trk').firstOrNull;
+    final title = trk?.getElement('name')?.innerText.trim();
+    return WorkoutData(
+      sourceName: name,
+      name: title == null || title.isEmpty ? null : title,
+      sport: sportOf(trk?.getElement('type')?.innerText),
+      startTime: points.first.timestamp,
+      points: points,
+    );
+  }
+
+  /// Garmin Training Center XML (TCX): trackpoints with time, position,
+  /// altitude, distance, HR, cadence, speed; laps from <Lap>.
+  static WorkoutData _loadTcx(String text, String name) {
+    final doc = XmlDocument.parse(text);
+    XmlElement? child(XmlElement e, String local) {
+      for (final c in e.childElements) {
+        if (c.name.local == local) return c;
+      }
+      return null;
+    }
+
+    double? nv(XmlElement? e) => e == null ? null : double.tryParse(e.innerText.trim());
+    final act = doc.descendants.whereType<XmlElement>().where((e) => e.name.local == 'Activity').firstOrNull;
+    final points = <WorkoutPoint>[];
+    final lapStarts = <(DateTime, double?, double?)>[];
+    DateTime? t0;
+    double? prevLat, prevLon;
+    double cum = 0;
+    for (final lap in doc.descendants.whereType<XmlElement>().where((e) => e.name.local == 'Lap')) {
+      final st = DateTime.tryParse(lap.getAttribute('StartTime') ?? '');
+      if (st != null) {
+        lapStarts.add((st, nv(child(lap, 'DistanceMeters')), nv(child(lap, 'TotalTimeSeconds'))));
+      }
+      for (final tp in lap.descendants.whereType<XmlElement>().where((e) => e.name.local == 'Trackpoint')) {
+        final tEl = child(tp, 'Time');
+        final ts = tEl == null ? null : DateTime.tryParse(tEl.innerText.trim());
+        final pos = child(tp, 'Position');
+        final lat = pos == null ? null : nv(child(pos, 'LatitudeDegrees'));
+        final lon = pos == null ? null : nv(child(pos, 'LongitudeDegrees'));
+        final hrEl = child(tp, 'HeartRateBpm');
+        final hr = hrEl == null ? null : nv(child(hrEl, 'Value'));
+        var dist = nv(child(tp, 'DistanceMeters'));
+        double? speed, cad = nv(child(tp, 'Cadence'));
+        final ext = child(tp, 'Extensions');
+        if (ext != null) {
+          for (final e in ext.descendants.whereType<XmlElement>()) {
+            if (e.name.local == 'Speed') speed = double.tryParse(e.innerText.trim());
+            if (e.name.local == 'RunCadence') cad = double.tryParse(e.innerText.trim());
+          }
+        }
+        if (cad != null && cad < 120) cad = cad * 2;
+        if (dist == null && lat != null && lon != null) {
+          if (prevLat != null && prevLon != null) cum += _haversineM(prevLat, prevLon, lat, lon);
+          dist = cum;
+        }
+        if (lat != null && lon != null) {
+          prevLat = lat;
+          prevLon = lon;
+        }
+        t0 ??= ts;
+        final el = ts != null && t0 != null ? ts.difference(t0).inMilliseconds / 1000.0 : points.length.toDouble();
+        if (speed == null && points.isNotEmpty && dist != null && points.last.distanceM != null) {
+          final dt = el - points.last.elapsedSec;
+          if (dt > 0) speed = (dist - points.last.distanceM!) / dt;
+        }
+        points.add(WorkoutPoint(
+          timestamp: ts,
+          elapsedSec: el,
+          hr: hr,
+          speedMps: speed,
+          elevationM: nv(child(tp, 'AltitudeMeters')),
+          distanceM: dist,
+          cadenceSpm: cad,
+          lat: lat,
+          lon: lon,
+        ));
+      }
+    }
+    if (points.isEmpty) throw StateError('TCX: нет точек');
+    final laps = <Lap>[];
+    final start = t0;
+    if (start != null && lapStarts.length > 1) {
+      for (var k = 0; k < lapStarts.length; k++) {
+        final a = lapStarts[k].$1.difference(start).inMilliseconds / 1000.0;
+        final b = k + 1 < lapStarts.length
+            ? lapStarts[k + 1].$1.difference(start).inMilliseconds / 1000.0
+            : points.last.elapsedSec;
+        laps.add(Lap(startSec: math.max(0, a), endSec: b, distanceM: lapStarts[k].$2, timerSec: lapStarts[k].$3));
+      }
+    }
+    return WorkoutData(
+      sourceName: name,
+      sport: sportOf(act?.getAttribute('Sport')),
+      startTime: points.first.timestamp,
+      points: points,
+      laps: laps,
+    );
   }
 
   static double _haversineM(double lat1, double lon1, double lat2, double lon2) {

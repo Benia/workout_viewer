@@ -101,16 +101,16 @@ class WorkoutData {
     this.laps = const [],
   });
 
-  WorkoutData withName(String n) => WorkoutData(
+  WorkoutData withMeta({String? name, int? sport}) => WorkoutData(
         sourceName: sourceName,
-        name: n,
+        name: name ?? this.name,
         garmin: garmin,
         weatherObs: weatherObs,
         watchZones: watchZones,
         watchMax: watchMax,
         watchRest: watchRest,
         watchLthr: watchLthr,
-        sport: sport,
+        sport: sport ?? this.sport,
         subSport: subSport,
         points: points,
         startTime: startTime,
