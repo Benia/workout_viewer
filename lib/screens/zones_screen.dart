@@ -264,7 +264,7 @@ class _ZonesScreenState extends State<ZonesScreen> {
           const SizedBox(height: 6),
           Wrap(spacing: 6, runSpacing: 6, children: [
             for (final (m, l) in [
-              ('lthr', tr('От порога', 'From threshold')),
+              ('lthr', tr('По порогу LT2', 'By threshold LT2')),
               ('max', tr('От максимума', 'From max')),
               ('hrr', tr('Карвонен', 'Karvonen')),
               ('manual', tr('Вручную', 'Manually')),

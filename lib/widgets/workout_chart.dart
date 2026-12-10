@@ -78,6 +78,9 @@ class WorkoutChart extends StatefulWidget {
   final bool overviewPace; // overview strip shows pace instead of HR
   final VoidCallback? onToggleOverview;
 
+  /// Lap flags and lap lines on the chart and in the overview strip.
+  final bool lapFlags;
+
   const WorkoutChart({
     super.key,
     required this.series,
@@ -102,6 +105,7 @@ class WorkoutChart extends StatefulWidget {
     this.curve = 1,
     this.overviewPace = false,
     this.onToggleOverview,
+    this.lapFlags = false,
   });
 
   @override
@@ -464,6 +468,7 @@ class WorkoutChartState extends State<WorkoutChart>
             right: _rw,
             pace: widget.overviewPace,
             onToggle: widget.onToggleOverview,
+            laps: widget.lapFlags,
           ),
           Expanded(
             child: Stack(children: [
@@ -511,6 +516,7 @@ class WorkoutChartState extends State<WorkoutChart>
                   lang: Lang.code.value,
                   showEff: widget.showEff,
                   curve: widget.curve,
+                  lapFlags: widget.lapFlags,
                 ),
               ),
             ),
@@ -592,6 +598,7 @@ class _Overview extends StatelessWidget {
   final double left, right;
   final bool pace;
   final VoidCallback? onToggle;
+  final bool laps;
 
   /// Width of the ♥ / ⏱ switch at the left end of the strip.
   static const switchW = 22.0;
@@ -607,6 +614,7 @@ class _Overview extends StatelessWidget {
     this.cursorT,
     this.pace = false,
     this.onToggle,
+    this.laps = false,
   });
 
   @override
@@ -631,7 +639,7 @@ class _Overview extends StatelessWidget {
         onHorizontalDragUpdate: (d) => onSeek(tAt(d.localPosition.dx)),
         child: CustomPaint(
           size: Size(box.maxWidth, 30),
-          painter: _OverviewPainter(series, t0, t1, cursorT, pal, left, right, pace),
+          painter: _OverviewPainter(series, t0, t1, cursorT, pal, left, right, pace, laps),
         ),
       );
     });
@@ -645,8 +653,9 @@ class _OverviewPainter extends CustomPainter {
   final Palette pal;
   final double left, right;
   final bool pace;
+  final bool laps;
   _OverviewPainter(
-      this.s, this.t0, this.t1, this.cursorT, this.pal, this.left, this.right, this.pace);
+      this.s, this.t0, this.t1, this.cursorT, this.pal, this.left, this.right, this.pace, this.laps);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -671,7 +680,7 @@ class _OverviewPainter extends CustomPainter {
     final lp = Paint()
       ..color = pal.muted
       ..strokeWidth = 1;
-    for (final l in s.laps.skip(1)) {
+    for (final l in laps ? s.laps.skip(1) : const <LapStats>[]) {
       canvas.drawLine(Offset(x(l.startSec), r.top), Offset(x(l.startSec), r.bottom), lp);
     }
 
@@ -725,7 +734,7 @@ class _OverviewPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _OverviewPainter o) =>
-      o.t0 != t0 || o.t1 != t1 || o.cursorT != cursorT || o.s != s || o.pal != pal || o.left != left || o.right != right || o.pace != pace;
+      o.t0 != t0 || o.t1 != t1 || o.cursorT != cursorT || o.s != s || o.pal != pal || o.left != left || o.right != right || o.pace != pace || o.laps != laps;
 }
 
 // ---------------------------------------------------------------------------
@@ -745,6 +754,7 @@ class _ChartPainter extends CustomPainter {
   final String lang;
   final bool showEff;
   final int curve;
+  final bool lapFlags;
 
   _ChartPainter({
     required this.series,
@@ -760,11 +770,13 @@ class _ChartPainter extends CustomPainter {
     required this.lang,
     this.showEff = false,
     this.curve = 1,
+    this.lapFlags = false,
     this.selection,
     this.cursorT,
   });
 
   final List<Rect> _placed = [];
+  double _digitSize = 28;
 
   Color get hrColor => pal.hr;
   Color get paceColor => pal.pace;
@@ -800,7 +812,6 @@ class _ChartPainter extends CustomPainter {
     _grid(canvas);
     _elevation(canvas);
     _pauses(canvas);
-    _excludedLaps(canvas);
     _selection(canvas);
     _laps(canvas);
     _hrMaxLine(canvas);
@@ -811,6 +822,7 @@ class _ChartPainter extends CustomPainter {
     _line(canvas, series.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), hrColor, 2.2,
         keep: series.hrExt.map((e) => e.abs() - 1).toSet(),
         gapColor: pal.hrGap);
+    _excludedLaps(canvas);
     _valueLabels(canvas);
     _cursor(canvas);
     _selHandles(canvas);
@@ -898,15 +910,22 @@ class _ChartPainter extends CustomPainter {
   void _excludedLaps(Canvas c) {
     if (excluded.isEmpty) return;
     final p = Paint()..color = pal.excluded;
+    final lbl = _tp(tr('нерабочий', 'not working'), pal.zoneDigit, math.max(11.0, _digitSize / 2), true);
     for (final l in series.laps) {
       if (!excluded.contains(l.index)) continue;
       if (l.endSec < t0 || l.startSec > t1) continue;
       final r = Rect.fromLTRB(xT(l.startSec), plot.top, xT(l.endSec), plot.bottom);
       c.drawRect(r, p);
-      final cx = (math.max(r.left, plot.left) + math.min(r.right, plot.right)) / 2;
-      _text(c, tr('не рабочий', 'not working'), Offset(cx, plot.top + 22), pal.muted, 11, center: true);
+      // label in the middle of the part on screen
+      final vis = r.intersect(plot);
+      if (vis.width < lbl.width + 12) continue;
+      final box = Rect.fromCenter(
+          center: Offset(vis.center.dx, plot.top + plot.height * 0.62), width: lbl.width, height: lbl.height);
+      if (_placed.any((q) => q.overlaps(box))) continue;
+      lbl.paint(c, box.topLeft);
     }
   }
+
 
   void _selection(Canvas c) {
     final sel = selection;
@@ -1013,6 +1032,7 @@ class _ChartPainter extends CustomPainter {
         if (s >= 11) size = math.min(size, s);
       }
     }
+    _digitSize = size;
     final last = zones.bands.length - 1;
     for (var k = 0; k < zones.bands.length; k++) {
       final z = zones.bands[k];
@@ -1092,9 +1112,10 @@ class _ChartPainter extends CustomPainter {
   }
 
   void _laps(Canvas c) {
-    final col = pal.dark ? const Color(0xFF9E9E9E) : const Color(0xFFC6C6C6);
+    if (!lapFlags) return;
+    final col = pal.dark ? const Color(0xFF9E9E9E) : const Color(0xFF8D8D8D);
     final p = Paint()
-      ..color = pal.dark ? col : const Color(0xFF8D8D8D)
+      ..color = col
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.6;
     final dashes = Path();
@@ -1106,17 +1127,20 @@ class _ChartPainter extends CustomPainter {
       }
     }
     c.drawPath(dashes, p);
-    // lap number inside a circle at the top of the line
+    // numbered flag at the top of the line, as on the map
+    final pole = Paint()..color = pal.dark ? const Color(0xFFB0BEC5) : const Color(0xFF37474F);
+    final cloth = Paint()..color = const Color(0xFFE53935);
     for (final l in series.laps) {
       if (l.startSec < t0 - 1 || l.startSec > t1 + 1) continue;
-      final x = xT(l.startSec);
-      final tp = _tp('${l.index}', pal.dark ? Colors.black : const Color(0xFF424242), 10, true);
-      final r = math.max(9.0, tp.width / 2 + 4);
-      final cx = math.max(plot.left + r + 1, x);
-      final ctr = Offset(cx, plot.top + r + 2);
-      c.drawCircle(ctr, r, Paint()..color = col);
-      tp.paint(c, ctr - Offset(tp.width / 2, tp.height / 2));
-      _placed.add(Rect.fromCircle(center: ctr, radius: r + 1));
+      final x = math.max(plot.left + 1, xT(l.startSec));
+      final tp = _tp('${l.index}', Colors.white, 9.5, true);
+      final w = math.max(16.0, tp.width + 6);
+      final top = plot.top + 2;
+      c.drawRect(Rect.fromLTWH(x - 1, top, 2, 24), pole);
+      final f = Rect.fromLTWH(x + 1, top, w, 13);
+      c.drawRect(f, cloth);
+      tp.paint(c, f.center - Offset(tp.width / 2, tp.height / 2));
+      _placed.add(Rect.fromLTRB(x - 2, top, f.right + 1, top + 25));
     }
   }
 
@@ -1552,6 +1576,7 @@ class _ChartPainter extends CustomPainter {
       old.pal != pal ||
       old.selection != selection ||
       old.excluded != excluded ||
+      old.lapFlags != lapFlags ||
       old.left != left ||
       old.right != right ||
       old.lang != lang ||

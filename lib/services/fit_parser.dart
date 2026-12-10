@@ -160,6 +160,8 @@ class FitParser {
       watchMax: extra[216]?[11]?.toInt(),
       watchRest: extra[216]?[12]?.toInt(),
       watchLthr: extra[216]?[13]?.toInt(),
+      sport: extra[18]?[5]?.toInt(),
+      subSport: extra[18]?[6]?.toInt(),
       weatherObs: [
         for (final w in wxMsgs)
           if (w[253] != null && w[1] != null)

@@ -17,7 +17,11 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import android.view.WindowManager
 import java.io.File
+import java.io.FilterInputStream
+import java.io.InputStream
+import java.util.zip.ZipInputStream
 
 /** Receives files from "Open with" / "Share", copies them to cache and hands the path to Dart. */
 class MainActivity : FlutterActivity() {
@@ -49,6 +53,57 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val PICK_TREE = 4711
+        private const val PICK_ZIP = 4712
+    }
+
+    // ---- archive import: FIT files streamed out of a (nested) ZIP -----------
+    private var zipPickResult: MethodChannel.Result? = null
+    private var zipRaw: InputStream? = null
+    private var zipStack = ArrayList<ZipInputStream>()
+    private var zipRead = 0L
+    private var zipSeq = 0
+
+    private inner class Counting(i: InputStream) : FilterInputStream(i) {
+        override fun read(): Int {
+            val b = super.read()
+            if (b >= 0) zipRead++
+            return b
+        }
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = super.read(b, off, len)
+            if (n > 0) zipRead += n
+            return n
+        }
+    }
+
+    private fun zipClose() {
+        try { zipStack.firstOrNull()?.close() } catch (_: Exception) {}
+        try { zipRaw?.close() } catch (_: Exception) {}
+        zipStack = ArrayList()
+        zipRaw = null
+    }
+
+    /** Up to [max] FIT files from the archive into [dir]; nested ZIPs are entered. */
+    private fun zipNext(max: Int, dir: File): Map<String, Any> {
+        val out = ArrayList<String>()
+        while (out.size < max && zipStack.isNotEmpty()) {
+            val z = zipStack.last()
+            val e = z.nextEntry
+            if (e == null) {
+                zipStack.removeAt(zipStack.size - 1) // the outer stream stays open
+                continue
+            }
+            if (e.isDirectory) continue
+            val n = e.name.lowercase()
+            if (n.endsWith(".zip")) {
+                zipStack.add(ZipInputStream(z))
+            } else if (n.endsWith(".fit")) {
+                val f = File(dir, "a${zipSeq++}_" + File(e.name).name.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+                f.outputStream().use { z.copyTo(it) }
+                out.add(f.absolutePath)
+            }
+        }
+        return mapOf("files" to out, "done" to zipStack.isEmpty(), "read" to zipRead)
     }
 
     // Shake detector, listened to only while Dart subscribes (during playback)
@@ -125,6 +180,59 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        // archive import (Garmin data export ZIP)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/zip")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "pick" -> {
+                        zipPickResult = result
+                        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("*/*")
+                            .putExtra(
+                                Intent.EXTRA_MIME_TYPES,
+                                arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
+                            )
+                        startActivityForResult(i, PICK_ZIP)
+                    }
+                    "open" -> background(result) {
+                        zipClose()
+                        val uri = Uri.parse(call.argument<String>("uri"))
+                        var size = -1L
+                        var name = ""
+                        contentResolver.query(uri, null, null, null, null)?.use { c ->
+                            val si = c.getColumnIndex(OpenableColumns.SIZE)
+                            val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (c.moveToFirst()) {
+                                if (si >= 0 && !c.isNull(si)) size = c.getLong(si)
+                                if (ni >= 0) name = c.getString(ni) ?: ""
+                            }
+                        }
+                        zipRead = 0
+                        val raw = Counting(contentResolver.openInputStream(uri)!!.buffered(1 shl 16))
+                        zipRaw = raw
+                        zipStack = arrayListOf(ZipInputStream(raw))
+                        mapOf("size" to size, "name" to name)
+                    }
+                    "next" -> background(result) {
+                        val dir = File(cacheDir, "zipimport")
+                        dir.mkdirs()
+                        zipNext(call.argument<Int>("max") ?: 10, dir)
+                    }
+                    "close" -> {
+                        zipClose()
+                        result.success(true)
+                    }
+                    "keepOn" -> {
+                        if (call.argument<Boolean>("on") == true)
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
         // user-chosen folder for workouts (Storage Access Framework)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/folder")
             .setMethodCallHandler { call, result ->
@@ -191,6 +299,11 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_ZIP) {
+            zipPickResult?.success(if (resultCode == RESULT_OK) data?.data?.toString() else null)
+            zipPickResult = null
+            return
+        }
         if (requestCode != PICK_TREE) return
         val uri = if (resultCode == RESULT_OK) data?.data else null
         if (uri != null) {

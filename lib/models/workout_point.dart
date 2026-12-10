@@ -82,6 +82,9 @@ class WorkoutData {
   final List<int> watchZones;
   final int? watchMax, watchRest, watchLthr;
 
+  /// FIT sport / sub-sport of the session (1 running, 2 cycling, ...).
+  final int? sport, subSport;
+
   const WorkoutData({
     required this.sourceName,
     this.name,
@@ -91,10 +94,28 @@ class WorkoutData {
     this.watchMax,
     this.watchRest,
     this.watchLthr,
+    this.sport,
+    this.subSport,
     required this.points,
     this.startTime,
     this.laps = const [],
   });
+
+  WorkoutData withName(String n) => WorkoutData(
+        sourceName: sourceName,
+        name: n,
+        garmin: garmin,
+        weatherObs: weatherObs,
+        watchZones: watchZones,
+        watchMax: watchMax,
+        watchRest: watchRest,
+        watchLthr: watchLthr,
+        sport: sport,
+        subSport: subSport,
+        points: points,
+        startTime: startTime,
+        laps: laps,
+      );
 
   double get durationSec =>
       points.isEmpty ? 0 : points.last.elapsedSec - points.first.elapsedSec;

@@ -20,6 +20,7 @@ import '../services/settings_store.dart';
 import '../services/updater.dart';
 import '../services/weather.dart';
 import '../services/workout_loader.dart';
+import '../services/workout_naming.dart';
 import '../widgets/laps_table.dart';
 import '../widgets/lap_flag.dart';
 import '../widgets/summary_view.dart';
@@ -28,6 +29,7 @@ import '../widgets/track_map.dart';
 import '../widgets/workout_chart.dart';
 import 'garmin_screen.dart';
 import 'image_screen.dart';
+import 'import_screen.dart';
 import 'settings_screen.dart';
 import 'zones_screen.dart';
 
@@ -163,7 +165,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   static const _shake = EventChannel('runkee/shake');
   StreamSubscription<dynamic>? _shakeSub;
   int _flipToken = 0;
-  bool _lapFlags = false; // lap flags on the map
+  bool _lapFlags = false; // lap flags on the map and the chart (off at start)
   int _speedIdx = 1; // ×3
   Timer? _playTimer;
   double _playT = 0;
@@ -277,6 +279,13 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
               startTime: d.startTime,
               laps: d.laps,
               garmin: d.garmin,
+              weatherObs: d.weatherObs,
+              watchZones: d.watchZones,
+              watchMax: d.watchMax,
+              watchRest: d.watchRest,
+              watchLthr: d.watchLthr,
+              sport: d.sport,
+              subSport: d.subSport,
             ),
             r.series);
       }
@@ -332,70 +341,8 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     if (await FolderStore.save(path, name)) _loadFolder();
   }
 
-  String _folderName(String path, WorkoutData d, ProcessedSeries s) {
-    var ext = p.extension(path).toLowerCase();
-    if (ext.isEmpty) ext = '.fit';
-    final st = (d.startTime ?? _firstTime(d))?.toLocal();
-    String two(int v) => v.toString().padLeft(2, '0');
-    final when = st == null
-        ? p.basenameWithoutExtension(path).replaceFirst(RegExp(r'^(\d{12,}_)+'), '')
-        : '${st.year}-${two(st.month)}-${two(st.day)} ${two(st.hour)}-${two(st.minute)}';
-    final km = '${fmtKm(d.totalDistanceM)} ${tr('км', 'km')}';
-    final title = (d.name ?? '').trim();
-    var n = '$when ${_kindOf(s)} $km${title.isEmpty ? '' : ' · $title'}';
-    n = n.replaceAll(RegExp(r'[\\/:*?"<>|\n\r]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (n.length > 120) n = n.substring(0, 120).trim();
-    return '$n$ext';
-  }
-
-  /// Workout type from the time the working laps spent in the HR zones.
-  String _kindOf(ProcessedSeries s) {
-    // the type is judged on five zones from the threshold HR, whatever the
-    // user's own zone scheme looks like
-    final fb = _zonesNow.friel5;
-    final b = [
-      for (var k = 0; k < 5; k++) ZoneBand(k == 0 ? 0 : fb[k - 1].round(), k < 4 ? fb[k].round() : 240, Colors.transparent, ''),
-    ];
-    bool working(double t) {
-      for (final l in s.laps) {
-        if (t >= l.startSec && t < l.endSec) return !_excluded.contains(l.index);
-      }
-      return true;
-    }
-
-    final sec = List<double>.filled(5, 0);
-    var bouts = 0;
-    var inZ5 = false, z5Run = 0.0;
-    for (var i = 1; i < s.length; i++) {
-      final dt = s.t[i] - s.t[i - 1];
-      final h = s.hr[i];
-      if (dt <= 0 || dt > 30 || h.isNaN || !working(s.t[i])) continue;
-      var z = 0;
-      for (var k = 1; k < 5; k++) {
-        if (h >= b[k].low) z = k;
-      }
-      sec[z] += dt;
-      // count separate stretches of at least 30 s in zone 5
-      if (z == 4) {
-        z5Run += dt;
-        if (!inZ5 && z5Run >= 30) {
-          bouts++;
-          inZ5 = true;
-        }
-      } else if (h < b[3].low) {
-        inZ5 = false;
-        z5Run = 0;
-      }
-    }
-    final tot = sec.reduce((a, c) => a + c);
-    if (tot <= 0) return tr('Тренировка', 'Workout');
-    final f = sec.map((x) => x / tot).toList();
-    if (f[4] >= 0.08 && bouts >= 3) return tr('Интервалы', 'Intervals');
-    if (f[3] + f[4] >= 0.30) return tr('Порог', 'Threshold');
-    if (f[2] + f[3] + f[4] >= 0.35) return tr('Темп', 'Tempo');
-    if (f[0] >= 0.60) return tr('Восстановление', 'Recovery');
-    return tr('База', 'Base');
-  }
+  String _folderName(String path, WorkoutData d, ProcessedSeries s) =>
+      WorkoutNaming.folderName(path, d, s, _zonesNow, _excluded);
 
   Future<void> _remember(String path, WorkoutData d, ProcessedSeries s) async {
     try {
@@ -715,6 +662,15 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     await SettingsStore.saveExcluded(_keyOf(d), next);
   }
 
+  /// Some laps off -> all working; all working -> all off.
+  Future<void> _toggleAllLaps(ProcessedSeries s) async {
+    final d = _data;
+    if (d == null) return;
+    final next = _excluded.isEmpty ? {for (final l in s.laps) l.index} : <int>{};
+    setState(() => _excluded = next);
+    await SettingsStore.saveExcluded(_keyOf(d), next);
+  }
+
   void _showLaps() {
     final s = _series;
     if (s == null) return;
@@ -747,6 +703,10 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
           excluded: _excluded,
           onToggle: (l) async {
             await _toggleLap(l);
+            setSheet(() {});
+          },
+          onToggleAll: () async {
+            await _toggleAllLaps(s);
             setSheet(() {});
           },
           onShowRange: (a, b) {
@@ -1027,6 +987,11 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     }
   }
 
+  Future<void> _openImport() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const ImportScreen()));
+    if (mounted) _loadFolder();
+  }
+
   Future<void> _openGarmin() async {
     final pick = await Navigator.push<GarminPick>(
         context, MaterialPageRoute(builder: (_) => const GarminScreen()));
@@ -1155,6 +1120,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
               if (v == 6) _showFolder();
               if (v == 7) _openSettings();
               if (v == 8) SettingsStore.setDark(!SettingsStore.darkMode.value);
+              if (v == 9) _openImport();
             },
             itemBuilder: (_) => [
               if (isLab)
@@ -1171,6 +1137,11 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
                   child: ListTile(
                       leading: const Icon(Icons.folder_special_outlined),
                       title: Text(tr('Папка', 'Folder')))),
+              PopupMenuItem(
+                  value: 9,
+                  child: ListTile(
+                      leading: const Icon(Icons.archive_outlined),
+                      title: Text(tr('Загрузить архив', 'Import archive')))),
               PopupMenuItem(
                   value: 8,
                   child: ListTile(
@@ -1220,6 +1191,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
       selection: _sel,
       onSelect: _onSelect,
       excluded: _excluded,
+      lapFlags: _lapFlags,
       selectionSlide: _slide,
       onSetSlide: (v) {
         if (v != _slide) _toggleSlide();

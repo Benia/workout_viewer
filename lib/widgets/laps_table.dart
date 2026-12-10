@@ -20,6 +20,7 @@ class LapsTable extends StatefulWidget {
   final Set<int> excluded;
   final ValueChanged<LapStats> onLap;
   final ValueChanged<LapStats> onToggle;
+  final VoidCallback? onToggleAll;
   final void Function(double t0, double t1) onShowRange;
 
   const LapsTable({
@@ -29,6 +30,7 @@ class LapsTable extends StatefulWidget {
     required this.pal,
     required this.onLap,
     required this.onToggle,
+    this.onToggleAll,
     required this.onShowRange,
     required this.excluded,
     this.selected,
@@ -182,6 +184,7 @@ class _LapsTableState extends State<LapsTable> {
                 tr('В файле нет кругов — отрезки по 1 км.', 'No laps in file — 1 km splits.'),
               tr('● — рабочий круг; нажми на него, чтобы переключить.',
                   '● — working lap; tap it to toggle.'),
+              tr('● в шапке — все круги сразу.', '● in the header — all laps at once.'),
               tr('Нажатие на строку — круг на графике и карте.',
                   'Tap a row — show the lap on the chart and map.'),
               tr('Долгое нажатие + протяжка — выделить несколько кругов.',
@@ -194,8 +197,23 @@ class _LapsTableState extends State<LapsTable> {
           padding: const EdgeInsets.symmetric(horizontal: 6),
           child: Row(children: [
             for (var k = 0; k < heads.length; k++)
-              _cell(k, Text(heads[k], style: hs),
-                  align: k <= 1 ? Alignment.centerLeft : Alignment.centerRight),
+              k == 0
+                  ? Expanded(
+                      flex: _flex[0],
+                      // select / clear all
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: widget.onToggleAll,
+                        child: Center(
+                          child: Icon(
+                              widget.excluded.isEmpty ? Icons.check_circle : Icons.radio_button_unchecked,
+                              size: 20,
+                              color: widget.excluded.isEmpty ? pal.cad : pal.muted),
+                        ),
+                      ),
+                    )
+                  : _cell(k, Text(heads[k], style: hs),
+                      align: k <= 1 ? Alignment.centerLeft : Alignment.centerRight),
           ]),
         ),
         Divider(height: 8, color: pal.muted.withOpacity(0.4)),

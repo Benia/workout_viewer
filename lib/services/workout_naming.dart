@@ -1,0 +1,104 @@
+import 'package:path/path.dart' as p;
+
+import '../l10n.dart';
+import '../models/hr_zones.dart';
+import '../models/workout_point.dart';
+import '../widgets/workout_chart.dart' show fmtKm;
+import 'series_processor.dart';
+
+/// Workout type and the readable file name used in the folder. Shared by the
+/// viewer and the archive import.
+class WorkoutNaming {
+  static DateTime? firstTime(WorkoutData d) {
+    for (final p in d.points) {
+      if (p.timestamp != null) return p.timestamp;
+    }
+    return null;
+  }
+
+  /// Zones to judge a workout by: the watch's zones from the file when the
+  /// user wants them, else the user's own.
+  static HrZones zonesFor(WorkoutData d, HrZones mine) =>
+      mine.useWatch && d.watchZones.length >= 4
+          ? mine.fromWatch(d.watchZones, max: d.watchMax, lthr: d.watchLthr, rest: d.watchRest)
+          : mine;
+
+  /// Workout type from the time the working laps spent in the HR zones.
+  /// Judged on five zones from the threshold HR (Friel), whatever the user's
+  /// own zone scheme looks like.
+  static String kindOf(ProcessedSeries s, HrZones zones, Set<int> excluded) {
+    final fb = zones.friel5;
+    final lows = [0, for (var k = 0; k < 4; k++) fb[k].round()];
+    bool working(double t) {
+      for (final l in s.laps) {
+        if (t >= l.startSec && t < l.endSec) return !excluded.contains(l.index);
+      }
+      return true;
+    }
+
+    final sec = List<double>.filled(5, 0);
+    var bouts = 0;
+    var inZ5 = false, z5Run = 0.0;
+    for (var i = 1; i < s.t.length; i++) {
+      final dt = s.t[i] - s.t[i - 1];
+      final h = s.hr[i];
+      if (dt <= 0 || dt > 30 || h.isNaN || !working(s.t[i])) continue;
+      var z = 0;
+      for (var k = 1; k < 5; k++) {
+        if (h >= lows[k]) z = k;
+      }
+      sec[z] += dt;
+      // count separate stretches of at least 30 s in zone 5
+      if (z == 4) {
+        z5Run += dt;
+        if (!inZ5 && z5Run >= 30) {
+          bouts++;
+          inZ5 = true;
+        }
+      } else if (h < lows[3]) {
+        inZ5 = false;
+        z5Run = 0;
+      }
+    }
+    final tot = sec.reduce((a, c) => a + c);
+    if (tot <= 0) return tr('Тренировка', 'Workout');
+    final f = sec.map((x) => x / tot).toList();
+    if (f[4] >= 0.08 && bouts >= 3) return tr('Интервалы', 'Intervals');
+    if (f[3] + f[4] >= 0.30) return tr('Порог', 'Threshold');
+    if (f[2] + f[3] + f[4] >= 0.35) return tr('Темп', 'Tempo');
+    if (f[0] >= 0.60) return tr('Восстановление', 'Recovery');
+    return tr('База', 'Base');
+  }
+
+  /// "2026-12-08 15-36" in local time, or null without a start time.
+  static String? stamp(DateTime? t) {
+    final st = t?.toLocal();
+    if (st == null) return null;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${st.year}-${two(st.month)}-${two(st.day)} ${two(st.hour)}-${two(st.minute)}';
+  }
+
+  /// "2026-12-08 15-36 Порог 13,77 км · Chisinau Бег.zip".
+  static String folderName(String path, WorkoutData d, ProcessedSeries s, HrZones zones, Set<int> excluded) {
+    var ext = p.extension(path).toLowerCase();
+    if (ext.isEmpty) ext = '.fit';
+    final when = stamp(d.startTime ?? firstTime(d)) ??
+        p.basenameWithoutExtension(path).replaceFirst(RegExp(r'^(\d{12,}_)+'), '');
+    final km = '${fmtKm(d.totalDistanceM)} ${tr('км', 'km')}';
+    final title = (d.name ?? '').trim();
+    var n = '$when ${kindOf(s, zones, excluded)} $km${title.isEmpty ? '' : ' · $title'}';
+    n = n.replaceAll(RegExp(r'[\\/:*?"<>|\n\r]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (n.length > 120) n = n.substring(0, 120).trim();
+    return '$n$ext';
+  }
+
+  /// run, bike, hike, walk, swim, other — from the FIT sport.
+  static String categoryOf(int? sport) => switch (sport) {
+        1 => 'run',
+        2 => 'bike',
+        17 => 'hike',
+        11 => 'walk',
+        5 => 'swim',
+        _ => 'other',
+      };
+}
