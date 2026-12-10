@@ -100,4 +100,4 @@ jobs:
             export GH_TOKEN="$GT"; REPO=${{ github.repository }}
           fi
           gh release delete "$TAG" -R "$REPO" --yes --cleanup-tag || true
-          gh release create "$TAG" "$APK" -R "$REPO" --title "Runkee Lab $VNAME" --notes-file notes.txt --latest
+          gh release create "$TAG" "$APK" "runkee-play-test-${VNAME}.apk" -R "$REPO" --title "Runkee Lab $VNAME" --notes-file notes.txt --latest

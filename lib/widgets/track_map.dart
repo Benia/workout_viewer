@@ -672,11 +672,32 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
             onLongPress: (_, ll) => _onLongPress(ll),
           ),
           children: [
-            if (_esri)
+            if (_esri && sat) ...[
+              // satellite: World Imagery tiles + place labels on top
               TileLayer(
-                key: ValueKey('esri-${sat ? 'imagery' : dark ? 'night' : 'outdoor'}'),
+                key: const ValueKey('esri-imagery'),
+                urlTemplate:
+                    'https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token=$_arcgisKey',
+                userAgentPackageName: 'app.runkee',
+                maxNativeZoom: 19,
+                panBuffer: 1,
+                tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
+              ),
+              TileLayer(
+                key: const ValueKey('esri-imagery-labels'),
+                urlTemplate: '$_esriBase/arcgis/imagery/labels/static/tile/{z}/{y}/{x}?token=$_arcgisKey',
+                userAgentPackageName: 'app.runkee',
+                tileSize: 512,
+                zoomOffset: -1,
+                maxNativeZoom: 19,
+                panBuffer: 1,
+                tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
+              ),
+            ] else if (_esri)
+              TileLayer(
+                key: ValueKey('esri-${dark ? 'night' : 'outdoor'}'),
                 // Esri static basemap tiles (licensed, Play build): 512 px tiles
-                urlTemplate: '$_esriBase/${sat ? 'arcgis/imagery' : dark ? 'arcgis/navigation-night' : 'arcgis/outdoor'}'
+                urlTemplate: '$_esriBase/${dark ? 'arcgis/navigation-night' : 'arcgis/outdoor'}'
                     '/static/tile/{z}/{y}/{x}?token=$_arcgisKey',
                 userAgentPackageName: 'app.runkee',
                 tileSize: 512,
@@ -963,7 +984,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           Text('${tr('Ветер', 'Wind')} ', style: st),
           Transform.rotate(
             angle: (from + 180) * math.pi / 180,
-            child: const Icon(Icons.arrow_upward, size: 15, color: Color(0xFFE53935)),
+            child: const SizedBox(width: 15, height: 15, child: CustomPaint(painter: _WindArrow())),
           ),
         ]),
         Text('${_compass(from)} ${sp.toStringAsFixed(sp < 10 ? 1 : 0).replaceAll('.', Lang.point ? '.' : ',')} ${tr('м/с', 'm/s')}',
@@ -1454,4 +1475,31 @@ class _ConfettiPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ConfettiPainter old) => old.t != t;
+}
+
+
+/// Wind arrow: thin stem and a solid head, pointing up (turned by the caller).
+class _WindArrow extends CustomPainter {
+  const _WindArrow();
+
+  @override
+  void paint(Canvas c, Size sz) {
+    final k = sz.width / 15;
+    final cx = sz.width / 2;
+    const red = Color(0xFFE53935);
+    c.drawLine(Offset(cx, 13.5 * k), Offset(cx, 6 * k), Paint()
+      ..color = red
+      ..strokeWidth = 2 * k
+      ..strokeCap = StrokeCap.round);
+    c.drawPath(
+        ui.Path()
+          ..moveTo(cx, 1.5 * k)
+          ..lineTo(cx + 4.5 * k, 7.5 * k)
+          ..lineTo(cx - 4.5 * k, 7.5 * k)
+          ..close(),
+        Paint()..color = red);
+  }
+
+  @override
+  bool shouldRepaint(covariant _WindArrow old) => false;
 }

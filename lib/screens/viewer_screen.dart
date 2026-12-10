@@ -831,6 +831,14 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
         '${hm(st)}-${hm(fin)}';
   }
 
+  String _clockAt(double t) {
+    final st = _data?.startTime;
+    if (st == null) return fmtHms(t);
+    final x = st.toLocal().add(Duration(milliseconds: (t * 1000).round()));
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(x.hour)}:${two(x.minute)}:${two(x.second)}';
+  }
+
   static String _dateOf(WorkoutData d) {
     final st = (d.startTime ?? _firstTime(d))?.toLocal();
     if (st == null) return d.name ?? 'Runkee';
@@ -1231,7 +1239,8 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
             cursorT: _cursorT,
             fitToken: _fitToken,
             satellite: _satellite,
-            title: '${fmtHms(a)}–${fmtHms(b)}',
+            // time of day where the runner is
+            title: _clockAt(_cursorT ?? a),
             onClose: () => setState(() => _mapOpen = false),
             onPickTime: _onPickTime,
             onSelect: (r) => _onSelect(r, refit: false),

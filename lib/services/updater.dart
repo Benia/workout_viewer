@@ -49,7 +49,12 @@ class Updater {
       final build = int.parse(m.group(2)!);
       if (build <= appBuild) return null;
       final assets = (j['assets'] as List? ?? const []).cast<Map<String, dynamic>>();
-      final apk = assets.where((a) => (a['name'] as String? ?? '').endsWith('.apk')).firstOrNull;
+      bool lab(dynamic a) {
+        final n = a['name'] as String? ?? '';
+        return n.endsWith('.apk') && !n.contains('play');
+      }
+
+      final apk = assets.where(lab).firstOrNull;
       if (apk == null) return null;
       return UpdateInfo(m.group(1)!, build, apk['browser_download_url'] as String,
           j['body'] as String? ?? '');

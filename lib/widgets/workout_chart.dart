@@ -977,15 +977,37 @@ class _ChartPainter extends CustomPainter {
       final y = yHr(z.low.toDouble());
       c.drawLine(Offset(plot.left, y), Offset(plot.right, y), line);
     }
-    // big zone digits, fixed on screen
+    // big zone digits, fixed on screen: all the size of the zone-4 digit
+    // (the narrowest band); 5 sits at the bottom of its band, 1 at the top,
+    // so the column of digits stays together
+    double sizeOf(int k) {
+      final z = zones.bands[k];
+      final top = yHr(math.min(z.high.toDouble(), hrHi));
+      final bot = yHr(math.max(z.low.toDouble(), hrLo));
+      return math.min(28.0, (bot - top) * 0.8);
+    }
+
+    var size = 28.0;
+    if (zones.bands.length >= 4 && sizeOf(3) >= 11) {
+      size = sizeOf(3);
+    } else {
+      for (var k = 0; k < zones.bands.length; k++) {
+        final s = sizeOf(k);
+        if (s >= 11) size = math.min(size, s);
+      }
+    }
+    final last = zones.bands.length - 1;
     for (var k = 0; k < zones.bands.length; k++) {
       final z = zones.bands[k];
       final top = yHr(math.min(z.high.toDouble(), hrHi));
       final bot = yHr(math.max(z.low.toDouble(), hrLo));
       if (bot - top < 14) continue;
-      _text(c, '${k + 1}', Offset(plot.left + 14, (top + bot) / 2),
-          pal.zoneDigit, math.min(28.0, (bot - top) * 0.8),
-          bold: true, center: true);
+      final y = k == last
+          ? bot - size * 0.62
+          : k == 0
+              ? top + size * 0.62
+              : (top + bot) / 2;
+      _text(c, '${k + 1}', Offset(plot.left + 14, y), pal.zoneDigit, size, bold: true, center: true);
     }
   }
 

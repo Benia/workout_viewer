@@ -102,11 +102,11 @@ class Palette {
     timeAxis: Color(0xFF1B5E20),
     distAxis: Color(0xFF6A1B9A),
     pillZones: [
-      Color(0xFF9EB8E2),
-      Color(0xFF9ECE9C),
-      Color(0xFFE4CC80),
-      Color(0xFFEDB486),
-      Color(0xFFEE9C9C),
+      Color(0xFF90CAF9),
+      Color(0xFFA5D6A7),
+      Color(0xFFFFE082),
+      Color(0xFFFFB74D),
+      Color(0xFFEF9A9A),
     ],
     pillText: Color(0xFF8E0000),
   );
