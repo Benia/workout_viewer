@@ -121,6 +121,7 @@ class WorkoutChartState extends State<WorkoutChart>
   // gesture state
   double _startPps = defaultPps;
   double _focalT = 0;
+  double _midAtStart = 0;
   int _pointers = 0;
   late final AnimationController _fling;
 
@@ -197,7 +198,17 @@ class WorkoutChartState extends State<WorkoutChart>
     setState(() {});
   }
 
-  void fitAll() => showRange(s.tMin, s.tMax);
+  /// Whole workout. With the pinned runner the runner stays where he is
+  /// (otherwise zooming out jumped him to the middle of the workout).
+  void fitAll() {
+    if (!widget.overscroll) return showRange(s.tMin, s.tMax);
+    _fling.stop();
+    final mid = _tLeft + _span / 2;
+    _pps = _minPps;
+    _tLeft = mid - _span / 2;
+    _clamp();
+    setState(() {});
+  }
 
   void resetZoom() {
     final mid = _tLeft + _span / 2;
@@ -315,6 +326,7 @@ class WorkoutChartState extends State<WorkoutChart>
     _pointers = d.pointerCount;
     _startPps = _pps;
     _focalT = _vl + (d.localFocalPoint.dx - _lw) / _pps;
+    _midAtStart = _tLeft + _span / 2;
   }
 
   void _onScaleUpdate(ScaleUpdateDetails d) {
@@ -326,7 +338,12 @@ class WorkoutChartState extends State<WorkoutChart>
     if (d.pointerCount >= 2) {
       final sc = d.horizontalScale > 0 ? d.horizontalScale : d.scale;
       _pps = (_startPps * sc).clamp(_minPps, maxPps).toDouble();
-      _tLeft = _focalT - (d.localFocalPoint.dx - _lw) / _pps;
+      if (widget.overscroll) {
+        // pinned runner: zoom around him, so he never jumps
+        _tLeft = _midAtStart - _span / 2;
+      } else {
+        _tLeft = _focalT - (d.localFocalPoint.dx - _lw) / _pps;
+      }
     } else {
       _tLeft -= d.focalPointDelta.dx / _pps;
     }

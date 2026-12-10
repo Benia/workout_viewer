@@ -57,6 +57,9 @@ class TrackMap extends StatefulWidget {
   /// Start of the workout (for day / night).
   final DateTime? start;
 
+  /// Playback speed (1 when not playing): the runner's legs speed up with it.
+  final double playRate;
+
   const TrackMap({
     super.key,
     required this.series,
@@ -85,6 +88,7 @@ class TrackMap extends StatefulWidget {
     this.lapFlags = false,
     this.flipToken = 0,
     this.start,
+    this.playRate = 1,
   });
 
   @override
@@ -261,6 +265,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       moving: _anim.isAnimating,
       lamp: night,
       flipToken: widget.flipToken,
+      rate: widget.playRate,
     );
   }
 
@@ -1132,6 +1137,7 @@ class RunnerMarker extends StatefulWidget {
   final bool moving;
   final bool lamp; // head torch at night
   final int flipToken; // changes -> somersault
+  final double rate; // playback speed (1 when not playing)
 
   const RunnerMarker({
     super.key,
@@ -1143,15 +1149,36 @@ class RunnerMarker extends StatefulWidget {
     required this.moving,
     this.lamp = false,
     this.flipToken = 0,
+    this.rate = 1,
   });
 
   @override
   State<RunnerMarker> createState() => _RunnerMarkerState();
 }
 
-class _RunnerMarkerState extends State<RunnerMarker> with SingleTickerProviderStateMixin {
+class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMixin {
   Timer? _timer;
   int _frame = 0;
+
+  // smooth stride: phase advances with the cadence (×playback, max 180 spm)
+  double _phase = 0;
+  Duration _lastTick = Duration.zero;
+  late final Ticker _stride = createTicker((el) {
+    final dt = (el - _lastTick).inMicroseconds / 1e6;
+    _lastTick = el;
+    final spm = math.min(180.0, math.max(60.0, widget.cadence) * widget.rate);
+    setState(() => _phase += dt * math.pi * spm / 60);
+  });
+
+  void _syncStride() {
+    final want = widget.moving && (widget.mode == RunnerMode.run || widget.mode == RunnerMode.walk);
+    if (want && !_stride.isActive) {
+      _lastTick = Duration.zero;
+      _stride.start();
+    } else if (!want && _stride.isActive) {
+      _stride.stop();
+    }
+  }
   late final AnimationController _flip =
       AnimationController(vsync: this, duration: const Duration(milliseconds: 550))
         ..addListener(() => setState(() {}));
@@ -1188,12 +1215,6 @@ class _RunnerMarkerState extends State<RunnerMarker> with SingleTickerProviderSt
         return const Duration(milliseconds: 550);
       case RunnerMode.cooldown:
         return const Duration(milliseconds: 1100);
-      case RunnerMode.run:
-      case RunnerMode.walk:
-        if (!widget.moving) return null;
-        // one frame per step
-        final spm = widget.cadence.clamp(60, 220);
-        return Duration(milliseconds: (60000 / spm).round());
       default:
         return null;
     }
@@ -1216,12 +1237,14 @@ class _RunnerMarkerState extends State<RunnerMarker> with SingleTickerProviderSt
   void initState() {
     super.initState();
     _restart();
+    _syncStride();
   }
 
   @override
   void didUpdateWidget(covariant RunnerMarker old) {
     super.didUpdateWidget(old);
     if (old.flipToken != widget.flipToken) _flip.forward(from: 0);
+    _syncStride();
     if (old.mode != widget.mode || old.moving != widget.moving ||
         (old.cadence - widget.cadence).abs() > 8) {
       _restart();
@@ -1233,6 +1256,7 @@ class _RunnerMarkerState extends State<RunnerMarker> with SingleTickerProviderSt
     _timer?.cancel();
     _waveTimer?.cancel();
     _flip.dispose();
+    _stride.dispose();
     super.dispose();
   }
 
@@ -1328,6 +1352,14 @@ class _RunnerMarkerState extends State<RunnerMarker> with SingleTickerProviderSt
                 child: SizedBox(width: 18, height: 18, child: CustomPaint(painter: _FigurePainter(_Fig.hips)))),
             RunnerMode.lounge => const Center(
                 child: SizedBox(width: 18, height: 18, child: CustomPaint(painter: _FigurePainter(_Fig.lounge)))),
+            RunnerMode.run || RunnerMode.walk => _pose(
+                Center(
+                  child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CustomPaint(painter: _StridePainter(_phase, widget.mode == RunnerMode.walk))),
+                ),
+                directional),
             _ => _pose(Icon(icon, size: 19, color: Colors.black87), directional),
           },
         ),
@@ -1502,4 +1534,54 @@ class _WindArrow extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _WindArrow old) => false;
+}
+
+
+/// Running / walking figure with a smooth stride: hips, knees and arms swing
+/// with [phase] (π per step); facing right, leaning forward when running.
+class _StridePainter extends CustomPainter {
+  final double phase;
+  final bool walk;
+  const _StridePainter(this.phase, this.walk);
+
+  @override
+  void paint(Canvas c, Size sz) {
+    final k = sz.height / 44;
+    c.save();
+    c.translate(sz.width / 2, sz.height / 2 + 1.5 * k);
+    c.scale(k);
+    final lean = walk ? 0.06 : 0.2, amp = walk ? 0.42 : 0.65, bob = walk ? 0.6 : 1.4;
+    c.translate(0, -bob * math.sin(phase).abs());
+    final p = Paint()
+      ..color = Colors.black87
+      ..strokeWidth = 3.2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    const hip = Offset(0, 2);
+    final sh = Offset(math.sin(lean) * 12, 2 - math.cos(lean) * 12);
+    (Offset, Offset) limb(Offset o, double a1, double l1, double a2, double l2) {
+      final kn = o + Offset(math.sin(a1) * l1, math.cos(a1) * l1);
+      return (kn, kn + Offset(math.sin(a2) * l2, math.cos(a2) * l2));
+    }
+
+    for (final s in [0.0, math.pi]) {
+      final q = phase + s, th = amp * math.sin(q), sw = math.max(0.0, math.cos(q));
+      final knee = walk ? 0.1 + 0.45 * sw : 0.25 + 1.5 * math.pow(sw, 1.3);
+      final (kn, ft) = limb(hip, th, 9, th - knee, 9);
+      c.drawLine(hip, kn, p);
+      c.drawLine(kn, ft, p);
+      final ua = walk ? -0.14 - 0.26 * math.sin(q) : -0.34 - 0.32 * math.sin(q);
+      final el = walk ? 0.45 : 1.65;
+      final (eb, hd) = limb(sh, ua, 6.5, ua + el, 5);
+      c.drawLine(sh, eb, p);
+      c.drawLine(eb, hd, p);
+    }
+    c.drawLine(hip, sh, p);
+    c.drawCircle(Offset(sh.dx + math.sin(lean) * 5.5, sh.dy - 5.5), 3.6, Paint()..color = Colors.black87);
+    c.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _StridePainter old) => old.phase != phase || old.walk != walk;
 }

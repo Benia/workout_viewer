@@ -149,12 +149,12 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   }
 
   // ---- playback: the runner runs by himself at ×3 … ×50 -------------------
-  static const _speeds = [3, 5, 10, 30, 60];
+  static const _speeds = [1, 3, 5, 10, 30, 60];
   static const _shake = EventChannel('runkee/shake');
   StreamSubscription<dynamic>? _shakeSub;
   int _flipToken = 0;
   bool _lapFlags = false; // lap flags on the map
-  int _speedIdx = 0;
+  int _speedIdx = 1; // ×3
   Timer? _playTimer;
   double _playT = 0;
   DateTime _playLast = DateTime.now();
@@ -1260,6 +1260,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
             lapFlags: _lapFlags,
             flipToken: _flipToken,
             start: _data?.startTime,
+            playRate: _playing ? _speeds[_speedIdx].toDouble() : 1,
             followRunner: _followRunner,
             onFollowRunner: (v) {
               setState(() => _followRunner = v);

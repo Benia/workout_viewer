@@ -190,20 +190,26 @@ class SummaryView extends StatelessWidget {
     if (e.isEmpty) return const SizedBox.shrink();
     final hi = e.map((x) => x.$2).reduce(math.max);
     final lo = e.map((x) => x.$2).reduce(math.min);
+    final dec = Lang.point ? '.' : ',';
+    // fixed-width bars; scroll sideways when there are many laps
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: SizedBox(
-        height: 92,
-        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          for (final (lap, v) in e)
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3),
+        height: 96,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            for (final (lap, v) in e)
+              SizedBox(
+                width: 34,
                 child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-                  Text(v.toStringAsFixed(2).replaceAll('.', Lang.code.value == 'en' || Lang.code.value == 'ja' ? '.' : ','),
-                      style: TextStyle(color: pal.text, fontSize: 11, fontWeight: FontWeight.w700)),
+                  Text(v.toStringAsFixed(2).replaceAll('.', dec),
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(color: pal.text, fontSize: 10.5, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 2),
                   Container(
+                    width: 20,
                     height: 10 + 44 * (hi - lo < 1e-6 ? 1 : (v - lo) / (hi - lo)),
                     decoration: BoxDecoration(
                       color: v == hi ? pal.pace : pal.pace.withOpacity(0.45),
@@ -211,11 +217,12 @@ class SummaryView extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  Text('$lap', style: TextStyle(color: pal.muted, fontSize: 11)),
+                  Text('$lap',
+                      maxLines: 1, softWrap: false, style: TextStyle(color: pal.muted, fontSize: 11)),
                 ]),
               ),
-            ),
-        ]),
+          ]),
+        ),
       ),
     );
   }
