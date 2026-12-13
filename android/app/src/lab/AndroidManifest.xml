@@ -1,6 +1,9 @@
 <!-- Runkee Lab only: installs its own updates from GitHub. Not in the Play build. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Lab has no subscription: the billing library of the shared code must not ask for this -->
+    <uses-permission android:name="com.android.vending.BILLING" tools:node="remove" />
     <application>
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -126,11 +126,29 @@ class SettingsStore {
     'trail': true,
     'bubble': false,
     'follow_runner': true,
+    'rename_files': true,
+    'hide_status': false, // saved files get "date time type km · title" names
   };
   static Future<bool> flag(String k) async =>
       (await SharedPreferences.getInstance()).getBool(k) ?? (_flagDefaults[k] ?? false);
   static Future<void> setFlag(String k, bool v) async =>
       (await SharedPreferences.getInstance()).setBool(k, v);
+
+  /// The watch zones of the last opened workout that had them: the zones screen shows them
+  /// even when it is opened from the settings, with no workout open.
+  static Future<void> saveLastWatch(List<int> zones, {int? max, int? lthr, int? rest}) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('last_watch', jsonEncode({'z': zones, 'max': max, 'lthr': lthr, 'rest': rest}));
+  }
+
+  static Future<Map<String, dynamic>?> loadLastWatch() async {
+    try {
+      final t = (await SharedPreferences.getInstance()).getString('last_watch');
+      return t == null ? null : jsonDecode(t) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
 
   // ---- backup of settings, marks and lap choices --------------------------
   static const backupName = 'runkee_settings.json';

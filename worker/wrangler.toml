@@ -1,0 +1,14 @@
+name = "runkee"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# the KV namespace id is filled in by the deploy workflow (see .github/workflows/worker.yml)
+[[kv_namespaces]]
+binding = "KV"
+id = "KV_NAMESPACE_ID"
+
+[vars]
+# "Runkee web" OAuth client of the Google Cloud project; not a secret
+WEB_CLIENT_ID = "700733560861-l5aelchureck58lil8imcbqcqj0se13e.apps.googleusercontent.com"
+TESTER_DAYS = "365"
+MAX_DEVICES = "2"

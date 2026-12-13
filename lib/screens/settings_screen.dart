@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../flavor.dart';
@@ -13,6 +14,7 @@ import '../version.dart';
 import '../widgets/summary_view.dart' show SummaryCard;
 import '../widgets/update_ui.dart';
 import 'zones_screen.dart';
+import 'paywall_screen.dart';
 
 /// All settings in one place, in cards of the same style as the summary.
 class SettingsScreen extends StatefulWidget {
@@ -26,6 +28,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   int _smoothing = 1;
   bool _eff = false;
   bool _bubble = false;
+  bool _hideStatus = false;
   String? _backupMsg;
   String? _updateMsg;
   bool _checking = false;
@@ -55,11 +58,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final sm = await SettingsStore.loadSmoothing();
       final e = await SettingsStore.loadEff();
       final bu = await SettingsStore.flag('bubble');
+      final hs = await SettingsStore.flag('hide_status');
       if (mounted) {
         setState(() {
           _smoothing = sm;
           _eff = e;
           _bubble = bu;
+          _hideStatus = hs;
         });
       }
     }();
@@ -72,12 +77,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         tr('Сильное', 'Strong'),
         tr('Очень сильное', 'Very strong'),
       ];
-
-  Map<String, String> get _orientations => {
-        'auto': tr('Автоповорот', 'Auto rotate'),
-        'portrait': tr('Вертикально', 'Portrait'),
-        'landscape': tr('Горизонтально', 'Landscape'),
-      };
 
   Future<String?> _choose(Map<String, String> opts, String current) {
     return showDialog<String>(
@@ -145,6 +144,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   // ---- backup ----------------------------------------------------------------
 
   Future<void> _backup() async {
+    if (!await needPro(context)) return;
     if (FolderStore.backupUri == null) {
       if (!await FolderStore.pickRoot()) return;
       if (mounted) setState(() {});
@@ -161,6 +161,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _restore() async {
+    if (!await needPro(context)) return;
     if (FolderStore.backupUri == null) {
       if (!await FolderStore.pickRoot()) return;
       if (mounted) setState(() {});
@@ -206,12 +207,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             if (c != null) await SettingsStore.setLang(c);
             if (mounted) setState(() {});
           }),
-          _row(Icons.screen_rotation, tr('Ориентация экрана', 'Screen orientation'),
-              value: _orientations[SettingsStore.orientation], onTap: () async {
-            final o = await _choose(_orientations, SettingsStore.orientation);
-            if (o != null) await SettingsStore.setOrientation(o);
-            if (mounted) setState(() {});
-          }),
         ]),
         SummaryCard(pal: pal, icon: Icons.show_chart, title: tr('График', 'Chart'), children: [
           _row(Icons.blur_on, tr('Плавность линий', 'Line smoothness'),
@@ -231,6 +226,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
               'Lines get smoother but always pass through the real peaks. The data is not changed.')),
         ]),
         SummaryCard(pal: pal, icon: Icons.map_outlined, title: tr('Карта', 'Map'), children: [
+          _switch(Icons.fullscreen_outlined, tr('Скрывать строку состояния', 'Hide the status bar'), _hideStatus, (v) {
+            setState(() => _hideStatus = v);
+            SettingsStore.setFlag('hide_status', v);
+            SystemChrome.setEnabledSystemUIMode(v ? SystemUiMode.manual : SystemUiMode.edgeToEdge,
+                overlays: v ? [SystemUiOverlay.bottom] : SystemUiOverlay.values);
+          }),
           _switch(Icons.chat_bubble_outline, tr('Темп и пульс рядом с бегуном', 'Pace and HR next to the runner'),
               _bubble, (v) {
             setState(() => _bubble = v);
@@ -239,22 +240,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ]),
         SummaryCard(pal: pal, icon: Icons.storage_outlined, title: tr('Данные', 'Data'), children: [
           _row(Icons.favorite, tr('Зоны пульса', 'HR zones'), iconColor: const Color(0xFFE53935), onTap: () async {
+            if (!await needPro(context)) return;
             final z = await SettingsStore.loadZones();
             if (!mounted) return;
             await Navigator.push(context, MaterialPageRoute(builder: (_) => ZonesScreen(initial: z)));
           }),
           _row(Icons.folder_outlined, tr('Папка Runkee', 'Runkee folder'),
               value: FolderStore.rootName ?? tr('Не выбрана', 'Not selected'), onTap: () async {
+            if (!await needPro(context)) return;
             await FolderStore.pickRoot();
             if (mounted) setState(() {});
           }),
-          _note(tr('Внутри неё приложение создаёт папки files (тренировки) и keys (настройки).',
-              'The app makes the folders files (workouts) and keys (settings) inside it.')),
+          _note(tr('Внутри неё приложение создаёт папки Tracks (тренировки) и Settings (настройки).',
+              'The app makes the folders Tracks (workouts) and Settings (settings) inside it.')),
           _row(Icons.folder_special_outlined, tr('Папка для тренировок', 'Workouts folder'),
               value: FolderStore.name ?? tr('Не выбрана', 'Not selected'), onTap: () async {
+            if (!await needPro(context)) return;
             await FolderStore.pick();
             if (mounted) setState(() {});
           }),
+          FutureBuilder<bool>(
+            future: SettingsStore.flag('rename_files'),
+            builder: (_, snap) {
+              final on = snap.data ?? true;
+              return _row(Icons.drive_file_rename_outline, tr('Название файла', 'File name'),
+                  value: on ? tr('Менять', 'Rename') : tr('Не менять', 'Keep as is'), onTap: () async {
+                if (!await needPro(context)) return;
+                await SettingsStore.setFlag('rename_files', !on);
+                if (mounted) setState(() {});
+              });
+            },
+          ),
           if (FolderStore.uri != null)
             _row(Icons.folder_off_outlined, tr('Убрать папку', 'Remove folder'), onTap: () async {
               await FolderStore.clear();
@@ -294,7 +310,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Center(
-            child: Text('$appTitle $appVersion ($appBuild)', style: TextStyle(color: pal.muted, fontSize: 12.5)),
+            child: Text('$appTitle $appVersion ($appBuild) by Benia', style: TextStyle(color: pal.muted, fontSize: 12.5)),
           ),
         ),
       ]),

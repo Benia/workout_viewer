@@ -78,7 +78,7 @@ class WeatherService {
   /// [provider]: 'open-meteo' (Runkee Lab) or 'visualcrossing' (Play, needs [vcKey]).
   static Future<WorkoutWeather?> get(
       String key, double lat, double lon, DateTime startUtc, DateTime endUtc,
-      {String provider = 'open-meteo', String vcKey = ''}) async {
+      {String provider = 'open-meteo'}) async {
     final prefs = await SharedPreferences.getInstance();
     final cached = prefs.getString('wx_$key');
     if (cached != null) {
@@ -93,7 +93,7 @@ class WeatherService {
     }
     try {
       final w = provider == 'visualcrossing'
-          ? await _fetchVc(vcKey, lat, lon, startUtc, endUtc)
+          ? await _fetchVc(lat, lon, startUtc, endUtc)
           : await _fetch(lat, lon, startUtc, endUtc);
       if (w != null) {
         await prefs.setString('wx_$key',
@@ -109,24 +109,16 @@ class WeatherService {
       '${_d(t)}T${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:00';
 
   /// Visual Crossing timeline API: only the hours of the workout (few records).
-  static Future<WorkoutWeather?> _fetchVc(
-      String apiKey, double lat, double lon, DateTime s, DateTime e) async {
-    if (apiKey.isEmpty) return null;
+  static Future<WorkoutWeather?> _fetchVc(double lat, double lon, DateTime s, DateTime e) async {
     final from = DateTime.utc(s.year, s.month, s.day, s.hour);
     final to = DateTime.utc(e.year, e.month, e.day, e.hour).add(const Duration(hours: 1));
-    final uri = Uri.https(
-      'weather.visualcrossing.com',
-      '/VisualCrossingWebServices/rest/services/timeline/'
-          '${lat.toStringAsFixed(4)},${lon.toStringAsFixed(4)}/${_dt(from)}/${_dt(to)}',
-      {
-        'unitGroup': 'metric',
-        'include': 'hours',
-        'timezone': 'Z',
-        'elements': 'datetimeEpoch,temp,feelslike,humidity,precip,cloudcover,windspeed,windgust,winddir',
-        'key': apiKey,
-        'contentType': 'json',
-      },
-    );
+    // the developer's Worker holds the key and passes the request on to Visual Crossing
+    final uri = Uri.https('runkee.runkee-app.workers.dev', '/weather', {
+      'lat': lat.toStringAsFixed(4),
+      'lon': lon.toStringAsFixed(4),
+      'from': _dt(from),
+      'to': _dt(to),
+    });
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
       final req = await client.getUrl(uri);

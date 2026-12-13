@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'flavor.dart';
 import 'l10n.dart';
 import 'screens/viewer_screen.dart';
+import 'services/premium.dart';
 import 'services/settings_store.dart';
 
 Future<void> main() async {
@@ -12,6 +13,7 @@ Future<void> main() async {
   await SettingsStore.loadOrientation();
   await SettingsStore.loadDark();
   await SettingsStore.loadLang();
+  await Premium.init();
   runApp(const RunkeeApp());
 }
 

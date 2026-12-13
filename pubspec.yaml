@@ -1,7 +1,7 @@
 name: workout_viewer
 description: Trail workout viewer — HR, pace, elevation, zones, map track sync (Android).
 publish_to: "none"
-version: 0.9.26+35
+version: 1.0.0+36
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -22,6 +22,12 @@ dependencies:
   # FIT: pure Dart parser helper used via our service; optional native later
   archive: ^3.6.1
   crypto: ^3.0.3
+  # Play: subscription, sign-in for the testers' gift, signature check of the gift token
+  in_app_purchase: ^3.2.0
+  in_app_purchase_android: ^0.4.0
+  google_sign_in: ^7.2.0
+  ed25519_edwards: ^0.3.1
+  http: ^1.2.0
 
 dev_dependencies:
   flutter_test:

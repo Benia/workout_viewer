@@ -162,6 +162,7 @@ class FitParser {
       watchLthr: extra[216]?[13]?.toInt(),
       sport: extra[18]?[5]?.toInt(),
       subSport: extra[18]?[6]?.toInt(),
+      female: extra[3]?[1]?.toInt() == 0, // user_profile: gender 0 = female, 1 = male
       weatherObs: [
         for (final w in wxMsgs)
           if (w[253] != null && w[1] != null)
@@ -197,6 +198,8 @@ class FitParser {
       laps.add(vals);
     } else if (global == 18 || global == 140) {
       (extra[global] ??= {}).addAll(vals);
+    } else if (global == 3) {
+      extra[3] ??= vals; // user_profile
     } else if (global == 216) {
       extra[216] ??= vals; // first time_in_zone: max HR, rest HR, threshold HR
     } else if (global == 128) {

@@ -85,6 +85,9 @@ class WorkoutData {
   /// FIT sport / sub-sport of the session (1 running, 2 cycling, ...).
   final int? sport, subSport;
 
+  /// The runner is a woman (FIT user profile): the figure on the map gets a braid.
+  final bool female;
+
   const WorkoutData({
     required this.sourceName,
     this.name,
@@ -96,6 +99,7 @@ class WorkoutData {
     this.watchLthr,
     this.sport,
     this.subSport,
+    this.female = false,
     required this.points,
     this.startTime,
     this.laps = const [],
@@ -112,6 +116,7 @@ class WorkoutData {
         watchLthr: watchLthr,
         sport: sport ?? this.sport,
         subSport: subSport,
+        female: female,
         points: points,
         startTime: startTime,
         laps: laps,

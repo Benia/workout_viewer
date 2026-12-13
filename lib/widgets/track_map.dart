@@ -46,6 +46,12 @@ class TrackMap extends StatefulWidget {
   final bool bubble;
   /// Map keeps the runner in the middle.
   final bool followRunner;
+
+  /// Runner figure, bubble and playback marker (a Premium feature in the Play build).
+  final bool showRunner;
+
+  /// A woman runs: braid on the figure.
+  final bool female;
   final ValueChanged<bool>? onFollowRunner;
 
   /// Lap flags on the map (off by default; toggled from the data line).
@@ -84,6 +90,8 @@ class TrackMap extends StatefulWidget {
     this.trail = true,
     this.bubble = false,
     this.followRunner = false,
+    this.showRunner = true,
+    this.female = false,
     this.onFollowRunner,
     this.lapFlags = false,
     this.flipToken = 0,
@@ -263,8 +271,50 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       cadence: s.cad[i].isNaN ? 160 : s.cad[i],
       moving: _anim.isAnimating,
       lamp: night,
+      female: widget.female,
       flipToken: widget.flipToken,
       rate: widget.playRate,
+    );
+  }
+
+  /// Speedometer under the clock: needle = pace at the cursor (red), the dial and the
+  /// card take a soft colour from the pace against the threshold pace.
+  Widget _speedo() {
+    final s = widget.series;
+    final ct = widget.cursorT ?? s.tMin;
+    final pace = s.paceMin[s.indexNearTime(ct)];
+    final ok = pace.isFinite && pace > 0;
+    final speed = ok ? (60 / pace).clamp(5.0, 20.0) : 5.0; // km/h
+    final lt = widget.zones.ltPaceSec / 60.0;
+    final r = ok ? pace / lt : 9.0;
+    final Color tone = !ok
+        ? const Color(0xFF9E9E9E)
+        : r > 1.4
+            ? const Color(0xFF8FA3B5)
+            : r > 1.2
+                ? const Color(0xFF7FB88A)
+                : r > 1.05
+                    ? const Color(0xFFB5C770)
+                    : r > 0.97
+                        ? const Color(0xFFE0B25E)
+                        : const Color(0xFFD98A7E);
+    return Container(
+      width: 84,
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 3),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(tone.withOpacity(0.34), _veil),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: tone.withOpacity(0.7), width: 0.8),
+      ),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        SizedBox(
+          width: 76,
+          height: 40,
+          child: CustomPaint(painter: _SpeedoPainter((speed - 5) / 15, tone, _ink)),
+        ),
+        Text(ok ? '${fmtPace(pace)} ${tr('/км', '/km')}' : '–',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _ink)),
+      ]),
     );
   }
 
@@ -374,6 +424,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
 
   final _ctrl = MapController();
   bool _ready = false;
+  bool _userMoved = false; // the person moved the map by hand: no more automatic fitting on start
   late final AnimationController _confetti =
       AnimationController(vsync: this, duration: const Duration(milliseconds: 2600))
         ..addListener(() => setState(() {}));
@@ -559,7 +610,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     if (pts.length < 2) return;
     _ctrl.fitCamera(CameraFit.bounds(
       bounds: LatLngBounds.fromPoints(pts),
-      padding: const EdgeInsets.all(30),
+      padding: const EdgeInsets.all(40),
       maxZoom: 18,
     ));
   }
@@ -664,10 +715,20 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
             interactionOptions: const InteractionOptions(
               flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
             ),
-            onMapReady: () => _ready = true,
+            onMapReady: () {
+              _ready = true;
+              // the map may still be changing size when it is created: fit again once it has settled
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && !_userMoved) _fitSegment();
+              });
+              Future.delayed(const Duration(milliseconds: 450), () {
+                if (mounted && !_userMoved) _fitSegment();
+              });
+            },
             onTap: (_, ll) => _pick(ll),
             // the user moves the map: stop gliding
             onPositionChanged: (_, hasGesture) {
+              if (hasGesture) _userMoved = true;
               if (hasGesture && _camTicker.isActive) {
                 _camTicker.stop();
                 _camTarget = null;
@@ -777,9 +838,9 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                       child: Transform.rotate(
                           angle: _course(seg[math.max(0, seg.length - 5)], seg.last) * math.pi / 180,
                           child: const CustomPaint(painter: _EndMark()))),
-                if (cur != null)
+                if (cur != null && widget.showRunner)
                   Marker(point: cur, width: 50, height: 50, child: _runner()),
-                if (cur != null && widget.bubble)
+                if (cur != null && widget.showRunner && widget.bubble)
                   Marker(
                       point: cur,
                       width: 120,
@@ -794,7 +855,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         Positioned(
           left: 6,
           top: 6,
-          child: Row(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(
             children: [
               if (widget.title != null)
                 Container(
@@ -812,6 +874,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                 ),
             ],
           ),
+          if (widget.showRunner) ...[const SizedBox(height: 4), _speedo()],
+        ]),
         ),
         Positioned(
           right: 4,
@@ -1134,6 +1198,7 @@ class RunnerMarker extends StatefulWidget {
   final double cadence; // steps per minute
   final bool moving;
   final bool lamp; // head torch at night
+  final bool female; // braid
   final int flipToken; // changes -> somersault
   final double rate; // playback speed (1 when not playing)
 
@@ -1146,6 +1211,7 @@ class RunnerMarker extends StatefulWidget {
     required this.cadence,
     required this.moving,
     this.lamp = false,
+    this.female = false,
     this.flipToken = 0,
     this.rate = 1,
   });
@@ -1346,16 +1412,16 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
             // same height as the running icon
             // Center: without it the 30 px badge stretched the drawing to its
             // full size, so the figure came out much bigger than the icon
-            RunnerMode.rest => const Center(
-                child: SizedBox(width: 18, height: 18, child: CustomPaint(painter: _FigurePainter(_Fig.hips)))),
-            RunnerMode.lounge => const Center(
-                child: SizedBox(width: 18, height: 18, child: CustomPaint(painter: _FigurePainter(_Fig.lounge)))),
+            RunnerMode.rest => Center(
+                child: SizedBox(width: 18, height: 18, child: CustomPaint(painter: _FigurePainter(_Fig.hips, widget.female)))),
+            RunnerMode.lounge => Center(
+                child: SizedBox(width: 18, height: 18, child: CustomPaint(painter: _FigurePainter(_Fig.lounge, widget.female)))),
             RunnerMode.run || RunnerMode.walk => _pose(
                 Center(
                   child: SizedBox(
                       width: 20,
                       height: 20,
-                      child: CustomPaint(painter: _StridePainter(_phase, widget.mode == RunnerMode.walk))),
+                      child: CustomPaint(painter: _StridePainter(_phase, widget.mode == RunnerMode.walk, widget.female))),
                 ),
                 directional),
             _ => _pose(Icon(icon, size: 19, color: Colors.black87), directional),
@@ -1382,7 +1448,8 @@ enum _Fig { hips, lounge, sprintA, sprintB }
 /// (same drawings as the icon options Andrew picked).
 class _FigurePainter extends CustomPainter {
   final _Fig fig;
-  const _FigurePainter(this.fig);
+  final bool female;
+  const _FigurePainter(this.fig, [this.female = false]);
 
   static const _lines = <_Fig, List<List<double>>>{
     _Fig.hips: [
@@ -1429,6 +1496,20 @@ class _FigurePainter extends CustomPainter {
     }
     final h = _heads[fig]!;
     c.drawCircle(Offset(h[0], h[1]), 6, Paint()..color = Colors.black87);
+    if (female) {
+      // braid hanging from the back of the head
+      final bp = Paint()
+        ..color = Colors.black87
+        ..strokeWidth = 3
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke;
+      final dir = (fig == _Fig.lounge) ? 1.0 : -1.0;
+      c.drawPath(
+          ui.Path()
+            ..moveTo(h[0] + dir * 4, h[1] + 1)
+            ..quadraticBezierTo(h[0] + dir * 10, h[1] + 4, h[0] + dir * 9, h[1] + 11),
+          bp);
+    }
     final thin = Paint()
       ..color = Colors.black54
       ..strokeWidth = 2.5
@@ -1444,7 +1525,7 @@ class _FigurePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _FigurePainter old) => old.fig != fig;
+  bool shouldRepaint(covariant _FigurePainter old) => old.fig != fig || old.female != female;
 }
 
 
@@ -1540,7 +1621,8 @@ class _WindArrow extends CustomPainter {
 class _StridePainter extends CustomPainter {
   final double phase;
   final bool walk;
-  const _StridePainter(this.phase, this.walk);
+  final bool female;
+  const _StridePainter(this.phase, this.walk, [this.female = false]);
 
   @override
   void paint(Canvas c, Size sz) {
@@ -1576,10 +1658,64 @@ class _StridePainter extends CustomPainter {
       c.drawLine(eb, hd, p);
     }
     c.drawLine(hip, sh, p);
-    c.drawCircle(Offset(sh.dx + math.sin(lean) * 5.8, sh.dy - 5.8), 4.3, Paint()..color = Colors.black87);
+    final head = Offset(sh.dx + math.sin(lean) * 5.8, sh.dy - 5.8);
+    c.drawCircle(head, 4.3, Paint()..color = Colors.black87);
+    if (female) {
+      // braid from the back of the head, swinging with the stride
+      final sway = math.sin(phase * 2) * 2.2;
+      final bp = Paint()
+        ..color = Colors.black87
+        ..strokeWidth = 2.6
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke;
+      c.drawPath(
+          ui.Path()
+            ..moveTo(head.dx - 3.2, head.dy - 0.5)
+            ..quadraticBezierTo(head.dx - 8, head.dy + 0.5 + sway * 0.4, head.dx - 10.5, head.dy + 4 + sway),
+          bp);
+    }
     c.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _StridePainter old) => old.phase != phase || old.walk != walk;
+  bool shouldRepaint(covariant _StridePainter old) => old.phase != phase || old.walk != walk || old.female != female;
+}
+
+
+/// Half-circle dial: a soft arc and a red needle at [frac] (0 = slow, 1 = fast).
+class _SpeedoPainter extends CustomPainter {
+  final double frac;
+  final Color tone, ink;
+  const _SpeedoPainter(this.frac, this.tone, this.ink);
+
+  @override
+  void paint(Canvas c, Size sz) {
+    final ctr = Offset(sz.width / 2, sz.height - 3);
+    final rad = sz.width / 2 - 5;
+    final arc = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5
+      ..strokeCap = StrokeCap.round
+      ..color = tone.withOpacity(0.55);
+    c.drawArc(Rect.fromCircle(center: ctr, radius: rad), math.pi, math.pi, false, arc);
+    final tick = Paint()
+      ..color = ink.withOpacity(0.55)
+      ..strokeWidth = 1;
+    for (var k = 0; k <= 5; k++) {
+      final a = math.pi + math.pi * k / 5;
+      c.drawLine(ctr + Offset(math.cos(a), math.sin(a)) * (rad - 6),
+          ctr + Offset(math.cos(a), math.sin(a)) * (rad - 2), tick);
+    }
+    final a = math.pi + math.pi * frac.clamp(0.0, 1.0);
+    final needle = Paint()
+      ..color = const Color(0xFFD32F2F)
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    c.drawLine(ctr, ctr + Offset(math.cos(a), math.sin(a)) * (rad - 3), needle);
+    c.drawCircle(ctr, 3, Paint()..color = const Color(0xFFD32F2F));
+  }
+
+  @override
+  bool shouldRepaint(covariant _SpeedoPainter old) =>
+      old.frac != frac || old.tone != tone || old.ink != ink;
 }

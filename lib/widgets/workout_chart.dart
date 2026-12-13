@@ -33,7 +33,8 @@ class _L {
   static final double right = _w('10:00') + 2 * gap;
   static const top = 6.0;
   static const collapsed = 7.0; // width of a folded scale
-  static const bottom = 34.0;
+  static const bottom = 40.0;
+  static const axisBtn = 46.0; // the time / km buttons at the left of the two axis rows
 
   static double _w(String s) {
     final tp = TextPainter(
@@ -74,6 +75,7 @@ class WorkoutChart extends StatefulWidget {
   /// can then reach the start and the finish).
   final bool overscroll;
   final bool showEff; // efficiency line (metres per heartbeat)
+  final bool showPower; // running power line (watts)
   final int curve; // line smoothness 0..4 (drawing only, data untouched)
   final bool overviewPace; // overview strip shows pace instead of HR
   final VoidCallback? onToggleOverview;
@@ -102,6 +104,7 @@ class WorkoutChart extends StatefulWidget {
     this.onToggleScale,
     this.overscroll = false,
     this.showEff = false,
+    this.showPower = false,
     this.curve = 1,
     this.overviewPace = false,
     this.onToggleOverview,
@@ -515,6 +518,7 @@ class WorkoutChartState extends State<WorkoutChart>
                   right: _rw,
                   lang: Lang.code.value,
                   showEff: widget.showEff,
+                  showPower: widget.showPower,
                   curve: widget.curve,
                   lapFlags: widget.lapFlags,
                 ),
@@ -753,6 +757,7 @@ class _ChartPainter extends CustomPainter {
   final double left, right;
   final String lang;
   final bool showEff;
+  final bool showPower;
   final int curve;
   final bool lapFlags;
 
@@ -769,6 +774,7 @@ class _ChartPainter extends CustomPainter {
     required this.right,
     required this.lang,
     this.showEff = false,
+    this.showPower = false,
     this.curve = 1,
     this.lapFlags = false,
     this.selection,
@@ -816,6 +822,7 @@ class _ChartPainter extends CustomPainter {
     _laps(canvas);
     _hrMaxLine(canvas);
     if (showEff) _effLine(canvas);
+    if (showPower) _powerLine(canvas);
     if (showCadence) _cadence(canvas);
     _line(canvas, series.paceMin, yPace, paceColor, 2.0,
         gapColor: paceColor, keep: series.paceExt.map((e) => e.abs() - 1).toSet());
@@ -896,8 +903,26 @@ class _ChartPainter extends CustomPainter {
     if (fin.length < 20) return;
     final lo = fin[(fin.length * 0.05).floor()], hi = fin[(fin.length * 0.95).floor()];
     if (hi - lo < 1e-6) return;
-    const col = Color(0xFF8E24AA);
-    final color = pal.dark ? const Color(0xFFE1A6F0) : col;
+    const col = Color(0xFFE0A800); // dark yellow by day, orange at night: purple is the distance axis
+    final color = pal.dark ? const Color(0xFFFFA726) : col;
+    _line(
+        c,
+        v,
+        (x) => plot.bottom - ((x - lo) / (hi - lo)).clamp(-0.05, 1.05) * plot.height * 0.9 - plot.height * 0.05,
+        color,
+        1.6,
+        gapColor: color.withOpacity(0.5));
+  }
+
+  /// Running power: watts, own scale (5th..95th percentile of the non-zero samples).
+  void _powerLine(Canvas c) {
+    final v = series.pow;
+    if (v.isEmpty) return;
+    final fin = v.where((x) => x.isFinite && x > 0).toList()..sort();
+    if (fin.length < 20) return;
+    final lo = fin[(fin.length * 0.05).floor()], hi = fin[(fin.length * 0.95).floor()];
+    if (hi - lo < 1e-6) return;
+    final color = pal.dark ? const Color(0xFF66BB6A) : const Color(0xFF2E7D32);
     _line(
         c,
         v,
@@ -1454,9 +1479,10 @@ class _ChartPainter extends CustomPainter {
       if (series.pauseAt(t) != null) continue;
       final x = xT(t);
       if (x - lastTx < 40) continue;
+      if (x < _L.axisBtn + 14) continue; // under the axis buttons
       lastTx = x;
       final major = t % 60 == 0;
-      _text(c, _fmtHms(t), Offset(x, plot.bottom + 3),
+      _text(c, _fmtHms(t), Offset(x, plot.bottom + 4),
           major ? pal.timeAxis : pal.timeAxis.withOpacity(0.7), 10,
           center: true, bold: true);
     }
@@ -1478,10 +1504,11 @@ class _ChartPainter extends CustomPainter {
       final t = series.timeAtDist(km * 1000);
       if (t == null || t < t0 || t > t1) continue;
       final x = xT(t);
+      if (x < _L.axisBtn + 14) continue; // under the axis buttons
       final whole = (km - km.round()).abs() < 1e-6;
       _text(c,
-          '${Lang.num(km.toStringAsFixed(ds < 0.1 ? 2 : (whole ? 0 : 1)))} ${tr('км', 'km')}',
-          Offset(x, plot.bottom + 18), whole ? pal.distAxis : pal.distAxis.withOpacity(0.7), 10,
+          Lang.num(km.toStringAsFixed(ds < 0.1 ? 2 : (whole ? 0 : 1))),
+          Offset(x, plot.bottom + 22), whole ? pal.distAxis : pal.distAxis.withOpacity(0.7), 10,
           center: true, bold: true);
     }
   }
@@ -1581,6 +1608,7 @@ class _ChartPainter extends CustomPainter {
       old.right != right ||
       old.lang != lang ||
       old.showEff != showEff ||
+      old.showPower != showPower ||
       old.curve != curve;
 }
 

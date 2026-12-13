@@ -20,8 +20,8 @@ class FolderStore {
   static String? uri;
   static String? name;
 
-  /// Runkee folder: holds "files" (workouts, = [uri]) and "keys" (settings
-  /// backup); both are created when missing.
+  /// Runkee folder: holds "Tracks" (workouts, = [uri]) and "Settings" (settings
+  /// backup); both are created when missing. Older builds named them files/keys.
   static String? rootUri, rootName, keysUri;
 
   static Future<void> load() async {
@@ -31,9 +31,30 @@ class FolderStore {
     rootUri = p.getString('root_uri');
     rootName = p.getString('root_name');
     keysUri = p.getString('keys_uri');
+    if (rootUri != null && (uri?.endsWith('#sub=files') == true || keysUri?.endsWith('#sub=keys') == true)) {
+      try {
+        await _makeSubs(rootUri!, p);
+      } catch (_) {}
+    }
   }
 
-  /// Picks the Runkee folder and makes files/ and keys/ inside it.
+  static const tracksDir = 'Tracks', settingsDir = 'Settings';
+
+  /// Makes (or renames old files/keys into) Tracks and Settings and stores them.
+  static Future<bool> _makeSubs(String u, SharedPreferences p) async {
+    final files = await _ch.invokeMethod<String>('subdir', {'tree': u, 'name': tracksDir, 'old': 'files'});
+    final keys = await _ch.invokeMethod<String>('subdir', {'tree': u, 'name': settingsDir, 'old': 'keys'});
+    if (files == null || keys == null) return false;
+    keysUri = keys;
+    uri = files;
+    name = '${rootName ?? u}/$tracksDir';
+    await p.setString('keys_uri', keys);
+    await p.setString('folder_uri', files);
+    await p.setString('folder_name', name!);
+    return true;
+  }
+
+  /// Picks the Runkee folder and makes Tracks/ and Settings/ inside it.
   static Future<bool> pickRoot() async {
     final u = await _ch.invokeMethod<String>('pick');
     if (u == null) return false;
@@ -41,20 +62,16 @@ class FolderStore {
     try {
       n = await _ch.invokeMethod<String>('name', {'uri': u});
     } catch (_) {}
-    final files = await _ch.invokeMethod<String>('subdir', {'tree': u, 'name': 'files'});
-    final keys = await _ch.invokeMethod<String>('subdir', {'tree': u, 'name': 'keys'});
-    if (files == null || keys == null) return false;
-    rootUri = u;
-    rootName = n ?? u;
-    keysUri = keys;
-    uri = files;
-    name = '$rootName/files';
     final p = await SharedPreferences.getInstance();
+    final old = rootName;
+    rootName = n ?? u;
+    if (!await _makeSubs(u, p)) {
+      rootName = old;
+      return false;
+    }
+    rootUri = u;
     await p.setString('root_uri', u);
     await p.setString('root_name', rootName!);
-    await p.setString('keys_uri', keys);
-    await p.setString('folder_uri', files);
-    await p.setString('folder_name', name!);
     return true;
   }
 
@@ -94,7 +111,7 @@ class FolderStore {
   /// Folder for the settings backup: keys/ of the Runkee folder, else the
   /// workouts folder.
   static String? get backupUri => keysUri ?? uri;
-  static String? get backupName => keysUri != null ? '$rootName/keys' : name;
+  static String? get backupName => keysUri != null ? '$rootName/$settingsDir' : name;
 
   /// Workout files in the folder, newest first.
   static Future<List<FolderFile>> list({bool all = false, String? dir}) async {

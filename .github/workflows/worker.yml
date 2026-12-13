@@ -1,0 +1,50 @@
+name: Deploy Runkee Worker (Cloudflare)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'worker/**'
+      - '.github/workflows/worker.yml'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: KV namespace (find or make)
+        run: |
+          API="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces"
+          ID=$(curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API?per_page=100" \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const n=(j.result||[]).find(x=>x.title==="runkee-kv");console.log(n?n.id:"")})')
+          if [ -z "$ID" ]; then
+            ID=$(curl -sS -X POST -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
+              --data '{"title":"runkee-kv"}' "$API" \
+              | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.result?j.result.id:"")})')
+          fi
+          [ -n "$ID" ] || { echo "No KV namespace id"; exit 1; }
+          sed -i "s/KV_NAMESPACE_ID/$ID/" wrangler.toml
+          echo "KV namespace ready"
+
+      - name: Deploy
+        run: npx --yes wrangler@4 deploy
+
+      - name: Secrets
+        env:
+          VC_KEY: ${{ secrets.VISUALCROSSING_KEY }}
+          TESTER_EMAILS: ${{ secrets.TESTER_EMAILS }}
+        run: |
+          printf '%s' "$VC_KEY" | npx --yes wrangler@4 secret put VC_KEY
+          printf '%s' "${TESTER_EMAILS:-none@invalid}" | npx --yes wrangler@4 secret put TESTER_EMAILS

@@ -26,6 +26,12 @@ class _ZonesScreenState extends State<ZonesScreen> {
   late bool _useWatch = widget.initial.useWatch;
   late int _paceN = widget.initial.paceCount;
 
+  // zones the watch had (from the open workout, or the last one that had them)
+  late List<int> _wz = widget.workout?.watchZones ?? const [];
+  late int? _wMax = widget.workout?.watchMax;
+  late int? _wLthr = widget.workout?.watchLthr;
+  late int? _wRest = widget.workout?.watchRest;
+
   late final _lthr = _ctl('${widget.initial.lthr}');
   late final _max = _ctl('${widget.initial.hrMax}');
   late final _rest = _ctl('${widget.initial.rest}');
@@ -54,6 +60,25 @@ class _ZonesScreenState extends State<ZonesScreen> {
     _setPct(z.method == 'manual' || z.pct.length != _n - 1 ? HrZones.presetFor(_methodOr('lthr'), _n) : z.pct);
     _setBpm(z.uppers.length == _n - 1 ? z.uppers : _evenBpm(_n));
     _setPacePct(z.pacePct.length == _paceN - 1 ? z.pacePct : HrZones.pacePresets[_paceN]!);
+    // watch zones are in use: show them in the fields as soon as the screen opens
+    if (_wz.length < 4) {
+      SettingsStore.loadLastWatch().then((m) {
+        if (m == null || !mounted) return;
+        final zs = ((m['z'] as List?) ?? const []).map((e) => (e as num).toInt()).toList();
+        if (zs.length < 4) return;
+        setState(() {
+          _wz = zs;
+          _wMax = (m['max'] as num?)?.toInt();
+          _wLthr = (m['lthr'] as num?)?.toInt();
+          _wRest = (m['rest'] as num?)?.toInt();
+        });
+        if (_useWatch) _fromFile();
+      });
+    } else if (_useWatch) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fromFile();
+      });
+    }
   }
 
   String _methodOr(String d) => _method == 'manual' ? d : _method;
@@ -126,8 +151,8 @@ class _ZonesScreenState extends State<ZonesScreen> {
   }
 
   void _fromFile() {
-    final w = widget.workout!;
-    final z = const HrZones().fromWatch(w.watchZones, max: w.watchMax, lthr: w.watchLthr, rest: w.watchRest);
+    if (_wz.length < 4) return;
+    final z = const HrZones().fromWatch(_wz, max: _wMax, lthr: _wLthr, rest: _wRest);
     setState(() {
       _method = 'manual';
       _n = z.count;
@@ -138,20 +163,30 @@ class _ZonesScreenState extends State<ZonesScreen> {
     });
   }
 
-  Future<void> _save() async {
+  bool _warned = false;
+
+  /// Saves on leaving the screen (no Save button). Wrong numbers: the message once, and
+  /// the next way out leaves without saving.
+  Future<void> _leave() async {
+    final ok = await _save();
+    if (!ok && _warned && mounted) Navigator.pop(context);
+    _warned = !ok;
+  }
+
+  Future<bool> _save() async {
     final up = _uppers;
     for (var k = 1; k < up.length; k++) {
       if (up[k] <= up[k - 1]) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(tr('Границы зон должны расти снизу вверх.', 'Zone bounds must go up from zone to zone.'))));
-        return;
+        return false;
       }
     }
     final pace = _parseMmss(_ltPace.text);
     if (pace == null) {
       ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(tr('Пороговый темп в виде 5:21.', 'Threshold pace as 5:21.'))));
-      return;
+      return false;
     }
     final z = widget.initial.copyWith(
       count: _n,
@@ -169,6 +204,7 @@ class _ZonesScreenState extends State<ZonesScreen> {
     );
     await SettingsStore.saveZones(z);
     if (mounted) Navigator.pop(context, z);
+    return true;
   }
 
   // ---- widgets ----------------------------------------------------------
@@ -228,10 +264,14 @@ class _ZonesScreenState extends State<ZonesScreen> {
                     ? 'Z$_paceN  ${tr('быстрее', 'faster than')} ${_mmss(pb[k - 1])}'
                     : 'Z${k + 1}  ${_mmss(pb[k - 1])} – ${_mmss(pb[k])}',
     ];
-    final w = widget.workout;
-    final hasWatch = w != null && w.watchZones.length >= 4;
+    final hasWatch = _wz.length >= 4;
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leave();
+      },
+      child: Scaffold(
       appBar: AppBar(title: Text(tr('Зоны', 'Zones'))),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
@@ -239,7 +279,10 @@ class _ZonesScreenState extends State<ZonesScreen> {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             value: _useWatch,
-            onChanged: (v) => setState(() => _useWatch = v),
+            onChanged: (v) {
+              setState(() => _useWatch = v);
+              if (v && _wz.length >= 4) _fromFile();
+            },
             title: Text(tr('Зоны из часов, если они есть в файле', 'Zones from the watch when the file has them')),
             subtitle: Text(tr('Тренировка показывается в зонах, которые были на часах в тот день.',
                 'A workout is shown in the zones the watch had that day.')),
@@ -250,7 +293,7 @@ class _ZonesScreenState extends State<ZonesScreen> {
               child: TextButton.icon(
                 onPressed: _fromFile,
                 icon: const Icon(Icons.watch_outlined),
-                label: Text('${tr('Взять из этой тренировки', 'Take from this workout')}: ${w.watchZones.join(' / ')}'),
+                label: Text('${tr('Взять из этой тренировки', 'Take from this workout')}: ${_wz.join(' / ')}'),
               ),
             ),
 
@@ -323,10 +366,9 @@ class _ZonesScreenState extends State<ZonesScreen> {
           ]),
           _preview(paceRows),
 
-          const SizedBox(height: 20),
-          FilledButton(onPressed: _save, child: Text(tr('Сохранить', 'Save'))),
+          const SizedBox(height: 12),
         ],
       ),
-    );
+    ));
   }
 }

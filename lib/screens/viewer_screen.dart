@@ -16,6 +16,8 @@ import '../models/palette.dart';
 import '../models/workout_point.dart';
 import '../services/folder_store.dart';
 import '../services/series_processor.dart';
+import '../services/premium.dart';
+import 'paywall_screen.dart';
 import '../services/settings_store.dart';
 import '../services/updater.dart';
 import '../services/weather.dart';
@@ -91,7 +93,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   /// file has them and the setting allows it, otherwise the settings.
   HrZones get _zonesNow {
     final d = _data;
-    if (d != null && _zones.useWatch && d.watchZones.length >= 4) {
+    if (d != null && (_zones.useWatch || !Premium.pro.value) && d.watchZones.length >= 4) {
       return _zones.fromWatch(d.watchZones, max: d.watchMax, lthr: d.watchLthr, rest: d.watchRest);
     }
     return _zones;
@@ -113,6 +115,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   bool _lock = true; // runner/cursor pinned to the middle of the chart
   int _smoothing = 1;
   bool _showEff = false;
+  bool _showPower = false;
   String _trackColor = 'hr';
   WorkoutWeather? _weather;
   bool _overviewPace = false;
@@ -130,6 +133,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   void initState() {
     super.initState();
     _loadSettings();
+    Premium.pro.addListener(_onPro);
     WidgetsBinding.instance.addObserver(this);
     _viewport.addListener(_onViewport);
     // look for a newer version a moment after start
@@ -153,6 +157,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
 
   @override
   void dispose() {
+    Premium.pro.removeListener(_onPro);
     WidgetsBinding.instance.removeObserver(this);
     _playTimer?.cancel();
     _shakeSub?.cancel();
@@ -182,9 +187,24 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     if (mounted) setState(() {});
   }
 
+  void _onPro() {
+    if (!Premium.pro.value) _stopPlay();
+    if (mounted) setState(() {});
+  }
+
+  /// true when Premium is on; otherwise opens the Premium screen (and refreshes after it).
+  bool _gate() {
+    if (Premium.pro.value) return true;
+    needPro(context).then((_) {
+      if (mounted) setState(() {});
+    });
+    return false;
+  }
+
   void _togglePlay() {
     final s = _series;
     if (s == null) return;
+    if (!_playing && !_gate()) return;
     if (_playing) return _stopPlay();
     _playT = _cursorT ?? s.tMin;
     if (_playT >= s.tMax - 1) _playT = s.tMin;
@@ -225,7 +245,9 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     final (lo, ro) = await SettingsStore.loadScales();
     final lock = await SettingsStore.loadLock();
     _smoothing = await SettingsStore.loadSmoothing();
-    _showEff = false; // efficiency and cadence lines start off every time
+    _showEff = false; // efficiency, cadence and power lines start off every time
+    _showPower = false;
+    _applySystemUi();
     _trackColor = await SettingsStore.loadTrackColor();
     _overviewPace = await SettingsStore.flag('overview_pace');
     _trail = await SettingsStore.flag('trail');
@@ -286,6 +308,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
               watchLthr: d.watchLthr,
               sport: d.sport,
               subSport: d.subSport,
+              female: d.female,
             ),
             r.series);
       }
@@ -295,12 +318,16 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
       _stopPlay();
       setState(() {
         _data = r.data;
+        if (r.data.watchZones.length >= 4) {
+          SettingsStore.saveLastWatch(r.data.watchZones,
+              max: r.data.watchMax, lthr: r.data.watchLthr, rest: r.data.watchRest);
+        }
         _series = r.series;
         _cursorT = null;
         _selLap = null;
         _sel = null;
         _mapOpen = r.series.lat.any((e) => e != null); // chart + map by default
-        _excluded = saved ?? {}; // all laps count as working until marked
+        _excluded = Premium.pro.value ? (saved ?? {}) : {}; // all laps count as working until marked (free: always)
         _loading = false;
         _weather = null;
       });
@@ -336,7 +363,9 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   /// Saves an opened workout into the folder under a readable name, once:
   /// "2026-12-08 15-36 Порог 13,77 км · Chisinau Бег по пересеченной местности.zip".
   Future<void> _saveToFolder(String path, WorkoutData d, ProcessedSeries s) async {
-    final name = _folderName(path, d, s);
+    if (!Premium.pro.value) return;
+    final rename = await SettingsStore.flag('rename_files');
+    final name = rename ? _folderName(path, d, s) : p.basename(path);
     if (await FolderStore.find(name) != null) return;
     if (await FolderStore.save(path, name)) _loadFolder();
   }
@@ -413,6 +442,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   }
 
   Future<void> _showFolder() async {
+    if (!_gate()) return;
     await _loadFolder();
     if (!mounted) return;
     showModalBottomSheet(
@@ -446,6 +476,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     final eff = await SettingsStore.loadEff();
     final trail = await SettingsStore.flag('trail');
     final bubble = await SettingsStore.flag('bubble');
+    _applySystemUi();
     if (!mounted) return;
     setState(() {
       _zones = z;
@@ -473,16 +504,16 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
       return;
     }
     if (i >= s.length) return;
-    const vcKey = String.fromEnvironment('VC_KEY');
-    if (!isLab && vcKey.isEmpty) return;
+
     final w = await WeatherService.get(_keyOf(d), s.lat[i]!, s.lon[i]!, st.toUtc(), en.toUtc(),
-        provider: isLab ? 'open-meteo' : 'visualcrossing', vcKey: vcKey);
+        provider: isLab ? 'open-meteo' : 'visualcrossing');
     if (mounted && identical(_data, d)) setState(() => _weather = w);
   }
 
   void _showWeather() {
     final w = _weather;
     if (w == null) return;
+    if (!_gate()) return;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -496,6 +527,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   // ---- interactions --------------------------------------------------------
 
   Future<void> _editZones() async {
+    if (!_gate()) return;
     final r = await Navigator.push<HrZones>(
       context,
       MaterialPageRoute(builder: (_) => ZonesScreen(initial: _zones, workout: _data)),
@@ -536,6 +568,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     final sel = _sel;
     final s = _series;
     if (sel == null || s == null) return;
+    if (!_gate()) return;
     setState(() {
       _slide = !_slide;
       if (_slide) {
@@ -554,6 +587,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   void _toggleAxis() {
     final s = _series;
     if (s == null) return;
+    if (!_gate()) return;
     final vr = _viewport.value;
     final mid = _cursorT ?? s.fromD((s.toD(vr.t0) + s.toD(vr.t1)) / 2);
     setState(() {
@@ -565,6 +599,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   }
 
   void _toggleLock() {
+    if (!_lock && !_gate()) return;
     setState(() {
       _lock = !_lock;
       if (!_lock) _slide = false; // a sliding selection needs the middle line
@@ -612,6 +647,10 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   }
 
   void _onSelect(ViewRange? r, {bool refit = true}) {
+    if (r != null && !Premium.pro.value) {
+      _gate();
+      return;
+    }
     final wasNull = _sel == null;
     setState(() {
       _sel = r;
@@ -656,6 +695,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   Future<void> _toggleLap(LapStats l) async {
     final d = _data;
     if (d == null) return;
+    if (!_gate()) return;
     final next = Set<int>.from(_excluded);
     if (!next.remove(l.index)) next.add(l.index);
     setState(() => _excluded = next);
@@ -666,6 +706,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   Future<void> _toggleAllLaps(ProcessedSeries s) async {
     final d = _data;
     if (d == null) return;
+    if (!_gate()) return;
     final next = _excluded.isEmpty ? {for (final l in s.laps) l.index} : <int>{};
     setState(() => _excluded = next);
     await SettingsStore.saveExcluded(_keyOf(d), next);
@@ -736,7 +777,18 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
           },
         ),
       ),
-              SummaryView(data: _data!, series: s, pal: _pal, excluded: _excluded, zones: _zonesNow),
+              ValueListenableBuilder<bool>(
+                valueListenable: Premium.pro,
+                builder: (ctx, pro, _) => pro
+                    ? SummaryView(data: _data!, series: s, pal: _pal, excluded: _excluded, zones: _zonesNow)
+                    : Center(
+                        child: FilledButton.icon(
+                          icon: const Icon(Icons.lock_outline),
+                          label: Text(tr('Сводка в Premium', 'Summary is in Premium')),
+                          onPressed: () => needPro(ctx),
+                        ),
+                      ),
+              ),
             ]),
           ),
         ]),
@@ -745,6 +797,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   }
 
   void _showRecent() {
+    if (!_gate()) return;
     showModalBottomSheet(
       sheetAnimationStyle: AnimationStyle.noAnimation,
       context: context,
@@ -1000,7 +1053,19 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
 
   void _setFull(bool v) {
     setState(() => _full = v);
-    SystemChrome.setEnabledSystemUIMode(v ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+    _applySystemUi();
+  }
+
+  /// Phone status bar: hidden by the setting "Hide the status bar"; the chart's full screen hides everything.
+  Future<void> _applySystemUi() async {
+    final hide = await SettingsStore.flag('hide_status');
+    if (_full) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else if (hide) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: [SystemUiOverlay.bottom]);
+    } else {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
   }
 
   // ---- build -------------------------------------------------------------------
@@ -1203,6 +1268,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
       onToggleScale: _toggleScale,
       overscroll: _lock,
       showEff: _showEff,
+      showPower: _showPower,
       curve: _smoothing,
       overviewPace: _overviewPace,
       onToggleOverview: () {
@@ -1211,7 +1277,40 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
       },
     );
 
-    Widget main = chart;
+    // time / km buttons at the left of the two axis rows: the lit one is the axis in use
+    Widget axisBtn(String label, bool on, Color c, bool toDist) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            if (_byDistance != toDist) _toggleAxis();
+          },
+          child: Container(
+            width: 46,
+            height: 19,
+            margin: const EdgeInsets.only(bottom: 1),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: on ? c : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: on ? c : c.withOpacity(0.55), width: 0.8),
+            ),
+            child: Text(label,
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: on ? (pal.dark ? const Color(0xFF1C1C1C) : Colors.white) : c)),
+          ),
+        );
+    Widget main = Stack(children: [
+      Positioned.fill(child: chart),
+      Positioned(
+        left: 1,
+        bottom: 0,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          axisBtn(tr('Время', 'Time'), !_byDistance, pal.timeAxis, false),
+          axisBtn(tr('Км', 'Km'), _byDistance, pal.distAxis, true),
+        ]),
+      ),
+    ]);
     if (_mapOpen) {
       final map = ValueListenableBuilder<ViewRange>(
         valueListenable: _viewport,
@@ -1225,7 +1324,8 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
             segT1: b,
             cursorT: _cursorT,
             fitToken: _fitToken,
-            satellite: _satellite,
+            satellite: _satellite && Premium.pro.value,
+            showRunner: Premium.pro.value,
             // time of day where the runner is
             title: _clockAt(_cursorT ?? a),
             onClose: () => setState(() => _mapOpen = false),
@@ -1236,6 +1336,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
             dark: pal.dark,
             colorMode: _trackColor,
             zones: _zonesNow,
+            female: _data?.female ?? false,
             onColorMode: (m) {
               setState(() => _trackColor = m);
               SettingsStore.saveTrackColor(m);
@@ -1250,10 +1351,12 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
             playRate: _playing ? _speeds[_speedIdx].toDouble() : 1,
             followRunner: _followRunner,
             onFollowRunner: (v) {
+              if (!_gate()) return;
               setState(() => _followRunner = v);
               SettingsStore.setFlag('follow_runner', v);
             },
             onToggleSatellite: () {
+              if (!_gate()) return;
               setState(() => _satellite = !_satellite);
               SettingsStore.saveSatellite(_satellite);
             },
@@ -1274,11 +1377,16 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     }
 
     if (_full && landscape) {
+      // With the map open its own buttons take the right edge, so these two go
+      // to the right edge of the chart instead of on top of them.
+      final pad = MediaQuery.of(context).padding;
+      final w = MediaQuery.of(context).size.width - pad.left - pad.right;
+      final btnRight = _mapOpen ? pad.right + (w - 2) * 2 / 5 + 2 + 6 : 6.0;
       return Stack(children: [
         Positioned.fill(
           child: SafeArea(
             child: Column(children: [
-              _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, lapFlags: _lapFlags, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
+              _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
               if (_sel != null)
                 _SelectionBar(
                   stats: s.rangeStats(_sel!.t0, _sel!.t1),
@@ -1294,7 +1402,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
           ),
         ),
         Positioned(
-          right: 6,
+          right: btnRight,
           top: 70, // below the data line and the overview strip
           child: Material(
             color: pal.surface.withOpacity(0.85),
@@ -1307,7 +1415,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
           ),
         ),
         Positioned(
-          right: 6,
+          right: btnRight,
           top: 120,
           child: Material(
             color: pal.surface.withOpacity(0.85),
@@ -1325,7 +1433,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
 
     return Column(
       children: [
-        _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, lapFlags: _lapFlags, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
+        _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
         if (_sel != null)
           _SelectionBar(
             stats: s.rangeStats(_sel!.t0, _sel!.t1),
@@ -1344,7 +1452,9 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
           pal: pal,
           showCadence: _showCadence,
           cadenceAvailable: _data?.hasCadence ?? false,
-          onCadence: (v) => setState(() => _showCadence = v),
+          onCadence: (v) {
+            if (_gate()) setState(() => _showCadence = v);
+          },
           viewport: _viewport,
           onReset: () => _chartKey.currentState?.resetZoom(),
           onFitAll: () => _chartKey.currentState?.fitAll(),
@@ -1355,8 +1465,14 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
                   })
               : null,
           onFull: landscape ? () => _setFull(true) : null,
+          showPower: _showPower,
+          hasPower: _data?.hasPower ?? false,
+          onPower: () {
+            if (_gate()) setState(() => _showPower = !_showPower);
+          },
           showEff: _showEff,
           onEff: () {
+            if (!_gate()) return;
             setState(() => _showEff = !_showEff);
             SettingsStore.saveEff(_showEff);
           },
@@ -1387,21 +1503,28 @@ Widget _item(String v, Color c, Palette pal, [String? unit]) => Padding(
 
 /// Values under the cursor.
 class _Readout extends StatelessWidget {
+  static const height = 46.0;
   final ProcessedSeries series;
   final double? t;
   final Palette pal;
-  final bool eff;
+  final bool eff, power;
   final bool lapFlags;
   final VoidCallback? onLapFlags;
   const _Readout(
-      {required this.series, required this.pal, this.t, this.eff = false, this.lapFlags = false, this.onLapFlags});
+      {required this.series,
+      required this.pal,
+      this.t,
+      this.eff = false,
+      this.power = false,
+      this.lapFlags = false,
+      this.onLapFlags});
 
   @override
   Widget build(BuildContext context) {
     final tt = t;
     if (tt == null) {
       return Container(
-        height: 30,
+        height: _Readout.height,
         color: pal.surface,
         alignment: Alignment.center,
         child: Text(
@@ -1417,34 +1540,52 @@ class _Readout extends StatelessWidget {
     final hr = series.hr[i];
     final pace = series.paceMin[i];
     final cad = series.cad[i];
+    final hasPow = series.power.isNotEmpty && (series.power[i] ?? 0) > 0;
+    final hasEff = series.eff.isNotEmpty && series.eff[i].isFinite;
+    final green = pal.dark ? const Color(0xFF66BB6A) : const Color(0xFF2E7D32);
+    final amber = pal.dark ? const Color(0xFFFFA726) : const Color(0xFFE0A800);
+    // two rows: time, distance, elevation, efficiency / pace, heart rate, cadence, power
+    final top = <Widget>[
+      _item(fmtHms(tt), pal.text, pal),
+      _item(fmtKm(series.dist[i]), pal.text, pal, tr('км', 'km')),
+      _item('${series.ele[i].round()}', pal.eleText, pal, tr('м', 'm')),
+      if (hasEff) _item(Lang.num(series.eff[i].toStringAsFixed(2)), amber, pal, tr('м/уд', 'm/beat')),
+    ];
+    final bottom = <Widget>[
+      _item(fmtPace(pace), pal.pace, pal, tr('/км', '/km')),
+      _item(hr.isNaN ? '–' : '${hr.round()}', pal.hr, pal, tr('уд', 'bpm')),
+      if (!cad.isNaN) _item('${cad.round()}', pal.cad, pal, tr('шаг', 'spm')),
+      if (hasPow) _item('${series.power[i]!.round()}', green, pal, tr('Вт', 'W')),
+    ];
     return Container(
-      height: 30,
+      height: _Readout.height,
       color: pal.surface,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            // tap: lap flags on the map on / off (faded while off)
-            if (lap != null)
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: onLapFlags,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Opacity(opacity: lapFlags ? 1 : 0.55, child: LapFlag(lap.index, size: 22)),
-                ),
+      child: Row(
+        children: [
+          // tap: lap flags on the map on / off (faded while off)
+          if (lap != null)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onLapFlags,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Opacity(opacity: lapFlags ? 1 : 0.55, child: LapFlag(lap.index, size: 22)),
               ),
-            _item(fmtHms(tt), pal.text, pal),
-            _item(fmtKm(series.dist[i]), pal.text, pal, tr('км', 'km')),
-            _item(hr.isNaN ? '–' : '${hr.round()}', pal.hr, pal, tr('уд', 'bpm')),
-            _item(fmtPace(pace), pal.pace, pal, tr('/км', '/km')),
-            if (!cad.isNaN) _item('${cad.round()}', pal.cad, pal, tr('шаг', 'spm')),
-            _item('${series.ele[i].round()}', pal.eleText, pal, tr('м', 'm')),
-            if (eff && series.eff.isNotEmpty && series.eff[i].isFinite)
-              _item(Lang.num(series.eff[i].toStringAsFixed(2)),
-                  pal.dark ? const Color(0xFFE1A6F0) : const Color(0xFF8E24AA), pal, tr('м/уд', 'm/beat')),
-          ],
-        ),
+            ),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(height: _Readout.height / 2, child: Row(children: top)),
+                  SizedBox(height: _Readout.height / 2, child: Row(children: bottom)),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1537,6 +1678,8 @@ class _Controls extends StatelessWidget {
   final VoidCallback? onFull;
   final bool showEff;
   final VoidCallback? onEff;
+  final bool showPower, hasPower;
+  final VoidCallback? onPower;
   final bool byDistance;
   final VoidCallback? onAxis;
   final bool lock;
@@ -1561,6 +1704,9 @@ class _Controls extends StatelessWidget {
     this.onFull,
     this.showEff = false,
     this.onEff,
+    this.showPower = false,
+    this.hasPower = false,
+    this.onPower,
     this.byDistance = false,
     this.onAxis,
     this.lock = false,
@@ -1586,7 +1732,9 @@ class _Controls extends StatelessWidget {
         top: false,
         child: SizedBox(
           height: 44,
-          child: Row(
+          child: Row(children: [
+            Expanded(
+              child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
               ValueListenableBuilder<ViewRange>(
@@ -1622,10 +1770,21 @@ class _Controls extends StatelessWidget {
                 icon: Icon(Icons.trending_up,
                     size: 22,
                     color: showEff
-                        ? (pal.dark ? const Color(0xFFE1A6F0) : const Color(0xFF8E24AA))
+                        ? (pal.dark ? const Color(0xFFFFA726) : const Color(0xFFE0A800))
                         : pal.muted),
                 onPressed: onEff,
               ),
+              if (hasPower)
+                IconButton(
+                  tooltip: tr('Мощность', 'Power'),
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.bolt,
+                      size: 22,
+                      color: showPower
+                          ? (pal.dark ? const Color(0xFF66BB6A) : const Color(0xFF2E7D32))
+                          : pal.muted),
+                  onPressed: onPower,
+                ),
               // play / pause and the speed (tap the ×N to change it)
               Row(mainAxisSize: MainAxisSize.min, children: [
                 IconButton(
@@ -1641,7 +1800,7 @@ class _Controls extends StatelessWidget {
                   behavior: HitTestBehavior.opaque,
                   onTap: onSpeed,
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
                     child: Text('×$speed',
                         style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: _Ic.coral)),
                   ),
@@ -1655,10 +1814,12 @@ class _Controls extends StatelessWidget {
                     size: 22, color: lock ? pal.pace : pal.muted),
                 onPressed: onLock,
               ),
-              if (onFull != null)
-                b(Icons.fullscreen, tr('График на весь экран', 'Chart full screen'), onFull, _Ic.indigo),
             ],
           ),
+            ),
+            if (onFull != null)
+              b(Icons.fullscreen, tr('График на весь экран', 'Chart full screen'), onFull, _Ic.indigo),
+          ]),
         ),
       ),
     );

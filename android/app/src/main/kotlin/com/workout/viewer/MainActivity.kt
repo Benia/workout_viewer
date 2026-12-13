@@ -155,6 +155,16 @@ class MainActivity : FlutterActivity() {
         }
         pending = receive(intent)
 
+        // device id for the testers' gift (stays the same when the app is reinstalled)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/device")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "id") {
+                    result.success(Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "")
+                } else {
+                    result.notImplemented()
+                }
+            }
+
         // install a downloaded update over the current app
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/install")
             .setMethodCallHandler { call, result ->
@@ -267,7 +277,11 @@ class MainActivity : FlutterActivity() {
                         val dir = DocumentFile.fromTreeUri(this, Uri.parse(call.argument<String>("tree")))
                             ?: return@background null
                         val name = call.argument<String>("name")!!
-                        val f = dir.findFile(name)?.takeIf { it.isDirectory } ?: dir.createDirectory(name)
+                        val old = call.argument<String>("old")
+                        // an old-named folder (files/keys) is renamed instead of making a new one
+                        val f = childDir(dir, name)
+                            ?: old?.let { o -> childDir(dir, o)?.takeIf { it.renameTo(name) } }
+                            ?: dir.createDirectory(name)
                         if (f == null) null else call.argument<String>("tree") + "#sub=" + name
                     }
                     "read" -> background(result) {
@@ -300,8 +314,13 @@ class MainActivity : FlutterActivity() {
         if (i < 0) return DocumentFile.fromTreeUri(this, Uri.parse(s))
         val root = DocumentFile.fromTreeUri(this, Uri.parse(s.substring(0, i))) ?: return null
         val n = s.substring(i + 5)
-        return root.findFile(n)?.takeIf { it.isDirectory } ?: root.createDirectory(n)
+        return childDir(root, n) ?: root.createDirectory(n)
     }
+
+    /** Child folder by name, ignoring case: shared storage is case-insensitive, so an exact
+     *  match missed "Files" and createDirectory("files") made "files (1)", "files (2)"… */
+    private fun childDir(root: DocumentFile, name: String): DocumentFile? =
+        root.listFiles().firstOrNull { it.isDirectory && it.name.equals(name, ignoreCase = true) }
 
     private fun background(result: MethodChannel.Result, work: () -> Any?) {
         Thread {
