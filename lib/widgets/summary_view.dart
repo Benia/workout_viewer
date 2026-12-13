@@ -9,6 +9,7 @@ import '../models/palette.dart';
 import '../models/workout_point.dart';
 import '../services/series_processor.dart';
 import '../services/weather.dart';
+import 'workout_chart.dart' show speedMode;
 
 String _num(double v, [int digits = 1]) => Lang.num(v.toStringAsFixed(digits));
 
@@ -301,7 +302,7 @@ class SummaryView extends StatelessWidget {
                   : tr('Пульс · мои зоны', 'Heart rate · my zones'),
               style: TextStyle(color: pal.muted, fontSize: 12.5)),
           _zonesBar(w.zoneSec),
-          if (w.paceZoneSec.fold(0.0, (a, x) => a + x) > 0) ...[
+          if (!speedMode && w.paceZoneSec.fold(0.0, (a, x) => a + x) > 0) ...[
             const SizedBox(height: 10),
             Text(tr('Темп · от порога', 'Pace · from threshold'), style: TextStyle(color: pal.muted, fontSize: 12.5)),
             _zonesBar(w.paceZoneSec, pace: true),

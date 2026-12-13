@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../flavor.dart';
 import '../l10n.dart';
+import '../services/workout_naming.dart';
 import '../models/palette.dart';
 import '../services/folder_store.dart';
 import '../services/settings_store.dart';
@@ -263,12 +264,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             future: SettingsStore.flag('rename_files'),
             builder: (_, snap) {
               final on = snap.data ?? true;
-              return _row(Icons.drive_file_rename_outline, tr('Название файла', 'File name'),
-                  value: on ? tr('Менять', 'Rename') : tr('Не менять', 'Keep as is'), onTap: () async {
-                if (!await needPro(context)) return;
-                await SettingsStore.setFlag('rename_files', !on);
-                if (mounted) setState(() {});
-              });
+              return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                _row(Icons.drive_file_rename_outline, tr('Название файла', 'File name'),
+                    value: on ? tr('Менять', 'Rename') : tr('Не менять', 'Keep as is'), onTap: () async {
+                  if (!await needPro(context)) return;
+                  await SettingsStore.setFlag('rename_files', !on);
+                  if (mounted) setState(() {});
+                }),
+                if (on) _note('${tr('Например', 'For example')}: ${WorkoutNaming.example}'),
+              ]);
             },
           ),
           if (FolderStore.uri != null)
@@ -276,8 +280,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               await FolderStore.clear();
               if (mounted) setState(() {});
             }),
-          _note(tr('FIT-файлы из других приложений сохраняются в эту папку, а все файлы из неё показываются в приложении.',
-              'FIT files from other apps are saved here; all files in it are listed in the app.')),
         ]),
         SummaryCard(pal: pal, icon: Icons.backup_outlined, title: tr('Резервная копия', 'Backup'), children: [
           _row(Icons.save_alt, tr('Сохранить настройки в папку', 'Save settings to the folder'),

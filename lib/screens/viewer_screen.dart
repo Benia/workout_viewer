@@ -123,6 +123,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   bool _bubble = false;
   bool _followRunner = false;
   bool _byDistance = false; // chart x by distance instead of time
+  bool _hideStatus = false; // setting: no phone status bar, the app takes its place
   bool _slide = false; // selection slides with the chart
   double _slideW = 60;
   List<FolderFile> _folder = [];
@@ -318,6 +319,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
       _stopPlay();
       setState(() {
         _data = r.data;
+        speedMode = r.data.sport == 2; // a ride: speed in km/h instead of pace
         if (r.data.watchZones.length >= 4) {
           SettingsStore.saveLastWatch(r.data.watchZones,
               max: r.data.watchMax, lthr: r.data.watchLthr, rest: r.data.watchRest);
@@ -1059,6 +1061,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   /// Phone status bar: hidden by the setting "Hide the status bar"; the chart's full screen hides everything.
   Future<void> _applySystemUi() async {
     final hide = await SettingsStore.flag('hide_status');
+    if (mounted && hide != _hideStatus) setState(() => _hideStatus = hide);
     if (_full) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     } else if (hide) {
@@ -1069,6 +1072,39 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   }
 
   // ---- build -------------------------------------------------------------------
+
+  /// Camera cut-out in the top bar (when the status bar is hidden), in logical pixels.
+  Rect? _cutout(BuildContext context) {
+    if (!_hideStatus) return null;
+    for (final f in MediaQuery.of(context).displayFeatures) {
+      if (f.type == DisplayFeatureType.cutout && f.bounds.top < 60 && f.bounds.width < 200) return f.bounds;
+    }
+    return null;
+  }
+
+  /// The title stays left of the camera.
+  Widget _leftOfCutout(BuildContext context, Widget title) {
+    final c = _cutout(context);
+    if (c == null) return title;
+    return ConstrainedBox(constraints: BoxConstraints(maxWidth: math.max(60.0, c.left - 6 - 12)), child: title);
+  }
+
+  /// The top-bar buttons stay right of the camera (shrunk a little if they do not fit).
+  List<Widget> _avoidCutout(BuildContext context, List<Widget> actions) {
+    final c = _cutout(context);
+    if (c == null) return actions;
+    final w = MediaQuery.of(context).size.width - c.right - 6;
+    return [
+      SizedBox(
+        width: math.max(80.0, w),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerRight,
+          child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+        ),
+      ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1083,14 +1119,15 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
       });
     }
     final full = _full && landscape && s != null && !_loading;
-    return Scaffold(
+    final hideBar = _hideStatus && !landscape && !full;
+    final scaffold = Scaffold(
       backgroundColor: pal.bg,
       appBar: full ? null : AppBar(
         toolbarHeight: 48,
         backgroundColor: pal.appBar,
         surfaceTintColor: Colors.transparent,
         titleSpacing: 12,
-        title: _data != null && s != null
+        title: _leftOfCutout(context, _data != null && s != null
             ? InkWell(
                 borderRadius: BorderRadius.circular(8),
                 onTap: () => _showInfo(_data!, s),
@@ -1131,8 +1168,8 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pal.title)),
               ])),
           ],
-        ),
-        actions: [
+        )),
+        actions: _avoidCutout(context, [
           if (s != null)
             IconButton(
               visualDensity: VisualDensity.compact,
@@ -1222,7 +1259,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
                       title: Text(tr('Настройки', 'Settings')))),
             ],
           ),
-        ],
+        ]),
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -1239,6 +1276,9 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
                 )
               : _body(context, s, pal),
     );
+    if (!hideBar) return scaffold;
+    // status bar hidden: the app takes its place (nothing goes under the camera, see _avoidCutout)
+    return MediaQuery.removePadding(context: context, removeTop: true, child: scaffold);
   }
 
   Widget _body(BuildContext context, ProcessedSeries s, Palette pal) {
@@ -1278,39 +1318,60 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     );
 
     // time / km buttons at the left of the two axis rows: the lit one is the axis in use
-    Widget axisBtn(String label, bool on, Color c, bool toDist) => GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            if (_byDistance != toDist) _toggleAxis();
-          },
-          child: Container(
-            width: 46,
-            height: 19,
-            margin: const EdgeInsets.only(bottom: 1),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: on ? c : Colors.transparent,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: on ? c : c.withOpacity(0.55), width: 0.8),
+    // 20 x 20 buttons, 2 dp apart; the touch area is 34 wide, the time one reaches 5 dp up
+    // and the distance one 5 dp down (24 and 21 dp high, they do not overlap)
+    Widget axisBtn(IconData icon, String tip, bool on, Color c, bool toDist, double top, double hitTop, double hitH) =>
+        Positioned(
+          left: 0,
+          top: hitTop,
+          width: 34,
+          height: hitH,
+          child: Tooltip(
+            message: tip,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                if (_byDistance != toDist) _toggleAxis();
+              },
+              child: Stack(children: [
+                Positioned(
+                  left: 7,
+                  top: top - hitTop,
+                  width: 20,
+                  height: 20,
+                  child: Container(
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      // on: the colour of the axis, bright; off: no colour, grey outline
+                      color: on ? c : Colors.transparent,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: on ? c : pal.text.withOpacity(0.28), width: 0.8),
+                    ),
+                    child: Icon(icon,
+                        size: 14,
+                        color: on
+                            ? (pal.dark ? const Color(0xFF1C1C1C) : Colors.white)
+                            : pal.text.withOpacity(0.42)),
+                  ),
+                ),
+              ]),
             ),
-            child: Text(label,
-                style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: on ? (pal.dark ? const Color(0xFF1C1C1C) : Colors.white) : c)),
           ),
         );
-    Widget main = Stack(children: [
+    final Widget chartW = Stack(children: [
       Positioned.fill(child: chart),
       Positioned(
-        left: 1,
+        left: 0,
         bottom: 0,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          axisBtn(tr('Время', 'Time'), !_byDistance, pal.timeAxis, false),
-          axisBtn(tr('Км', 'Km'), _byDistance, pal.distAxis, true),
+        width: 34,
+        height: 48,
+        child: Stack(children: [
+          axisBtn(Icons.schedule, tr('Ось: время', 'Axis: time'), !_byDistance, pal.timeAxis, false, 5, 0, 25),
+          axisBtn(Icons.straighten, tr('Ось: километры', 'Axis: distance'), _byDistance, pal.distAxis, true, 27, 27, 21),
         ]),
       ),
     ]);
+    Widget main = chartW;
     if (_mapOpen) {
       final map = ValueListenableBuilder<ViewRange>(
         valueListenable: _viewport,
@@ -1337,6 +1398,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
             colorMode: _trackColor,
             zones: _zonesNow,
             female: _data?.female ?? false,
+            bike: speedMode,
             onColorMode: (m) {
               setState(() => _trackColor = m);
               SettingsStore.saveTrackColor(m);
@@ -1351,7 +1413,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
             playRate: _playing ? _speeds[_speedIdx].toDouble() : 1,
             followRunner: _followRunner,
             onFollowRunner: (v) {
-              if (!_gate()) return;
+              // free too: the map keeps the cursor in the middle (the runner figure itself is Premium)
               setState(() => _followRunner = v);
               SettingsStore.setFlag('follow_runner', v);
             },
@@ -1365,12 +1427,12 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
       );
       main = landscape
           ? Row(children: [
-              Expanded(flex: 3, child: chart),
+              Expanded(flex: 3, child: chartW),
               const SizedBox(width: 2),
               Expanded(flex: 2, child: map),
             ])
           : Column(children: [
-              Expanded(flex: 3, child: chart),
+              Expanded(flex: 3, child: chartW),
               const SizedBox(height: 2),
               Expanded(flex: 2, child: map),
             ]);
@@ -1544,18 +1606,23 @@ class _Readout extends StatelessWidget {
     final hasEff = series.eff.isNotEmpty && series.eff[i].isFinite;
     final green = pal.dark ? const Color(0xFF66BB6A) : const Color(0xFF2E7D32);
     final amber = pal.dark ? const Color(0xFFFFA726) : const Color(0xFFE0A800);
-    // two rows: time, distance, elevation, efficiency / pace, heart rate, cadence, power
-    final top = <Widget>[
+    // two rows in four fixed columns: each value keeps its place, the upper one stands over the lower
+    // time      distance   elevation  efficiency
+    // pace      heart rate cadence    power
+    Widget cell(Widget? w) => Expanded(
+          child: Align(alignment: Alignment.centerLeft, child: w == null ? null : FittedBox(fit: BoxFit.scaleDown, child: w)),
+        );
+    final top = <Widget?>[
       _item(fmtHms(tt), pal.text, pal),
       _item(fmtKm(series.dist[i]), pal.text, pal, tr('км', 'km')),
       _item('${series.ele[i].round()}', pal.eleText, pal, tr('м', 'm')),
-      if (hasEff) _item(Lang.num(series.eff[i].toStringAsFixed(2)), amber, pal, tr('м/уд', 'm/beat')),
+      hasEff ? _item(Lang.num(series.eff[i].toStringAsFixed(2)), amber, pal, tr('м/уд', 'm/beat')) : null,
     ];
-    final bottom = <Widget>[
-      _item(fmtPace(pace), pal.pace, pal, tr('/км', '/km')),
+    final bottom = <Widget?>[
+      _item(fmtPace(pace), pal.pace, pal, paceUnit()),
       _item(hr.isNaN ? '–' : '${hr.round()}', pal.hr, pal, tr('уд', 'bpm')),
-      if (!cad.isNaN) _item('${cad.round()}', pal.cad, pal, tr('шаг', 'spm')),
-      if (hasPow) _item('${series.power[i]!.round()}', green, pal, tr('Вт', 'W')),
+      cad.isNaN ? null : _item('${cad.round()}', pal.cad, pal, cadUnit()),
+      hasPow ? _item('${series.power[i]!.round()}', green, pal, tr('Вт', 'W')) : null,
     ];
     return Container(
       height: _Readout.height,
@@ -1563,26 +1630,22 @@ class _Readout extends StatelessWidget {
       child: Row(
         children: [
           // tap: lap flags on the map on / off (faded while off)
-          if (lap != null)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onLapFlags,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Opacity(opacity: lapFlags ? 1 : 0.55, child: LapFlag(lap.index, size: 22)),
-              ),
-            ),
+          SizedBox(
+            width: 30,
+            child: lap == null
+                ? null
+                : GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onLapFlags,
+                    child: Center(child: Opacity(opacity: lapFlags ? 1 : 0.55, child: LapFlag(lap.index, size: 22))),
+                  ),
+          ),
           Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(height: _Readout.height / 2, child: Row(children: top)),
-                  SizedBox(height: _Readout.height / 2, child: Row(children: bottom)),
-                ],
-              ),
+            child: Column(
+              children: [
+                Expanded(child: Row(children: [for (final w in top) cell(w)])),
+                Expanded(child: Row(children: [for (final w in bottom) cell(w)])),
+              ],
             ),
           ),
         ],
@@ -1633,10 +1696,10 @@ class _SelectionBar extends StatelessWidget {
                 ),
                 _item(fmtHms(l.timeSec), pal.text, pal),
                 _item(fmtKm(l.distanceM), pal.text, pal, tr('км', 'km')),
-                _item(l.pace == null ? '–' : fmtPace(l.pace!), pal.pace, pal, tr('/км', '/km')),
+                _item(l.pace == null ? '–' : fmtPace(l.pace!), pal.pace, pal, paceUnit()),
                 _item(l.avgHr?.round().toString() ?? '–', pal.hr, pal, tr('ср', 'avg')),
                 _item(l.maxHr?.round().toString() ?? '–', pal.hr, pal, tr('макс', 'max')),
-                if (l.avgCad != null) _item('${l.avgCad!.round()}', pal.cad, pal, tr('шаг', 'spm')),
+                if (l.avgCad != null) _item('${l.avgCad!.round()}', pal.cad, pal, cadUnit()),
                 _item('↑${l.ascentM?.round() ?? 0} ↓${l.descentM?.round() ?? 0}', pal.eleText, pal,
                     tr('м', 'm')),
               ]),
@@ -1749,13 +1812,6 @@ class _Controls extends StatelessWidget {
                       all ? onReset : onFitAll,
                       _Ic.teal);
                 },
-              ),
-              IconButton(
-                tooltip: byDistance ? tr('Ось: дистанция', 'Axis: distance') : tr('Ось: время', 'Axis: time'),
-                visualDensity: VisualDensity.compact,
-                icon: Icon(byDistance ? Icons.straighten : Icons.schedule,
-                    size: 22, color: byDistance ? pal.distAxis : pal.timeAxis),
-                onPressed: onAxis,
               ),
               if (cadenceAvailable)
                 IconButton(
@@ -1976,8 +2032,7 @@ class _FolderList extends StatelessWidget {
         padding: const EdgeInsets.all(24),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Text(
-              tr('Папка для тренировок не выбрана. FIT-файлы из других приложений будут сохраняться в неё, а все файлы из неё — показываться здесь.',
-                  'FIT files from other apps are saved here; all files in it are listed in the app.'),
+              tr('Папка для тренировок не выбрана.', 'No workouts folder chosen.'),
               style: TextStyle(color: pal.text)),
           const SizedBox(height: 16),
           FilledButton.icon(

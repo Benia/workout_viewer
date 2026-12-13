@@ -319,16 +319,19 @@ class SeriesProcessor {
     final t = pts.map((p) => p.elapsedSec).toList();
 
     final hr = smooth(pts.map((p) => p.hr).toList(), roll: hrRoll[lvl]);
+    // a ride goes up to 80 km/h (0:45 min/km); a run is cut at 2:30 min/km
+    final bike = data.sport == 2;
     final pace = smooth(
         pts.map((p) {
           final v = p.paceMinPerKm;
-          return v == null ? null : v.clamp(2.5, 20.0).toDouble();
+          return v == null ? null : v.clamp(bike ? 0.75 : 2.5, 20.0).toDouble();
         }).toList(),
         roll: paceRoll[lvl]);
     final cad = smooth(
         pts.map((p) {
-          final c = p.cadenceSpm;
-          return (c == null || c < 20) ? null : c;
+          // the file stores revolutions; the parser doubles them for running steps
+          final c = bike && p.cadenceSpm != null ? p.cadenceSpm! / 2 : p.cadenceSpm;
+          return (c == null || c < (bike ? 10 : 20)) ? null : c;
         }).toList(),
         roll: 5);
     final ele = smooth(_fill(pts.map((p) => p.elevationM).toList()), roll: 9);
@@ -338,7 +341,7 @@ class SeriesProcessor {
     final ranges = lapsFromDevice ? _contiguous(data.laps, t) : _kmSplits(t, dist);
 
     final hrRaw = pts.map((p) => p.hr ?? double.nan).toList();
-    final cadRaw = pts.map((p) => p.cadenceSpm ?? double.nan).toList();
+    final cadRaw = pts.map((p) => p.cadenceSpm == null ? double.nan : (bike ? p.cadenceSpm! / 2 : p.cadenceSpm!)).toList();
 
     final out = ProcessedSeries(
       t: t,

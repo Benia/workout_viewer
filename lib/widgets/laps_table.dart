@@ -7,7 +7,7 @@ import '../l10n.dart';
 import '../models/hr_zones.dart';
 import '../models/palette.dart';
 import '../services/series_processor.dart';
-import 'workout_chart.dart' show fmtHms, fmtPace, longPressHold;
+import 'workout_chart.dart' show fmtHms, fmtPace, longPressHold, speedMode;
 
 /// Lap table filling the whole width.
 /// Tap a row -> [onLap]. Tap the round mark -> working / non-working.
@@ -68,7 +68,7 @@ class _LapsTableState extends State<LapsTable> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(
-        color: zoneColorOf(pal.pillZones, z.paceZoneOf(pace), z.paceCount),
+        color: speedMode ? pal.pace.withOpacity(0.25) : zoneColorOf(pal.pillZones, z.paceZoneOf(pace), z.paceCount),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(fmtPace(pace), style: st.copyWith(color: pal.pillText, fontWeight: FontWeight.w700)),

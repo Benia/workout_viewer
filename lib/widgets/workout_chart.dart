@@ -33,8 +33,8 @@ class _L {
   static final double right = _w('10:00') + 2 * gap;
   static const top = 6.0;
   static const collapsed = 7.0; // width of a folded scale
-  static const bottom = 40.0;
-  static const axisBtn = 46.0; // the time / km buttons at the left of the two axis rows
+  static const bottom = 48.0;
+  static const axisBtn = 36.0; // the time / km buttons at the left of the two axis rows
 
   static double _w(String s) {
     final tp = TextPainter(
@@ -664,7 +664,7 @@ class _OverviewPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     // ♥ / ⏱ switch
-    final sw = Rect.fromLTWH(left, 3, _Overview.switchW - 2, size.height - 6);
+    final sw = Rect.fromLTRB(left, 7, left + _Overview.switchW - 2, size.height - 1);
     canvas.drawRRect(RRect.fromRectAndRadius(sw, const Radius.circular(4)),
         Paint()..color = pal.overviewBg);
     final tp = TextPainter(
@@ -675,7 +675,7 @@ class _OverviewPainter extends CustomPainter {
     )..layout();
     tp.paint(canvas, sw.center - Offset(tp.width / 2, tp.height / 2));
 
-    final r = Rect.fromLTRB(left + _Overview.switchW, 3, size.width - right, size.height - 3);
+    final r = Rect.fromLTRB(left + _Overview.switchW, 7, size.width - right, size.height - 1);
     canvas.drawRect(r, Paint()..color = pal.overviewBg);
     final span = math.max(1.0, s.tMax - s.tMin);
     double x(double t) => r.left + (t - s.tMin) / span * r.width;
@@ -722,11 +722,12 @@ class _OverviewPainter extends CustomPainter {
 
     final win = Rect.fromLTRB(
         x(t0).clamp(r.left, r.right).toDouble(), r.top, x(t1).clamp(r.left, r.right).toDouble(), r.bottom);
-    canvas.drawRect(win, Paint()..color = pal.pace.withOpacity(0.2));
+    final winColor = pace ? pal.hr : pal.pace; // stands out against the line drawn
+    canvas.drawRect(win, Paint()..color = winColor.withOpacity(0.2));
     canvas.drawRect(
         win,
         Paint()
-          ..color = pal.pace
+          ..color = winColor
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.5);
     if (cursorT != null) {
@@ -792,12 +793,14 @@ class _ChartPainter extends CustomPainter {
   late Rect plot;
   late double t0, t1; // visible window in real seconds
   late double hrLo, hrHi, paceLo, paceHi;
-  static const cadLo = 110.0, cadHi = 195.0;
+  double get cadLo => speedMode ? 30.0 : 110.0; // a ride: pedal revolutions
+  double get cadHi => speedMode ? 130.0 : 195.0;
 
   double xT(double t) => plot.left + (series.toD(t) - d0) * pps;
   double yHr(double v) => plot.bottom - (v - hrLo) / (hrHi - hrLo) * plot.height;
-  double yPace(double p) =>
-      plot.top + ((p - paceLo) / (paceHi - paceLo)).clamp(0.0, 1.0) * plot.height;
+  double yPace(double p) => speedMode
+      ? plot.bottom - ((p > 0 ? 60 / p : 0) / speedMax).clamp(0.0, 1.0) * plot.height
+      : plot.top + ((p - paceLo) / (paceHi - paceLo)).clamp(0.0, 1.0) * plot.height;
   double yCad(double c) =>
       plot.bottom - ((c - cadLo) / (cadHi - cadLo)).clamp(0.0, 1.0) * plot.height;
 
@@ -811,6 +814,8 @@ class _ChartPainter extends CustomPainter {
     _ranges();
 
     canvas.drawRect(Offset.zero & size, Paint()..color = pal.bg);
+    // the time / distance rows under the chart: same colour as the readout above
+    canvas.drawRect(Rect.fromLTRB(0, plot.bottom, size.width, size.height), Paint()..color = pal.surface);
 
     canvas.save();
     canvas.clipRect(plot);
@@ -1005,7 +1010,11 @@ class _ChartPainter extends CustomPainter {
     hrLo = 80;
     hrHi = 200;
     final fin = series.paceMin.where((v) => v.isFinite).toList()..sort();
-    if (fin.length > 10) {
+    if (speedMode) {
+      // speed scale 0–80 km/h: no pace is cut off
+      paceLo = 0;
+      paceHi = double.infinity;
+    } else if (fin.length > 10) {
       final p90 = fin[(fin.length * 0.90).floor()];
       paceLo = 3.0;
       paceHi = math.min(16.0, (p90 * 2).ceil() / 2 + 2.5);
@@ -1455,8 +1464,14 @@ class _ChartPainter extends CustomPainter {
     }
     // pace ticks (right)
     if (right > _L.collapsed) {
+      if (speedMode) {
+        for (var v = 0.0; v <= speedMax; v += 10) {
+          final y = plot.bottom - v / speedMax * plot.height;
+          _text(c, '${v.round()}', Offset(plot.right + _L.gap, y), paceColor, _L.font, vcenter: true);
+        }
+      }
       final pStep = (paceHi - paceLo) > 6 ? 1.0 : 0.5;
-      for (var p = (paceLo / pStep).ceil() * pStep; p <= paceHi; p += pStep) {
+      for (var p = (paceLo / pStep).ceil() * pStep; !speedMode && p <= paceHi; p += pStep) {
         _text(c, _fmtPace(p), Offset(plot.right + _L.gap, yPace(p)), paceColor, _L.font,
             vcenter: true);
       }
@@ -1482,7 +1497,7 @@ class _ChartPainter extends CustomPainter {
       if (x < _L.axisBtn + 14) continue; // under the axis buttons
       lastTx = x;
       final major = t % 60 == 0;
-      _text(c, _fmtHms(t), Offset(x, plot.bottom + 4),
+      _text(c, _fmtHms(t), Offset(x, plot.bottom + 9),
           major ? pal.timeAxis : pal.timeAxis.withOpacity(0.7), 10,
           center: true, bold: true);
     }
@@ -1508,7 +1523,7 @@ class _ChartPainter extends CustomPainter {
       final whole = (km - km.round()).abs() < 1e-6;
       _text(c,
           Lang.num(km.toStringAsFixed(ds < 0.1 ? 2 : (whole ? 0 : 1))),
-          Offset(x, plot.bottom + 22), whole ? pal.distAxis : pal.distAxis.withOpacity(0.7), 10,
+          Offset(x, plot.bottom + 31), whole ? pal.distAxis : pal.distAxis.withOpacity(0.7), 10,
           center: true, bold: true);
     }
   }
@@ -1530,7 +1545,7 @@ class _ChartPainter extends CustomPainter {
       text: TextSpan(
         text: s,
         style: TextStyle(
-            color: color, fontSize: size, fontWeight: bold ? FontWeight.w700 : FontWeight.w500),
+            color: color, fontSize: size, fontWeight: FontWeight.w700),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
@@ -1621,8 +1636,21 @@ String _fmtHms(double s) {
   return '$m:${sec.toString().padLeft(2, '0')}';
 }
 
+/// A bike ride is open: speed in km/h everywhere instead of pace (the data stay in min/km).
+bool speedMode = false;
+
+/// Highest speed on the chart's speed scale, km/h.
+const speedMax = 80.0;
+
+/// Unit next to a pace figure: "/км", or "км/ч" for a ride.
+String paceUnit() => speedMode ? tr('км/ч', 'km/h') : tr('/км', '/km');
+
+/// Unit next to cadence: steps, or pedal revolutions for a ride.
+String cadUnit() => speedMode ? tr('об', 'rpm') : tr('шаг', 'spm');
+
 String _fmtPace(double p) {
   if (!p.isFinite) return '–';
+  if (speedMode) return p > 0 ? Lang.num((60 / p).toStringAsFixed(1)) : '–';
   var mins = p.floor();
   var secs = ((p - mins) * 60).round();
   if (secs == 60) {

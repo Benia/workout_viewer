@@ -78,15 +78,29 @@ class WorkoutNaming {
     return '${st.year}-${two(st.month)}-${two(st.day)} ${two(st.hour)}-${two(st.minute)}';
   }
 
-  /// "2026-12-08 15-36 Порог 13,77 км · Chisinau Бег.zip".
+  /// Sport name for the file name.
+  static String sportName(int? sport) => switch (categoryOf(sport)) {
+        'run' => tr('Бег', 'Run'),
+        'bike' => tr('Велосипед', 'Ride'),
+        'hike' => tr('Поход', 'Hike'),
+        'walk' => tr('Ходьба', 'Walk'),
+        'swim' => tr('Плавание', 'Swim'),
+        _ => tr('Тренировка', 'Workout'),
+      };
+
+  /// Example of the file name, for the settings.
+  static String get example => '2026-02-01 16-10 · ${tr('Бег', 'Run')} ${tr('Порог', 'Threshold')} · ${Lang.num('10.62')} ${tr('км', 'km')}';
+
+  /// "2026-02-01 16-10 · Бег Порог · 10,62 км.fit".
   static String folderName(String path, WorkoutData d, ProcessedSeries s, HrZones zones, Set<int> excluded) {
     var ext = p.extension(path).toLowerCase();
     if (ext.isEmpty) ext = '.fit';
     final when = stamp(d.startTime ?? firstTime(d)) ??
         p.basenameWithoutExtension(path).replaceFirst(RegExp(r'^(\d{12,}_)+'), '');
     final km = '${fmtKm(d.totalDistanceM)} ${tr('км', 'km')}';
-    final title = (d.name ?? '').trim();
-    var n = '$when ${kindOf(s, zones, excluded)} $km${title.isEmpty ? '' : ' · $title'}';
+    final kind = kindOf(s, zones, excluded);
+    final sport = sportName(d.sport);
+    var n = kind == tr('Тренировка', 'Workout') ? '$when · $sport · $km' : '$when · $sport $kind · $km';
     n = n.replaceAll(RegExp(r'[\\/:*?"<>|\n\r]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
     if (n.length > 120) n = n.substring(0, 120).trim();
     return '$n$ext';

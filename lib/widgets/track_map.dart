@@ -12,7 +12,7 @@ import '../l10n.dart';
 import 'lap_flag.dart';
 import '../models/hr_zones.dart';
 import '../services/series_processor.dart';
-import 'workout_chart.dart' show ViewRange, fmtPace;
+import 'workout_chart.dart' show ViewRange, fmtPace, paceUnit, speedMax;
 
 /// Map of the track: whole route thin, the selected segment bold,
 /// a marker at the cursor. [fitToken] change => re-fit to the segment.
@@ -52,6 +52,9 @@ class TrackMap extends StatefulWidget {
 
   /// A woman runs: braid on the figure.
   final bool female;
+
+  /// A ride: the figure is a cyclist.
+  final bool bike;
   final ValueChanged<bool>? onFollowRunner;
 
   /// Lap flags on the map (off by default; toggled from the data line).
@@ -92,6 +95,7 @@ class TrackMap extends StatefulWidget {
     this.followRunner = false,
     this.showRunner = true,
     this.female = false,
+    this.bike = false,
     this.onFollowRunner,
     this.lapFlags = false,
     this.flipToken = 0,
@@ -272,48 +276,73 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       moving: _anim.isAnimating,
       lamp: night,
       female: widget.female,
+      bike: widget.bike,
       flipToken: widget.flipToken,
       rate: widget.playRate,
     );
   }
 
-  /// Speedometer under the clock: needle = pace at the cursor (red), the dial and the
-  /// card take a soft colour from the pace against the threshold pace.
+  /// Speedometer under the clock: clear, only a thin frame; the dial's arc takes a bright colour
+  /// from the pace against the threshold pace (a ride: from the speed); the red needle glides.
   Widget _speedo() {
     final s = widget.series;
     final ct = widget.cursorT ?? s.tMin;
     final pace = s.paceMin[s.indexNearTime(ct)];
     final ok = pace.isFinite && pace > 0;
-    final speed = ok ? (60 / pace).clamp(5.0, 20.0) : 5.0; // km/h
-    final lt = widget.zones.ltPaceSec / 60.0;
-    final r = ok ? pace / lt : 9.0;
-    final Color tone = !ok
-        ? const Color(0xFF9E9E9E)
-        : r > 1.4
-            ? const Color(0xFF8FA3B5)
-            : r > 1.2
-                ? const Color(0xFF7FB88A)
-                : r > 1.05
-                    ? const Color(0xFFB5C770)
-                    : r > 0.97
-                        ? const Color(0xFFE0B25E)
-                        : const Color(0xFFD98A7E);
+    final kmh = ok ? 60 / pace : 0.0;
+    final double frac;
+    final Color tone;
+    if (widget.bike) {
+      frac = (kmh / speedMax).clamp(0.0, 1.0);
+      tone = !ok
+          ? const Color(0xFF9E9E9E)
+          : frac < 0.2
+              ? const Color(0xFF29B6F6)
+              : frac < 0.35
+                  ? const Color(0xFF43A047)
+                  : frac < 0.5
+                      ? const Color(0xFFC0CA33)
+                      : frac < 0.65
+                          ? const Color(0xFFFFA000)
+                          : const Color(0xFFE53935);
+    } else {
+      frac = ((kmh.clamp(5.0, 20.0) - 5) / 15).toDouble();
+      final r = ok ? pace / (widget.zones.ltPaceSec / 60.0) : 9.0;
+      tone = !ok
+          ? const Color(0xFF9E9E9E)
+          : r > 1.4
+              ? const Color(0xFF29B6F6)
+              : r > 1.2
+                  ? const Color(0xFF43A047)
+                  : r > 1.05
+                      ? const Color(0xFFC0CA33)
+                      : r > 0.97
+                          ? const Color(0xFFFFA000)
+                          : const Color(0xFFE53935);
+    }
     return Container(
-      width: 84,
-      padding: const EdgeInsets.fromLTRB(4, 4, 4, 3),
+      width: 59,
+      padding: const EdgeInsets.fromLTRB(3, 3, 3, 2),
       decoration: BoxDecoration(
-        color: Color.alphaBlend(tone.withOpacity(0.34), _veil),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: tone.withOpacity(0.7), width: 0.8),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: _ink.withOpacity(0.45), width: 0.8),
       ),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        SizedBox(
-          width: 76,
-          height: 40,
-          child: CustomPaint(painter: _SpeedoPainter((speed - 5) / 15, tone, _ink)),
+        TweenAnimationBuilder<double>(
+          tween: Tween(end: frac),
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+          builder: (_, f, __) => SizedBox(
+            width: 53,
+            height: 28,
+            child: CustomPaint(painter: _SpeedoPainter(f, tone, _ink)),
+          ),
         ),
-        Text(ok ? '${fmtPace(pace)} ${tr('/км', '/km')}' : '–',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _ink)),
+        Text(ok ? '${fmtPace(pace)} ${paceUnit()}' : '–',
+            maxLines: 1,
+            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: _ink, shadows: [
+              Shadow(blurRadius: 3, color: _veil),
+            ])),
       ]),
     );
   }
@@ -425,6 +454,11 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   final _ctrl = MapController();
   bool _ready = false;
   bool _userMoved = false; // the person moved the map by hand: no more automatic fitting on start
+  DateTime _openedAt = DateTime.now();
+  Size? _lastSize;
+
+  /// Room the buttons and labels take at the map's edges: the stretch is fitted inside the rest.
+  static const _fitPad = EdgeInsets.fromLTRB(28, 34, 52, 28);
   late final AnimationController _confetti =
       AnimationController(vsync: this, duration: const Duration(milliseconds: 2600))
         ..addListener(() => setState(() {}));
@@ -459,7 +493,11 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(covariant TrackMap old) {
     super.didUpdateWidget(old);
-    if (old.series != widget.series) _buildAll();
+    if (old.series != widget.series) {
+      _buildAll();
+      _userMoved = false; // a new workout: fit it again
+      _openedAt = DateTime.now();
+    }
     if (old.cursorT != widget.cursorT) {
       _moveRunner();
       if (widget.followRunner) _scheduleCenterRunner();
@@ -504,6 +542,11 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     final seg = _segment();
     if (seg.length < 2) return;
     final b = LatLngBounds.fromPoints(seg);
+    if (!_userMoved && DateTime.now().difference(_openedAt).inMilliseconds < 2500) {
+      // the chart is still settling after opening: keep the whole stretch in view
+      _fitSegment();
+      return;
+    }
     final cam = _ctrl.camera;
     final vis = cam.visibleBounds;
     if (vis.containsBounds(b)) return;
@@ -512,8 +555,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     if (fitsW && fitsH) {
       _glideTo(b.center);
     } else {
-      _ctrl.fitCamera(CameraFit.bounds(
-          bounds: b, padding: const EdgeInsets.all(30), maxZoom: 18));
+      _ctrl.fitCamera(CameraFit.bounds(bounds: b, padding: _fitPad, maxZoom: 18));
     }
   }
 
@@ -610,7 +652,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     if (pts.length < 2) return;
     _ctrl.fitCamera(CameraFit.bounds(
       bounds: LatLngBounds.fromPoints(pts),
-      padding: const EdgeInsets.all(40),
+      padding: _fitPad,
       maxZoom: 18,
     ));
   }
@@ -697,6 +739,18 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     final dark = widget.dark;
     final sat = widget.satellite;
 
+    return LayoutBuilder(builder: (context, box) {
+    // the map changes size (it opens, the panels below settle, the screen turns): fit the stretch again
+    final size = box.biggest;
+    if (_lastSize != size) {
+      final first = _lastSize == null;
+      _lastSize = size;
+      if (!first && !_userMoved) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_userMoved) _fitSegment();
+        });
+      }
+    }
     return Stack(
       children: [
         Listener(
@@ -708,7 +762,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           options: MapOptions(
             initialCameraFit: CameraFit.bounds(
               bounds: LatLngBounds.fromPoints(seg.length >= 2 ? seg : _all),
-              padding: const EdgeInsets.all(30),
+              padding: _fitPad,
               maxZoom: 18,
             ),
             maxZoom: 19,
@@ -807,13 +861,14 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                 ],
               )
             else ...[
-              // the selected stretch: wide halo under the coloured track
+              // the selected stretch: a thin contour round the coloured track
+              // (white at night and on the satellite, grey by day)
               if (seg.length >= 2)
                 PolylineLayer(polylines: [
                   Polyline(
                     points: seg,
-                    color: (dark || sat ? Colors.white : Colors.black).withOpacity(0.55),
-                    strokeWidth: 11,
+                    color: dark || sat ? Colors.white : const Color(0xFF616161),
+                    strokeWidth: 8,
                   ),
                 ]),
               // same list instance every frame: the layer can reuse its work
@@ -924,6 +979,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         ),
       ],
     );
+    });
   }
 
   // ---- coloured track ---------------------------------------------------------
@@ -1199,6 +1255,7 @@ class RunnerMarker extends StatefulWidget {
   final bool moving;
   final bool lamp; // head torch at night
   final bool female; // braid
+  final bool bike; // cyclist instead of runner
   final int flipToken; // changes -> somersault
   final double rate; // playback speed (1 when not playing)
 
@@ -1212,6 +1269,7 @@ class RunnerMarker extends StatefulWidget {
     required this.moving,
     this.lamp = false,
     this.female = false,
+    this.bike = false,
     this.flipToken = 0,
     this.rate = 1,
   });
@@ -1235,7 +1293,10 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
   });
 
   void _syncStride() {
-    final want = widget.moving && (widget.mode == RunnerMode.run || widget.mode == RunnerMode.walk);
+    final want = widget.moving &&
+        (widget.mode == RunnerMode.run ||
+            widget.mode == RunnerMode.walk ||
+            (widget.bike && widget.mode != RunnerMode.rest && widget.mode != RunnerMode.lounge));
     if (want && !_stride.isActive) {
       _lastTick = Duration.zero;
       _stride.start();
@@ -1349,7 +1410,9 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
   Widget build(BuildContext context) {
     final frames = _frames[widget.mode]!;
     final icon = frames[_frame % frames.length];
-    final directional = widget.mode == RunnerMode.run || widget.mode == RunnerMode.walk;
+    final directional = widget.mode == RunnerMode.run ||
+        widget.mode == RunnerMode.walk ||
+        (widget.bike && widget.mode != RunnerMode.lounge);
     final west = widget.bearing > 180;
     if (_wave > 0) {
       // facing us, waving
@@ -1408,7 +1471,21 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
         child: Transform(
           alignment: Alignment.center,
           transform: Matrix4.diagonal3Values(directional && west ? -1 : 1, 1, 1),
-          child: switch (widget.mode) {
+          child: widget.bike
+              ? Center(
+                  child: SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CustomPaint(
+                          painter: _BikePainter(
+                              _phase,
+                              switch (widget.mode) {
+                                RunnerMode.lounge => 2, // off the bike, standing next to it
+                                RunnerMode.rest => 1, // short stop: on the saddle, pedals still
+                                _ => 0,
+                              },
+                              widget.female))))
+              : switch (widget.mode) {
             // same height as the running icon
             // Center: without it the 30 px badge stretched the drawing to its
             // full size, so the figure came out much bigger than the icon
@@ -1691,12 +1768,12 @@ class _SpeedoPainter extends CustomPainter {
   @override
   void paint(Canvas c, Size sz) {
     final ctr = Offset(sz.width / 2, sz.height - 3);
-    final rad = sz.width / 2 - 5;
+    final rad = sz.width / 2 - 4;
     final arc = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 5
+      ..strokeWidth = 4
       ..strokeCap = StrokeCap.round
-      ..color = tone.withOpacity(0.55);
+      ..color = tone;
     c.drawArc(Rect.fromCircle(center: ctr, radius: rad), math.pi, math.pi, false, arc);
     final tick = Paint()
       ..color = ink.withOpacity(0.55)
@@ -1718,4 +1795,115 @@ class _SpeedoPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _SpeedoPainter old) =>
       old.frac != frac || old.tone != tone || old.ink != ink;
+}
+
+
+/// Cyclist turning the pedals ([pose] 0), sitting still (1) or standing next to the bike
+/// after a long stop (2). Facing right, drawn in a 44-unit box like the runner.
+class _BikePainter extends CustomPainter {
+  final double phase;
+  final int pose;
+  final bool female;
+  const _BikePainter(this.phase, this.pose, [this.female = false]);
+
+  @override
+  void paint(Canvas c, Size sz) {
+    final k = sz.height / 44;
+    c.save();
+    c.translate(sz.width / 2, sz.height / 2);
+    c.scale(k);
+    final ink = Colors.black87;
+    final frame = Paint()
+      ..color = ink
+      ..strokeWidth = 2.6
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    final body = Paint()
+      ..color = ink
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    final dx = pose == 2 ? 6.0 : 0.0; // the bike stands aside when the rider is off
+    final rear = Offset(-11 + dx, 11), front = Offset(11 + dx, 11), bb = Offset(-1 + dx, 11);
+    final seat = Offset(-4 + dx, -1), bar = Offset(8 + dx, -2);
+    c.drawCircle(rear, 8, frame);
+    c.drawCircle(front, 8, frame);
+    c.drawPath(
+        ui.Path()
+          ..moveTo(rear.dx, rear.dy)
+          ..lineTo(bb.dx, bb.dy)
+          ..lineTo(seat.dx, seat.dy)
+          ..lineTo(rear.dx, rear.dy)
+          ..moveTo(bb.dx, bb.dy)
+          ..lineTo(bar.dx - 1, bar.dy + 3)
+          ..lineTo(seat.dx, seat.dy)
+          ..moveTo(bar.dx - 1, bar.dy + 3)
+          ..lineTo(front.dx, front.dy)
+          ..moveTo(bar.dx - 1, bar.dy + 3)
+          ..lineTo(bar.dx, bar.dy),
+        frame);
+    // cranks: one turn every two steps of the phase
+    final a = pose == 0 ? phase : 0.6;
+    final p1 = bb + Offset(math.cos(a), math.sin(a)) * 4.5;
+    final p2 = bb - Offset(math.cos(a), math.sin(a)) * 4.5;
+    c.drawLine(p1, p2, frame);
+
+    Offset head;
+    if (pose == 2) {
+      // standing on the left of the bike, a hand on the saddle
+      const hip = Offset(-15, 3), sh = Offset(-15, -9);
+      c.drawLine(hip, const Offset(-18, 19), body);
+      c.drawLine(hip, const Offset(-12, 19), body);
+      c.drawLine(hip, sh, body);
+      c.drawLine(sh, const Offset(-10, -3), body);
+      c.drawLine(const Offset(-10, -3), seat + const Offset(-1, 0), body);
+      c.drawLine(sh, const Offset(-19, 1), body);
+      head = const Offset(-15, -14.5);
+    } else {
+      final hip = seat + const Offset(0, -2);
+      const lean = 0.95; // bent over the bars
+      final sh = hip + Offset(math.sin(lean) * 12, -math.cos(lean) * 12);
+      Offset knee(Offset ft) {
+        final d = (ft - hip).distance.clamp(1.0, 17.5);
+        final mid = (hip + ft) / 2;
+        final h = math.sqrt(math.max(0.0, 9 * 9 - (d / 2) * (d / 2)));
+        final dir = (ft - hip) / (ft - hip).distance;
+        var n = Offset(-dir.dy, dir.dx);
+        if (n.dx < 0) n = -n; // knee forward
+        return mid + n * h;
+      }
+
+      for (final ft in [p2, p1]) {
+        final kn = knee(ft);
+        c.drawLine(hip, kn, body);
+        c.drawLine(kn, ft, body);
+      }
+      c.drawLine(hip, sh, body);
+      final elbow = sh + const Offset(3.5, 4);
+      c.drawLine(sh, elbow, body);
+      c.drawLine(elbow, bar, body);
+      head = sh + const Offset(3.5, -4.5);
+    }
+    c.drawCircle(head, 4.3, Paint()..color = ink);
+    if (female) {
+      final bp = Paint()
+        ..color = ink
+        ..strokeWidth = 2.6
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke;
+      final sway = pose == 0 ? math.sin(phase * 2) * 1.5 : 0.0;
+      c.drawPath(
+          ui.Path()
+            ..moveTo(head.dx - 3.2, head.dy - 0.5)
+            ..quadraticBezierTo(head.dx - 8, head.dy + 0.5 + sway * 0.4, head.dx - 10, head.dy + 4 + sway),
+          bp);
+    }
+    c.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _BikePainter old) =>
+      old.phase != phase || old.pose != pose || old.female != female;
 }

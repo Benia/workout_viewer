@@ -130,8 +130,23 @@ class FolderStore {
         (m['size'] as num?)?.toInt() ?? 0,
       ));
     }
-    out.sort((a, b) => b.modified.compareTo(a.modified));
+    // newest workout on top: by the date in the name ("2026-12-08 15-36 …"), else by the file's time
+    out.sort((a, b) => whenOf(b).compareTo(whenOf(a)));
     return out;
+  }
+
+  static final _dateRe = RegExp(r'(\d{4})-(\d{2})-(\d{2})[ _T-](\d{2})[-:.]?(\d{2})');
+
+  /// Workout time from the file name, or the file's own time.
+  static DateTime whenOf(FolderFile f) {
+    final m = _dateRe.firstMatch(f.name);
+    if (m != null) {
+      final v = [for (var k = 1; k <= 5; k++) int.parse(m.group(k)!)];
+      if (v[1] >= 1 && v[1] <= 12 && v[2] >= 1 && v[2] <= 31 && v[3] < 24 && v[4] < 60) {
+        return DateTime(v[0], v[1], v[2], v[3], v[4]);
+      }
+    }
+    return f.modified;
   }
 
   /// Copies a folder file to the app cache and returns its local path.
