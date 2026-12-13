@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show DisplayFeatureType;
 import 'dart:isolate';
 
 import 'package:file_picker/file_picker.dart';
