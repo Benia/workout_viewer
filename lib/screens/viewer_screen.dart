@@ -1400,7 +1400,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
             ])
           : Column(children: [
               Expanded(flex: 3, child: chartW),
-              const SizedBox(height: 2),
+              // no extra gap: the chart's own 4 px of background under the time / km section is it
               Expanded(flex: 2, child: map),
             ]);
     }
