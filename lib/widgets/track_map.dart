@@ -204,7 +204,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       if (_runTicker.isActive) _runTicker.stop();
       return;
     }
-    if (prev == null || _dM(prev, next) > 0.2) _lastMoved = DateTime.now();
+    if (prev == null || _dM(prev, next) > 0.005) _lastMoved = DateTime.now();
     if (!_runTicker.isActive) {
       _lastTick = Duration.zero;
       _runTicker.start();
@@ -611,7 +611,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       final seg = _segment();
       if (seg.length < 2) return;
       final b = LatLngBounds.fromPoints(seg);
-      final cam = CameraFit.bounds(bounds: b, padding: _fitPad, maxZoom: 18).fit(_ctrl.camera);
+      final cam = CameraFit.bounds(bounds: b, padding: _fitPad, maxZoom: 19).fit(_ctrl.camera);
       if ((cam.zoom - _ctrl.camera.zoom).abs() > 0.12) {
         if (widget.followRunner) {
           final c = (widget.showRunner ? _cursor() : null) ?? b.center;
@@ -722,7 +722,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     if (fitsW && fitsH) {
       _glideTo(b.center);
     } else {
-      _ctrl.fitCamera(CameraFit.bounds(bounds: b, padding: _fitPad, maxZoom: 18));
+      _ctrl.fitCamera(CameraFit.bounds(bounds: b, padding: _fitPad, maxZoom: 19));
     }
   }
 
@@ -833,7 +833,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     _ctrl.fitCamera(CameraFit.bounds(
       bounds: LatLngBounds.fromPoints(pts),
       padding: _fitPad,
-      maxZoom: 18,
+      maxZoom: 19,
     ));
   }
 
@@ -899,6 +899,18 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     final ct = widget.cursorT;
     if (ct == null) return null;
     final s = widget.series;
+    if (s.t.isEmpty) return null;
+    // between two recorded points: a point on the line between them by time (snapping to the
+    // nearest point made the figure stand still and then jump once a second)
+    final j = s.lowerBound(ct);
+    if (j > 0 && j < s.t.length) {
+      final t0 = s.t[j - 1], t1 = s.t[j];
+      final a0 = s.lat[j - 1], o0 = s.lon[j - 1], a1 = s.lat[j], o1 = s.lon[j];
+      if (a0 != null && o0 != null && a1 != null && o1 != null && t1 > t0 && t1 - t0 <= 15) {
+        final f = ((ct - t0) / (t1 - t0)).clamp(0.0, 1.0);
+        return LatLng(a0 + (a1 - a0) * f, o0 + (o1 - o0) * f);
+      }
+    }
     final i = s.indexNearTime(ct);
     final la = s.lat[i], lo = s.lon[i];
     if (la == null || lo == null) return null;
