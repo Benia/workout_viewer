@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -282,50 +283,54 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     );
   }
 
-  /// Speedometer under the clock: clear, only a thin frame; the dial's arc takes a bright colour
-  /// from the pace against the threshold pace (a ride: from the speed); the red needle glides.
+  /// Speedometer under the clock, on the clock's own backing. The dial is split into the
+  /// pace zones in fixed colours, proportional to their speed range; the red needle glides.
+  static const _zoneTones = [
+    Color(0xFF29B6F6),
+    Color(0xFF43A047),
+    Color(0xFFC0CA33),
+    Color(0xFFFFA000),
+    Color(0xFFE53935),
+  ];
+
+  /// Dial bands as (from, to, colour), 0 = left end of the dial, 1 = right end.
+  List<(double, double, Color)> _dialBands() {
+    if (widget.bike) {
+      // a ride: no pace zones, five even bands over 0–80 km/h
+      return [for (var k = 0; k < 5; k++) (k / 5, (k + 1) / 5, _zoneTones[k])];
+    }
+    double f(double kmh) => ((kmh.clamp(5.0, 20.0) - 5) / 15).toDouble();
+    final z = widget.zones;
+    final bounds = z.paceBoundsSec; // slowest first, s/km
+    final n = z.paceCount;
+    final out = <(double, double, Color)>[];
+    var lo = 0.0;
+    for (var k = 0; k < n; k++) {
+      final hi = k < bounds.length && bounds[k] > 0 ? f(3600 / bounds[k]) : 1.0;
+      if (hi > lo) out.add((lo, hi, zoneColorOf(_zoneTones, k, n)));
+      lo = math.max(lo, hi);
+    }
+    if (lo < 1) out.add((lo, 1.0, zoneColorOf(_zoneTones, n - 1, n)));
+    return out;
+  }
+
   Widget _speedo() {
     final s = widget.series;
     final ct = widget.cursorT ?? s.tMin;
     final pace = s.paceMin[s.indexNearTime(ct)];
     final ok = pace.isFinite && pace > 0;
     final kmh = ok ? 60 / pace : 0.0;
-    final double frac;
-    final Color tone;
-    if (widget.bike) {
-      frac = (kmh / speedMax).clamp(0.0, 1.0);
-      tone = !ok
-          ? const Color(0xFF9E9E9E)
-          : frac < 0.2
-              ? const Color(0xFF29B6F6)
-              : frac < 0.35
-                  ? const Color(0xFF43A047)
-                  : frac < 0.5
-                      ? const Color(0xFFC0CA33)
-                      : frac < 0.65
-                          ? const Color(0xFFFFA000)
-                          : const Color(0xFFE53935);
-    } else {
-      frac = ((kmh.clamp(5.0, 20.0) - 5) / 15).toDouble();
-      final r = ok ? pace / (widget.zones.ltPaceSec / 60.0) : 9.0;
-      tone = !ok
-          ? const Color(0xFF9E9E9E)
-          : r > 1.4
-              ? const Color(0xFF29B6F6)
-              : r > 1.2
-                  ? const Color(0xFF43A047)
-                  : r > 1.05
-                      ? const Color(0xFFC0CA33)
-                      : r > 0.97
-                          ? const Color(0xFFFFA000)
-                          : const Color(0xFFE53935);
-    }
+    final double frac = widget.bike
+        ? (kmh / speedMax).clamp(0.0, 1.0).toDouble()
+        : ((kmh.clamp(5.0, 20.0) - 5) / 15).toDouble();
+    final bands = _dialBands();
     return Container(
       width: 59,
       padding: const EdgeInsets.fromLTRB(3, 3, 3, 2),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: _ink.withOpacity(0.45), width: 0.8),
+        color: _veil,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: _rim, width: 1),
       ),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         TweenAnimationBuilder<double>(
@@ -335,7 +340,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           builder: (_, f, __) => SizedBox(
             width: 53,
             height: 28,
-            child: CustomPaint(painter: _SpeedoPainter(f, tone, _ink)),
+            child: CustomPaint(painter: _SpeedoPainter(f, bands, _ink)),
           ),
         ),
         Text(ok ? '${fmtPace(pace)} ${paceUnit()}' : '–',
@@ -500,7 +505,15 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     }
     if (old.cursorT != widget.cursorT) {
       _moveRunner();
-      if (widget.followRunner) _scheduleCenterRunner();
+      if (widget.followRunner && widget.showRunner) _scheduleCenterRunner();
+    }
+    // the button pressed: centre at once
+    if (widget.followRunner && !old.followRunner) _scheduleCenterRunner();
+    // free (no runner figure): keep the moving stretch in the middle
+    if (widget.followRunner &&
+        !widget.showRunner &&
+        (old.segT0 != widget.segT0 || old.segT1 != widget.segT1)) {
+      _scheduleCenterRunner();
     }
     if (old.fitToken != widget.fitToken) {
       _fitSegment();
@@ -522,8 +535,13 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     _centerQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _centerQueued = false;
-      final p = _cursor();
-      if (mounted && _ready && p != null) _glideTo(p);
+      if (!mounted || !_ready) return;
+      LatLng? p = widget.showRunner ? _cursor() : null;
+      if (p == null) {
+        final seg = _segment();
+        if (seg.length >= 2) p = LatLngBounds.fromPoints(seg).center;
+      }
+      if (p != null) _glideTo(p);
     });
   }
 
@@ -1386,6 +1404,20 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
   }
 
   /// Squat = squash the figure down; stretch = bend to one side and back.
+  /// A front-facing icon figure; a woman gets a braid over the shoulder.
+  Widget _iconFig(IconData i) {
+    final ic = Icon(i, size: 19, color: Colors.black87);
+    if (!widget.female) return ic;
+    return SizedBox(
+      width: 19,
+      height: 19,
+      child: Stack(children: [
+        ic,
+        const Positioned.fill(child: CustomPaint(painter: _FrontBraidPainter())),
+      ]),
+    );
+  }
+
   Widget _pose(Widget icon, bool directional) {
     final odd = _frame.isOdd;
     switch (widget.mode) {
@@ -1430,7 +1462,7 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
             ),
             child: Transform.rotate(
               angle: _wave.isOdd ? 0.18 : -0.18,
-              child: const Icon(Icons.emoji_people, size: 19, color: Colors.black87),
+              child: _iconFig(Icons.emoji_people),
             ),
           ),
         ]),
@@ -1501,7 +1533,7 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
                       child: CustomPaint(painter: _StridePainter(_phase, widget.mode == RunnerMode.walk, widget.female))),
                 ),
                 directional),
-            _ => _pose(Icon(icon, size: 19, color: Colors.black87), directional),
+            _ => _pose(_iconFig(icon), directional),
           },
         ),
       ),
@@ -1742,13 +1774,13 @@ class _StridePainter extends CustomPainter {
       final sway = math.sin(phase * 2) * 2.2;
       final bp = Paint()
         ..color = Colors.black87
-        ..strokeWidth = 2.6
+        ..strokeWidth = 3.4
         ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke;
       c.drawPath(
           ui.Path()
             ..moveTo(head.dx - 3.2, head.dy - 0.5)
-            ..quadraticBezierTo(head.dx - 8, head.dy + 0.5 + sway * 0.4, head.dx - 10.5, head.dy + 4 + sway),
+            ..quadraticBezierTo(head.dx - 9, head.dy + 0.5 + sway * 0.4, head.dx - 12, head.dy + 5 + sway),
           bp);
     }
     c.restore();
@@ -1759,22 +1791,26 @@ class _StridePainter extends CustomPainter {
 }
 
 
-/// Half-circle dial: a soft arc and a red needle at [frac] (0 = slow, 1 = fast).
+/// Half-circle dial: fixed zone bands and a red needle at [frac] (0 = slow, 1 = fast).
 class _SpeedoPainter extends CustomPainter {
   final double frac;
-  final Color tone, ink;
-  const _SpeedoPainter(this.frac, this.tone, this.ink);
+  final List<(double, double, Color)> bands;
+  final Color ink;
+  const _SpeedoPainter(this.frac, this.bands, this.ink);
 
   @override
   void paint(Canvas c, Size sz) {
     final ctr = Offset(sz.width / 2, sz.height - 3);
     final rad = sz.width / 2 - 4;
-    final arc = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4
-      ..strokeCap = StrokeCap.round
-      ..color = tone;
-    c.drawArc(Rect.fromCircle(center: ctr, radius: rad), math.pi, math.pi, false, arc);
+    final rect = Rect.fromCircle(center: ctr, radius: rad);
+    for (final (lo, hi, col) in bands) {
+      final arc = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4
+        ..strokeCap = StrokeCap.butt
+        ..color = col;
+      c.drawArc(rect, math.pi + math.pi * lo, math.pi * (hi - lo), false, arc);
+    }
     final tick = Paint()
       ..color = ink.withOpacity(0.55)
       ..strokeWidth = 1;
@@ -1794,8 +1830,9 @@ class _SpeedoPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SpeedoPainter old) =>
-      old.frac != frac || old.tone != tone || old.ink != ink;
+      old.frac != frac || old.ink != ink || !listEquals(old.bands, bands);
 }
+
 
 
 /// Cyclist turning the pedals ([pose] 0), sitting still (1) or standing next to the bike
@@ -1906,4 +1943,30 @@ class _BikePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _BikePainter old) =>
       old.phase != phase || old.pose != pose || old.female != female;
+}
+
+/// Braid for the front-facing icon figures (24-unit icon grid, head at 12,4).
+class _FrontBraidPainter extends CustomPainter {
+  const _FrontBraidPainter();
+
+  @override
+  void paint(Canvas c, Size sz) {
+    final k = sz.width / 24;
+    c.save();
+    c.scale(k);
+    final bp = Paint()
+      ..color = Colors.black87
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    c.drawPath(
+        ui.Path()
+          ..moveTo(13.6, 3.2)
+          ..quadraticBezierTo(16.2, 4.4, 15.8, 8.6),
+        bp);
+    c.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _FrontBraidPainter old) => false;
 }

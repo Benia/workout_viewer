@@ -39,7 +39,7 @@ class _L {
   static double _w(String s) {
     final tp = TextPainter(
       text: TextSpan(
-          text: s, style: const TextStyle(fontSize: font, fontWeight: FontWeight.w500)),
+          text: s, style: const TextStyle(fontSize: font, fontWeight: FontWeight.w900)),
       textDirection: TextDirection.ltr,
     )..layout();
     return tp.width.ceilToDouble();
@@ -1545,7 +1545,7 @@ class _ChartPainter extends CustomPainter {
       text: TextSpan(
         text: s,
         style: TextStyle(
-            color: color, fontSize: size, fontWeight: FontWeight.w700),
+            color: color, fontSize: size, fontWeight: FontWeight.w900),
       ),
       textDirection: TextDirection.ltr,
     )..layout();

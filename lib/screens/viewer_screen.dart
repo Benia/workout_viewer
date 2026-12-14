@@ -1801,19 +1801,6 @@ class _Controls extends StatelessWidget {
               child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              ValueListenableBuilder<ViewRange>(
-                valueListenable: viewport,
-                builder: (_, vr, __) {
-                  final total = series.dMax - series.dMin;
-                  final all = vr.d0 != null && vr.d1 != null
-                      ? vr.d1! - vr.d0! >= total * 0.98
-                      : vr.t0 <= series.tMin + 1 && vr.t1 >= series.tMax - 1;
-                  return b(all ? Icons.zoom_in_map : Icons.zoom_out_map,
-                      all ? tr('Обычный масштаб', 'Normal scale') : tr('Вся тренировка', 'Whole workout'),
-                      all ? onReset : onFitAll,
-                      _Ic.teal);
-                },
-              ),
               if (cadenceAvailable)
                 IconButton(
                   tooltip: tr('Каденс', 'Cadence'),
@@ -1874,6 +1861,19 @@ class _Controls extends StatelessWidget {
             ],
           ),
             ),
+            ValueListenableBuilder<ViewRange>(
+                valueListenable: viewport,
+                builder: (_, vr, __) {
+                  final total = series.dMax - series.dMin;
+                  final all = vr.d0 != null && vr.d1 != null
+                      ? vr.d1! - vr.d0! >= total * 0.98
+                      : vr.t0 <= series.tMin + 1 && vr.t1 >= series.tMax - 1;
+                  return b(all ? Icons.zoom_in_map : Icons.zoom_out_map,
+                      all ? tr('Обычный масштаб', 'Normal scale') : tr('Вся тренировка', 'Whole workout'),
+                      all ? onReset : onFitAll,
+                      _Ic.teal);
+                },
+              ),
             if (onFull != null)
               b(Icons.fullscreen, tr('График на весь экран', 'Chart full screen'), onFull, _Ic.indigo),
           ]),
