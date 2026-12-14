@@ -150,7 +150,12 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   late final Ticker _runTicker = createTicker(_runStep);
   LatLng? _pos, _to;
   Duration _lastTick = Duration.zero;
-  static const _tauMs = 60.0;
+  static const _tauMs = 70.0;
+  DateTime _lastMoved = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Legs run while the cursor has moved lately (a short hold, so a frame without a step does
+  /// not make the figure stop and start again).
+  bool get _runnerMoving => DateTime.now().difference(_lastMoved).inMilliseconds < 350;
 
   @override
   void dispose() {
@@ -171,12 +176,11 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       return;
     }
     final k = 1 - math.exp(-dtMs.clamp(0.0, 100.0) / _tauMs);
-    final n = LatLng(p.latitude + (t.latitude - p.latitude) * k, p.longitude + (t.longitude - p.longitude) * k);
-    if (_dM(n, t) < 0.05) {
+    _pos = LatLng(p.latitude + (t.latitude - p.latitude) * k, p.longitude + (t.longitude - p.longitude) * k);
+    // idle for a while and arrived: rest the ticker
+    if (!_runnerMoving && _dM(_pos!, t) < 0.05) {
       _pos = t;
       _runTicker.stop();
-    } else {
-      _pos = n;
     }
     if (mounted) setState(() {});
   }
@@ -189,12 +193,16 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       if (_runTicker.isActive) _runTicker.stop();
       return;
     }
+    final prev = _to;
     _to = next;
     final cur = _pos;
     if (cur == null || _dM(cur, next) >= 600) {
       _pos = next; // a jump (new workout, tap far away): no slide
       if (_runTicker.isActive) _runTicker.stop();
-    } else if (!_runTicker.isActive) {
+      return;
+    }
+    if (prev == null || _dM(prev, next) > 0.2) _lastMoved = DateTime.now();
+    if (!_runTicker.isActive) {
       _lastTick = Duration.zero;
       _runTicker.start();
     }
@@ -297,7 +305,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       lean: lean,
       color: _ramp[zone.clamp(0, _ramp.length - 1)],
       cadence: s.cad[i].isNaN ? 160 : s.cad[i],
-      moving: _runTicker.isActive,
+      moving: _runnerMoving,
       lamp: night,
       female: widget.female,
       bike: widget.bike,
@@ -543,21 +551,17 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         (old.segT0 != widget.segT0 || old.segT1 != widget.segT1)) {
       _scheduleCenterRunner();
     }
+    final segMoved = old.segT0 != widget.segT0 || old.segT1 != widget.segT1;
+    final zoomed = ((widget.segT1 - widget.segT0) - (old.segT1 - old.segT0)).abs() >
+        0.015 * math.max(1.0, old.segT1 - old.segT0);
     if (old.fitToken != widget.fitToken) {
       _fitSegment();
-    } else if (widget.follow &&
-        !widget.followRunner &&
-        !_selecting &&
-        (old.segT0 != widget.segT0 || old.segT1 != widget.segT1)) {
-      if (DateTime.now().isBefore(_suppressFitUntil)) {
-        // the chart moved because the map asked it to: leave the map as the user set it
-      } else if (widget.syncZoom &&
-          ((widget.segT1 - widget.segT0) - (old.segT1 - old.segT0)).abs() >
-              0.015 * math.max(1.0, old.segT1 - old.segT0)) {
-        _scheduleFit(); // the chart was zoomed: the visible stretch fills the map
-      } else {
-        _scheduleFollow();
-      }
+    } else if (segMoved && !_selecting && DateTime.now().isBefore(_suppressFitUntil)) {
+      // the chart moved because the map asked it to: leave the map as the user set it
+    } else if (segMoved && !_selecting && widget.syncZoom && zoomed) {
+      _scheduleFit(); // the chart was zoomed (also while the map follows the runner)
+    } else if (widget.follow && !widget.followRunner && !_selecting && segMoved) {
+      _scheduleFollow();
     }
   }
 
@@ -589,7 +593,12 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     _fitQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _fitQueued = false;
-      if (mounted) _fitSegment();
+      if (!mounted) return;
+      if (widget.followRunner) {
+        _fitZoomOnly();
+      } else {
+        _fitSegment();
+      }
     });
   }
 
@@ -778,6 +787,17 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       if (t >= widget.segT0 && t <= widget.segT1) out.add(_all[k]);
     }
     return out;
+  }
+
+  /// Zoom so that the stretch fits, but keep the runner (or the stretch's middle) in the centre.
+  void _fitZoomOnly() {
+    if (!_ready) return;
+    final seg = _segment();
+    if (seg.length < 2) return;
+    final b = LatLngBounds.fromPoints(seg);
+    final cam = CameraFit.bounds(bounds: b, padding: _fitPad, maxZoom: 18).fit(_ctrl.camera);
+    final c = (widget.showRunner ? _cursor() : null) ?? b.center;
+    _ctrl.move(c, cam.zoom);
   }
 
   void _fitSegment() {

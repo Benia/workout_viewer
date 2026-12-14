@@ -1117,7 +1117,7 @@ class _ChartPainter extends CustomPainter {
     final mStep = pps * 60 >= 6 ? 60.0 : (pps * 300 >= 6 ? 300.0 : 600.0);
     final p = Paint()
       ..color = pal.gridMin
-      ..strokeWidth = 1.2;
+      ..strokeWidth = 0.9;
     for (var t = (t0 / mStep).ceil() * mStep; t <= t1; t += mStep) {
       if (series.pauseAt(t) != null) continue;
       final x = xT(t);

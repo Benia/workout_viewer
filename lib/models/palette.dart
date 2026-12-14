@@ -73,7 +73,7 @@ class Palette {
     text: Color(0xDD000000),
     muted: Color(0x8A000000),
     grid10: Color(0x17000000),
-    gridMin: Color(0x6B000000),
+    gridMin: Color(0x2E000000), // twice the 10-second line
     zoneLine: Color(0x2E000000),
     zoneDigit: Color(0x29000000),
     lap: Color(0xFF263238),
@@ -119,7 +119,7 @@ class Palette {
     text: Color(0xFFE8E6E3),
     muted: Color(0xFF9A9893),
     grid10: Color(0x14FFFFFF),
-    gridMin: Color(0x55FFFFFF),
+    gridMin: Color(0x28FFFFFF), // twice the 10-second line
     zoneLine: Color(0x26FFFFFF),
     zoneDigit: Color(0x2EFFFFFF),
     lap: Color(0xFFCFD8DC),
