@@ -1,6 +1,11 @@
 package com.workout.viewer
 
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.content.pm.PackageInstaller
+import android.app.PendingIntent
+import android.widget.Toast
 import android.content.Intent
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -108,6 +113,72 @@ class MainActivity : FlutterActivity() {
         return mapOf("files" to out, "done" to zipStack.isEmpty(), "read" to zipRead)
     }
 
+    // ---- self-update through PackageInstaller -------------------------------------------
+    private val installAction get() = "$packageName.INSTALL_STATUS"
+    private var installReceiver: BroadcastReceiver? = null
+
+    private fun installApk(f: File) {
+        val pi = packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setAppPackageName(packageName)
+        if (Build.VERSION.SDK_INT >= 31) {
+            // later updates from Runkee itself may go without the extra confirmation
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+        val id = pi.createSession(params)
+        val session = pi.openSession(id)
+        try {
+            f.inputStream().use { input ->
+                session.openWrite("runkee.apk", 0, f.length()).use { out ->
+                    input.copyTo(out, 1 shl 16)
+                    session.fsync(out)
+                }
+            }
+            if (installReceiver == null) {
+                val r = object : BroadcastReceiver() {
+                    override fun onReceive(c: Context, i: Intent) {
+                        when (i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+                            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                                @Suppress("DEPRECATION")
+                                val confirm = (if (Build.VERSION.SDK_INT >= 33)
+                                    i.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                                else i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
+                                confirm?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            }
+                            PackageInstaller.STATUS_SUCCESS -> {}
+                            else -> {
+                                val msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
+                                Toast.makeText(c, "Update not installed $msg", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= 33) {
+                    registerReceiver(r, IntentFilter(installAction), Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    registerReceiver(r, IntentFilter(installAction))
+                }
+                installReceiver = r
+            }
+            var flags = PendingIntent.FLAG_UPDATE_CURRENT
+            if (Build.VERSION.SDK_INT >= 31) flags = flags or PendingIntent.FLAG_MUTABLE
+            val status = PendingIntent.getBroadcast(
+                this, id, Intent(installAction).setPackage(packageName), flags
+            )
+            session.commit(status.intentSender)
+            session.close()
+        } catch (e: Exception) {
+            session.abandon()
+            throw e
+        }
+    }
+
+    override fun onDestroy() {
+        installReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
+        installReceiver = null
+        super.onDestroy()
+    }
+
     // Shake detector, listened to only while Dart subscribes (during playback)
     private var shakeListener: SensorEventListener? = null
 
@@ -180,12 +251,10 @@ class MainActivity : FlutterActivity() {
                         result.success("permission")
                         return@setMethodCallHandler
                     }
-                    val f = File(call.argument<String>("path")!!)
-                    val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", f)
-                    val i = Intent(Intent.ACTION_VIEW)
-                        .setDataAndType(uri, "application/vnd.android.package-archive")
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(i)
+                    // install through an installer session: the app hands the APK over itself
+                    // (the old "open the APK" way left the system installer hanging until the
+                    // running app was swiped away)
+                    installApk(File(call.argument<String>("path")!!))
                     result.success("ok")
                 } catch (e: Exception) {
                     result.error("install", e.message, null)
