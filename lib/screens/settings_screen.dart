@@ -268,7 +268,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               'The app makes the folders Tracks (workouts) and Settings (settings) inside it.')),
           _row(Icons.folder_special_outlined, tr('Папка для тренировок', 'Workouts folder'),
               value: FolderStore.name ?? tr('Не выбрана', 'Not selected'), onTap: () async {
-            if (!await needPro(context)) return;
+            // free too: the point is to let people open their own exported archive;
+            // the folder view itself caps the free list (see _FolderList)
             await FolderStore.pick();
             if (mounted) setState(() {});
           }),

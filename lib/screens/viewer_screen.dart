@@ -458,7 +458,7 @@ class _ViewerScreenState extends State<ViewerScreen>
   }
 
   Future<void> _showFolder() async {
-    if (!_gate()) return;
+    // free too: the list itself caps at the recent workouts (see _FolderList)
     await _loadFolder();
     if (!mounted) return;
     showModalBottomSheet(
@@ -2070,6 +2070,11 @@ class _FolderList extends StatelessWidget {
         ]),
       );
     }
+    // free: the most recent ones only (newest first already) -- full history is Premium
+    const freeCap = 25;
+    final pro = Premium.pro.value;
+    final shown = pro ? files : files.take(freeCap).toList();
+    final hidden = files.length - shown.length;
     return Column(mainAxisSize: MainAxisSize.min, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -2085,7 +2090,19 @@ class _FolderList extends StatelessWidget {
         Flexible(
           child: ListView(
             shrinkWrap: true,
-            children: [for (final f in files) _folderTile(f, pal, () => onOpen(f))],
+            children: [
+              for (final f in shown) _folderTile(f, pal, () => onOpen(f)),
+              if (hidden > 0)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                  child: InkWell(
+                    onTap: () => needPro(context),
+                    child: Text(
+                        tr('Ещё $hidden — доступны в Premium', '$hidden more — available in Premium'),
+                        style: TextStyle(color: pal.muted, decoration: TextDecoration.underline)),
+                  ),
+                ),
+            ],
           ),
         ),
     ]);
