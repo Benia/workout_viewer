@@ -401,7 +401,8 @@ class _ViewerScreenState extends State<ViewerScreen>
   /// Saves an opened workout into the folder under a readable name, once:
   /// "2026-12-08 15-36 Порог 13,77 км · Chisinau Бег по пересеченной местности.zip".
   Future<void> _saveToFolder(String path, WorkoutData d, ProcessedSeries s) async {
-    if (!Premium.pro.value) return;
+    // free too: the folder fills up for everyone; seeing the whole history (past the
+    // latest 25) and the Analysis are what Premium adds
     // an archive goes into the folder unpacked: the workout file itself (or, for an
     // export of many, every workout in it), never the ZIP
     if (p.extension(path).toLowerCase() == '.zip') {
