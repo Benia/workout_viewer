@@ -1410,6 +1410,8 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
       // to the right edge of the chart instead of on top of them.
       final pad = MediaQuery.of(context).padding;
       final w = MediaQuery.of(context).size.width - pad.left - pad.right;
+      // below the data row, the selection bar and the distance strip (30)
+      final btnTop = pad.top + _Readout.heightLand + (_sel != null ? 32 : 0) + 30 + 4;
       final btnRight = _mapOpen ? pad.right + (w - 2) * 2 / 5 + 2 + 6 : 6.0;
       return Stack(children: [
         Positioned.fill(
@@ -1432,7 +1434,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
         ),
         Positioned(
           right: btnRight,
-          top: 70, // below the data line and the overview strip
+          top: btnTop,
           child: Material(
             color: pal.surface.withOpacity(0.85),
             shape: const CircleBorder(),
@@ -1445,7 +1447,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
         ),
         Positioned(
           right: btnRight,
-          top: 120,
+          top: btnTop + 50,
           child: Material(
             color: pal.surface.withOpacity(0.85),
             shape: const CircleBorder(),
@@ -1533,6 +1535,11 @@ Widget _item(String v, Color c, Palette pal, [String? unit]) => Padding(
 /// Values under the cursor.
 class _Readout extends StatelessWidget {
   static const height = 46.0;
+
+  /// Landscape: one row, as high as the selection bar.
+  static const heightLand = 32.0;
+  static double heightOf(BuildContext c) =>
+      MediaQuery.of(c).orientation == Orientation.landscape ? heightLand : height;
   final ProcessedSeries series;
   final double? t;
   final Palette pal;
@@ -1551,9 +1558,11 @@ class _Readout extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tt = t;
+    final land = MediaQuery.of(context).orientation == Orientation.landscape;
+    final rowH = _Readout.heightOf(context);
     if (tt == null) {
       return Container(
-        height: _Readout.height,
+        height: rowH,
         color: pal.surface,
         alignment: Alignment.center,
         child: Text(
@@ -1591,22 +1600,42 @@ class _Readout extends StatelessWidget {
       cad.isNaN ? null : _item('${cad.round()}', pal.cad, pal, cadUnit()),
       hasPow ? _item('${series.power[i]!.round()}', green, pal, tr('Вт', 'W')) : null,
     ];
+    final flag = SizedBox(
+      width: 30,
+      child: lap == null
+          ? null
+          : GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onLapFlags,
+              child: Center(child: Opacity(opacity: lapFlags ? 1 : 0.55, child: LapFlag(lap.index, size: 22))),
+            ),
+    );
+    if (land) {
+      // landscape: one row, the values side by side with the spacing of the selection bar
+      return Container(
+        height: rowH,
+        color: pal.surface,
+        child: Row(children: [
+          flag,
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                for (final w in [bottom[0], top[0], top[1], bottom[1], bottom[2], top[2], top[3], bottom[3]])
+                  if (w != null) w
+              ]),
+            ),
+          ),
+        ]),
+      );
+    }
     return Container(
-      height: _Readout.height,
+      height: rowH,
       color: pal.surface,
       child: Row(
         children: [
           // tap: lap flags on the map on / off (faded while off)
-          SizedBox(
-            width: 30,
-            child: lap == null
-                ? null
-                : GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: onLapFlags,
-                    child: Center(child: Opacity(opacity: lapFlags ? 1 : 0.55, child: LapFlag(lap.index, size: 22))),
-                  ),
-          ),
+          flag,
           Expanded(
             child: Column(
               children: [

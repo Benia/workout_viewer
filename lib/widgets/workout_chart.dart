@@ -34,7 +34,6 @@ class _L {
   static const font = 10.0;
   static final double left = _w('190') + 2 * gap;
   static final double right = _w('10:00') + 2 * gap;
-  static const top = 3.0; // plot top: 3 below the overview strip's drawing
   static const collapsed = 7.0; // width of a folded scale
   static const bottom = chartBottomBand;
   static const axisBtn = 34.0; // the time / km buttons at the left of the two axis rows
@@ -442,7 +441,8 @@ class WorkoutChartState extends State<WorkoutChart>
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (ctx, box) {
       _boxW = box.maxWidth;
-      _chartH = box.maxHeight - _Overview.height; // minus the overview strip
+      final land = MediaQuery.of(ctx).orientation == Orientation.landscape;
+      _chartH = box.maxHeight - _Overview.heightFor(land); // minus the overview strip
       final w = box.maxWidth - _lw - _rw;
       if (!_laidOut || (w - _plotW).abs() > 0.5) {
         final newW = math.max(50.0, w);
@@ -464,6 +464,7 @@ class WorkoutChartState extends State<WorkoutChart>
       return Column(
         children: [
           _Overview(
+            land: land,
             series: s,
             t0: s.fromD(_vl),
             t1: s.fromD(_vl + _span),
@@ -507,6 +508,7 @@ class WorkoutChartState extends State<WorkoutChart>
               child: CustomPaint(
                 size: Size.infinite,
                 painter: _ChartPainter(
+                  plotTop: _Overview.padFor(land),
                   series: s,
                   zones: widget.zones,
                   showCadence: widget.showCadence,
@@ -606,14 +608,15 @@ class _Overview extends StatelessWidget {
   final bool pace;
   final VoidCallback? onToggle;
   final bool laps;
+  final bool land;
 
   /// Width of the ♥ / ⏱ switch at the left end of the strip.
   static const switchW = 22.0;
 
-  /// Strip height: 3 gap above and the 28 high drawing; the other 3 gap is the chart's own
-  /// top margin (_L.top), so the drawing sits 3 from the data block and 3 from the plot.
-  static const height = 31.0;
-  static const pad = 3.0;
+  /// Strip: a gap above, the drawing (28 high, 26 in landscape) and the chart's own top margin
+  /// (plotTop) as the gap below: 3 + 28 + 3 in portrait (34), 2 + 26 + 2 in landscape (30).
+  static double padFor(bool land) => land ? 2.0 : 3.0;
+  static double heightFor(bool land) => land ? 28.0 : 31.0;
 
   const _Overview({
     required this.series,
@@ -627,6 +630,7 @@ class _Overview extends StatelessWidget {
     this.pace = false,
     this.onToggle,
     this.laps = false,
+    this.land = false,
   });
 
   @override
@@ -650,8 +654,8 @@ class _Overview extends StatelessWidget {
         },
         onHorizontalDragUpdate: (d) => onSeek(tAt(d.localPosition.dx)),
         child: CustomPaint(
-          size: Size(box.maxWidth, _Overview.height),
-          painter: _OverviewPainter(series, t0, t1, cursorT, pal, left, right, pace, laps),
+          size: Size(box.maxWidth, _Overview.heightFor(land)),
+          painter: _OverviewPainter(series, t0, t1, cursorT, pal, left, right, pace, laps, _Overview.padFor(land)),
         ),
       );
     });
@@ -666,13 +670,14 @@ class _OverviewPainter extends CustomPainter {
   final double left, right;
   final bool pace;
   final bool laps;
+  final double pad;
   _OverviewPainter(
-      this.s, this.t0, this.t1, this.cursorT, this.pal, this.left, this.right, this.pace, this.laps);
+      this.s, this.t0, this.t1, this.cursorT, this.pal, this.left, this.right, this.pace, this.laps, this.pad);
 
   @override
   void paint(Canvas canvas, Size size) {
     // ♥ / ⏱ switch
-    final sw = Rect.fromLTRB(left, _Overview.pad, left + _Overview.switchW - 2, size.height);
+    final sw = Rect.fromLTRB(left, pad, left + _Overview.switchW - 2, size.height);
     canvas.drawRRect(RRect.fromRectAndRadius(sw, const Radius.circular(4)),
         Paint()..color = pal.overviewBg);
     final tp = TextPainter(
@@ -683,7 +688,7 @@ class _OverviewPainter extends CustomPainter {
     )..layout();
     tp.paint(canvas, sw.center - Offset(tp.width / 2, tp.height / 2));
 
-    final r = Rect.fromLTRB(left + _Overview.switchW, _Overview.pad, size.width - right, size.height);
+    final r = Rect.fromLTRB(left + _Overview.switchW, pad, size.width - right, size.height);
     canvas.drawRect(r, Paint()..color = pal.overviewBg);
     final span = math.max(1.0, s.tMax - s.tMin);
     double x(double t) => r.left + (t - s.tMin) / span * r.width;
@@ -747,7 +752,7 @@ class _OverviewPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _OverviewPainter o) =>
-      o.t0 != t0 || o.t1 != t1 || o.cursorT != cursorT || o.s != s || o.pal != pal || o.left != left || o.right != right || o.pace != pace || o.laps != laps;
+      o.t0 != t0 || o.t1 != t1 || o.cursorT != cursorT || o.s != s || o.pal != pal || o.left != left || o.right != right || o.pace != pace || o.laps != laps || o.pad != pad;
 }
 
 // ---------------------------------------------------------------------------
@@ -769,8 +774,10 @@ class _ChartPainter extends CustomPainter {
   final bool showPower;
   final int curve;
   final bool lapFlags;
+  final double plotTop;
 
   _ChartPainter({
+    required this.plotTop,
     required this.series,
     required this.zones,
     required this.showCadence,
@@ -815,7 +822,7 @@ class _ChartPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (series.length < 2) return;
-    plot = Rect.fromLTRB(left, _L.top, size.width - right, size.height - _L.bottom);
+    plot = Rect.fromLTRB(left, plotTop, size.width - right, size.height - _L.bottom);
     _placed.clear();
     t0 = series.fromD(d0);
     t1 = series.fromD(d0 + plot.width / pps);
@@ -1616,6 +1623,7 @@ class _ChartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ChartPainter old) =>
+      old.plotTop != plotTop ||
       old.series != series ||
       old.d0 != d0 ||
       old.pps != pps ||

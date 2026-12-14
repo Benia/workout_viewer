@@ -324,7 +324,11 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         ? (kmh / speedMax).clamp(0.0, 1.0).toDouble()
         : ((kmh.clamp(5.0, 20.0) - 5) / 15).toDouble();
     final bands = _dialBands();
-    return Container(
+    return Tooltip(
+      message: widget.bike ? tr('Скорость', 'Speed') : tr('Зоны темпа', 'Pace zones'),
+      triggerMode: TooltipTriggerMode.tap,
+      showDuration: const Duration(seconds: 2),
+      child: Container(
       width: 59,
       padding: const EdgeInsets.fromLTRB(3, 3, 3, 2),
       decoration: BoxDecoration(
@@ -349,7 +353,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
               Shadow(blurRadius: 3, color: _veil),
             ])),
       ]),
-    );
+    ));
   }
 
   Widget _bubble() {
