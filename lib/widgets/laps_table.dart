@@ -51,12 +51,62 @@ class LapsTable extends StatefulWidget {
 
 class _LapsTableState extends State<LapsTable> {
   static const _rowH = 38.0;
-  static const _flex = [4, 4, 7, 9, 7, 7, 7, 6, 5, 5];
+  // lap (circle with its number), km, time, pace, GAP, HR start, HR avg, HR max, EF
+  static const _flex = [5, 6, 8, 8, 8, 5, 5, 5, 5];
 
   final _scroll = ScrollController();
   int? _a, _b; // rows of the long press going on now (0-based)
   late Set<int> _picked = {...widget.picked}; // lap numbers picked so far
   Set<int> _base = {}; // picked before the long press going on now
+
+  // ---- GAP, HR at the start, EF per lap (worked out once per workout) -------
+  Object? _xKey;
+  Map<int, (double?, double?, double?)> _x = {};
+
+  /// Lap number -> (grade-adjusted pace min/km, HR at the lap start, EF m/beat).
+  Map<int, (double?, double?, double?)> get _extra {
+    final s = widget.series;
+    if (identical(_xKey, s)) return _x;
+    final out = <int, (double?, double?, double?)>{};
+    for (final l in s.laps) {
+      final i0 = s.lowerBound(l.startSec);
+      var gm = 0.0, gt = 0.0;
+      double? hr0;
+      for (var i = math.max(1, i0); i < s.length && s.t[i] < l.endSec; i++) {
+        final h = s.hrRaw[i];
+        if (hr0 == null && !h.isNaN && h > 0 && s.t[i] - l.startSec < 30) hr0 = h;
+        final dt = s.t[i] - s.t[i - 1];
+        if (dt <= 0 || dt > 30) continue;
+        final pc = s.paceMin[i];
+        if (!pc.isFinite || pc <= 0 || pc >= 15) continue;
+        final v = 1000 / (pc * 60);
+        // grade over ±10 s: uphill costs about 3.3 % more per 1 % of grade (as in the summary)
+        final ia = s.indexNearTime(s.t[i] - 10), ib = s.indexNearTime(s.t[i] + 10);
+        final dd = s.dist[ib] - s.dist[ia];
+        final g = dd > 5 ? ((s.ele[ib] - s.ele[ia]) / dd).clamp(-0.15, 0.15) : 0.0;
+        gm += v * (1 + 3.3 * g) * dt;
+        gt += dt;
+      }
+      final gap = gm > 50 && gt > 0 ? (gt / 60) / (gm / 1000) : null;
+      final hr = l.avgHr;
+      final ef = gap != null && hr != null && hr > 0 ? (1000 / gap) / hr : null;
+      out[l.index] = (gap, hr0, ef);
+    }
+    _xKey = s;
+    return _x = out;
+  }
+
+  void _explain(String title, String text) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: pal.surface,
+        title: Text(title, style: TextStyle(color: pal.title)),
+        content: Text(text, style: TextStyle(color: pal.text)),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+      ),
+    );
+  }
 
   bool _removing = false; // the long press began on a picked lap: it takes laps off
 
@@ -228,20 +278,20 @@ class _LapsTableState extends State<LapsTable> {
   Widget build(BuildContext context) {
     final laps = widget.series.laps;
     if (laps.isEmpty) return Center(child: Text(tr('Нет кругов', 'No laps')));
-    final hs = TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: pal.text);
+    final hs = TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: pal.text, height: 1.15);
     final cs = TextStyle(fontSize: 13, color: pal.text);
     final heads = [
       '',
-      '№',
-      tr('км', 'km'),
-      tr('время', 'time'),
-      tr('темп', 'pace'),
-      tr('ЧСС ср', 'HR avg'),
-      tr('макс', 'max'),
-      tr('кад', 'cad'),
-      '↑${tr('м', 'm')}',
-      '↓${tr('м', 'm')}',
+      tr('Км', 'Km'),
+      tr('Время', 'Time'),
+      tr('Темп', 'Pace'),
+      'GAP',
+      tr('ЧСС\nстарт', 'HR\nstart'),
+      tr('ЧСС\nсредн', 'HR\navg'),
+      tr('ЧСС\nмакс', 'HR\nmax'),
+      'EF',
     ];
+    final x = _extra;
     final picked = _all;
 
     return Column(
@@ -292,8 +342,36 @@ class _LapsTableState extends State<LapsTable> {
                         ),
                       ),
                     )
-                  : _cell(k, Text(heads[k], style: hs),
-                      align: k <= 1 ? Alignment.centerLeft : Alignment.centerRight),
+                  : k == 4 || k == 8
+                      // GAP and EF: what they mean, on a tap
+                      ? Expanded(
+                          flex: _flex[k],
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => k == 4
+                                ? _explain(
+                                    tr('GAP — темп с поправкой на уклон', 'GAP — grade-adjusted pace'),
+                                    tr('Каким был бы темп круга по ровному месту при тех же усилиях: подъёмы его ускоряют, '
+                                        'спуски замедляют (около 3,3 % на каждый 1 % уклона). Позволяет сравнивать '
+                                        'холмистые круги с ровными.',
+                                        'The lap pace as it would be on the flat for the same effort: climbs make it faster, '
+                                            'descents slower (about 3.3 % per 1 % of grade). Lets hilly laps be compared with flat ones.'))
+                                : _explain(
+                                    tr('EF — фактор эффективности', 'EF — efficiency factor'),
+                                    tr('Скорость с поправкой на уклон (м/мин), делённая на средний пульс круга, — метры '
+                                        'на один удар сердца. Чем выше, тем экономичнее бег. При той же нагрузке EF '
+                                        'растёт с ростом формы.',
+                                        'Grade-adjusted speed (m/min) divided by the lap\'s average heart rate — metres per '
+                                            'heart beat. Higher means more economical running; at the same effort EF grows '
+                                            'as fitness grows.')),
+                            child: Center(
+                              child: Text(heads[k],
+                                  textAlign: TextAlign.center,
+                                  style: hs.copyWith(decoration: TextDecoration.underline, decorationStyle: TextDecorationStyle.dotted)),
+                            ),
+                          ),
+                        )
+                      : _cell(k, Text(heads[k], textAlign: TextAlign.center, style: hs), align: Alignment.center),
           ]),
         ),
         Divider(height: 8, color: pal.muted.withOpacity(0.4)),
@@ -318,8 +396,9 @@ class _LapsTableState extends State<LapsTable> {
                 final l = laps[k];
                 final off = widget.excluded.contains(l.index);
                 final inSel = picked.contains(l.index);
+                final e = x[l.index];
                 final row = Row(children: [
-                  // the whole first cell is the working / non-working switch
+                  // the circle with the lap number is the working / non-working switch
                   Expanded(
                     flex: _flex[0],
                     child: GestureDetector(
@@ -327,22 +406,41 @@ class _LapsTableState extends State<LapsTable> {
                       onTap: () => widget.onToggle(l),
                       child: SizedBox.expand(
                         child: Center(
-                          child: Icon(off ? Icons.radio_button_unchecked : Icons.check_circle,
-                              size: 20, color: off ? pal.muted : _lapOn),
+                          child: Container(
+                            width: 24,
+                            height: 24,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: off ? null : _lapOn,
+                              border: Border.all(color: off ? pal.muted : _lapOn, width: 1.5),
+                            ),
+                            child: FittedBox(
+                              child: Padding(
+                                padding: const EdgeInsets.all(2),
+                                child: Text('${l.index}',
+                                    style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: off ? pal.muted : Colors.white)),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                  _cell(1, Text('${l.index}', style: hs), align: Alignment.centerLeft),
-                  _cell(2, Text(_km(l.distanceM), style: cs)),
-                  _cell(3, Text(fmtHms(l.timeSec), style: cs)),
-                  _cell(4, _pacePill(l.pace, cs)),
-                  _cell(5, _pill(l.avgHr, cs)),
-                  _cell(6, _pill(l.maxHr, cs)),
-                  _cell(7,
-                      Text(l.avgCad?.round().toString() ?? '–', style: cs.copyWith(color: pal.cad))),
-                  _cell(8, Text(l.ascentM?.round().toString() ?? '–', style: cs)),
-                  _cell(9, Text(l.descentM?.round().toString() ?? '–', style: cs)),
+                  _cell(1, Text(_km(l.distanceM), style: cs), align: Alignment.center),
+                  _cell(2, Text(fmtHms(l.timeSec), style: cs), align: Alignment.center),
+                  _cell(3, _pacePill(l.pace, cs), align: Alignment.center),
+                  _cell(4, speedMode ? Text('–', style: cs) : _pacePill(e?.$1, cs), align: Alignment.center),
+                  _cell(5, _pill(e?.$2, cs), align: Alignment.center),
+                  _cell(6, _pill(l.avgHr, cs), align: Alignment.center),
+                  _cell(7, _pill(l.maxHr, cs), align: Alignment.center),
+                  _cell(8,
+                      Text(e?.$3 == null ? '–' : Lang.num(e!.$3!.toStringAsFixed(2)),
+                          style: cs.copyWith(color: pal.dark ? const Color(0xFFFFA726) : const Color(0xFFB07800))),
+                      align: Alignment.center),
                 ]);
                 return Container(
                   decoration: BoxDecoration(
