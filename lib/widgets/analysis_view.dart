@@ -109,6 +109,10 @@ class _AnalysisViewState extends State<AnalysisView> {
 
   Palette get pal => widget.pal;
 
+  /// Workouts of the Tracks folder (inside the Runkee folder), read afresh on opening;
+  /// without a Runkee folder, the workouts folder chosen on its own.
+  late List<FolderFile> _folder = widget.files;
+
   String _key(FolderFile f) => '${f.uri}|${f.modified.millisecondsSinceEpoch}';
 
   @override
@@ -118,6 +122,9 @@ class _AnalysisViewState extends State<AnalysisView> {
   }
 
   Future<void> _init() async {
+    try {
+      _folder = await FolderStore.list(dir: FolderStore.uri);
+    } catch (_) {}
     final pr = await SharedPreferences.getInstance();
     try {
       final raw = pr.getString(_kCache);
@@ -170,7 +177,7 @@ class _AnalysisViewState extends State<AnalysisView> {
       };
 
   /// Workout files of the chosen kind (archives and tables left out).
-  List<FolderFile> get _files => widget.files.where((f) {
+  List<FolderFile> get _files => _folder.where((f) {
         final e = p.extension(f.name).toLowerCase();
         return e == '.fit' || e == '.gpx' || e == '.tcx' || e == '.gz';
       }).toList();
@@ -182,7 +189,7 @@ class _AnalysisViewState extends State<AnalysisView> {
     await pr.setStringList(_kSel, _sel.toList());
     await pr.setString(_kSport, _sport);
     // keep only what belongs to files still in the folder
-    final live = {for (final f in widget.files) _key(f)};
+    final live = {for (final f in _folder) _key(f)};
     await pr.setString(_kCache, jsonEncode({
       for (final e in _cache.entries)
         if (live.contains(e.key)) e.key: e.value.toJson(),
@@ -253,13 +260,14 @@ class _AnalysisViewState extends State<AnalysisView> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.files.isEmpty) {
+    if ((_ready && _folder.isEmpty) || FolderStore.uri == null) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(
-              tr('Для сравнения нужна папка с тренировками.', 'Comparing needs a workouts folder.'),
+              tr('Для сравнения нужна папка Runkee: тренировки берутся из её папки Tracks.',
+                  'Comparing needs the Runkee folder: the workouts come from its Tracks folder.'),
               textAlign: TextAlign.center,
               style: TextStyle(color: pal.text),
             ),

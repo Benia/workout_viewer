@@ -200,7 +200,7 @@ class MainActivity : FlutterActivity() {
                             var g = Math.sqrt((x * x + y * y + z * z).toDouble())
                             if (!linear) g = Math.abs(g - 9.81)
                             val now = System.currentTimeMillis()
-                            if (g > 11 && now - last > 1200) {
+                            if (g > 0.8 * 9.81 && now - last > 1200) { // 0.8 g
                                 last = now
                                 sink.success(now)
                             }

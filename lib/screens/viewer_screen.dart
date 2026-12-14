@@ -111,6 +111,7 @@ class _ViewerScreenState extends State<ViewerScreen>
   double? _cursorT;
   int? _selLap;
   Set<int> _pick = {}; // laps picked in the lap table (numbers), kept until its cross
+  final _lapHelp = ValueNotifier<bool>(false); // the lap table's how-to text unfolded
   List<ViewRange> _marks = []; // picked laps not following each other, shown together
   ViewRange? _sel;
   Set<int> _excluded = {};
@@ -171,6 +172,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     _playTicker.dispose();
     _shakeSub?.cancel();
     _viewport.dispose();
+    _lapHelp.dispose();
     super.dispose();
   }
 
@@ -772,7 +774,29 @@ class _ViewerScreenState extends State<ViewerScreen>
             unselectedLabelColor: _pal.muted,
             indicatorColor: _pal.pace,
             tabs: [
-              Tab(text: tr('Круги', 'Laps')),
+              Tab(
+                child: Builder(
+                  builder: (tc) => Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text(tr('Круги', 'Laps')),
+                    // (i): unfolds how to use the lap table
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        _lapHelp.value = !_lapHelp.value;
+                        DefaultTabController.of(tc).animateTo(0);
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(6, 8, 2, 8),
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: _lapHelp,
+                          builder: (_, open, __) =>
+                              Icon(open ? Icons.info : Icons.info_outline, size: 18),
+                        ),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
               Tab(text: tr('Сводка', 'Summary')),
               Tab(text: tr('Анализ', 'Analysis')),
             ],
@@ -795,6 +819,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             setSheet(() {});
           },
           picked: _pick,
+          help: _lapHelp,
           onPick: (v) {
             setState(() {
               _pick = v;
@@ -958,8 +983,9 @@ class _ViewerScreenState extends State<ViewerScreen>
   static String _dateOf(WorkoutData d) {
     final st = (d.startTime ?? _firstTime(d))?.toLocal();
     if (st == null) return d.name ?? 'Runkee';
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${two(st.day)}.${two(st.month)}.${st.year}';
+    // "15 фев 2026"
+    final c = _mon.containsKey(Lang.code.value) ? Lang.code.value : 'en';
+    return '${st.day} ${_mon[c]![st.month - 1]} ${st.year}';
   }
 
   /// Everything the short header leaves out.
@@ -1508,7 +1534,7 @@ class _ViewerScreenState extends State<ViewerScreen>
         Positioned.fill(
           child: SafeArea(
             child: Column(children: [
-              _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, picked: (_pick.toList()..sort()), pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
+              _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
               if (_sel != null)
                 _SelectionBar(
                   stats: s.rangeStats(_sel!.t0, _sel!.t1),
@@ -1555,7 +1581,7 @@ class _ViewerScreenState extends State<ViewerScreen>
 
     return Column(
       children: [
-        _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, picked: (_pick.toList()..sort()), pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
+        _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
         if (_sel != null)
           _SelectionBar(
             stats: s.rangeStats(_sel!.t0, _sel!.t1),
@@ -1636,12 +1662,10 @@ class _Readout extends StatelessWidget {
   final Palette pal;
   final bool eff, power;
   final bool lapFlags;
-  final List<int> picked; // laps picked in the lap table: their flags instead of the current one
   final bool pro; // free: time, distance, heart rate and pace only
   final VoidCallback? onLapFlags;
   const _Readout(
       {required this.series,
-      this.picked = const [],
       this.pro = true,
       required this.pal,
       this.t,
@@ -1658,7 +1682,7 @@ class _Readout extends StatelessWidget {
     if (tt == null) {
       return Container(
         height: rowH,
-        color: pal.surface,
+        color: pal.panel,
         alignment: Alignment.center,
         child: Text(
           tr('Нажатие — курсор, двойное — карта, долгое + протяжка — участок',
@@ -1695,24 +1719,7 @@ class _Readout extends StatelessWidget {
       !pro || cad.isNaN ? null : _item('${cad.round()}', pal.cad, pal, cadUnit()),
       !pro ? null : hasPow ? _item('${series.power[i]!.round()}', green, pal, tr('Вт', 'W')) : null,
     ];
-    final flag = picked.isNotEmpty
-        ? GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onLapFlags,
-            child: SizedBox(
-              // up to three flags in view, the rest scroll
-              width: 6 + 22.0 * math.min(3, picked.length),
-              child: Opacity(
-                opacity: lapFlags ? 1 : 0.55,
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.only(left: 4),
-                  child: Row(children: [for (final n in picked) LapFlag(n, size: 22)]),
-                ),
-              ),
-            ),
-          )
-        : SizedBox(
+    final flag = SizedBox(
       width: 30,
       child: lap == null
           ? null
@@ -1741,7 +1748,7 @@ class _Readout extends StatelessWidget {
       ];
       return Container(
         height: rowH,
-        color: pal.surface,
+        color: pal.panel,
         child: Row(children: [
           flag,
           Expanded(
@@ -1755,7 +1762,7 @@ class _Readout extends StatelessWidget {
     }
     return Container(
       height: rowH,
-      color: pal.surface,
+      color: pal.panel,
       child: Row(
         children: [
           // tap: lap flags on the map on / off (faded while off)
@@ -1910,7 +1917,7 @@ class _Controls extends StatelessWidget {
         );
     return Material(
       elevation: 4,
-      color: pal.surface,
+      color: pal.panel,
       child: SafeArea(
         top: false,
         child: SizedBox(

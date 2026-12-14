@@ -47,7 +47,7 @@ class _PaywallScreenState extends State<PaywallScreen> {
         tr('Каденс, эффективность, мощность, высота', 'Cadence, efficiency, power, elevation'),
         tr('Анализ: сравнение тренировок', 'Analysis: comparing workouts'),
         tr('Погода', 'Weather'),
-        tr('Папка, последние тренировки и резервная копия', 'Folder, recent workouts and backup'),
+        tr('Последние тренировки, вся история папки и резервная копия', 'Recent workouts, the whole folder history and backup'),
         tr('Свои зоны пульса и темпа', 'Your own HR and pace zones'),
       ];
 

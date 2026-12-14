@@ -139,13 +139,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   static const _urlCh = MethodChannel('runkee/url');
 
-  Widget _extLink(String name, String url) => InkWell(
+  Widget _extLink(String name, String url, {String? after}) => InkWell(
         onTap: () => _urlCh.invokeMethod('open', {'url': url}),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(32, 3, 0, 3),
-          child: Text('$name: $url',
-              style: const TextStyle(
-                  color: Color(0xFF1E88E5), fontSize: 12.5, decoration: TextDecoration.underline)),
+          child: Text.rich(TextSpan(children: [
+            TextSpan(
+                text: '$name: $url',
+                style: const TextStyle(
+                    color: Color(0xFF1E88E5), fontSize: 12.5, decoration: TextDecoration.underline)),
+            if (after != null) TextSpan(text: ' $after', style: TextStyle(color: pal.muted, fontSize: 12.5)),
+          ])),
         ),
       );
 
@@ -162,13 +166,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (!await FolderStore.pickRoot()) return;
       if (mounted) setState(() {});
     }
-    final json = await SettingsStore.exportJson();
-    final tmp = File('${(await getTemporaryDirectory()).path}/${SettingsStore.backupName}');
-    await tmp.writeAsString(json);
-    final ok = await FolderStore.save(tmp.path, SettingsStore.backupName, overwrite: true, dir: FolderStore.backupUri);
+    final ok = await _writeBackup();
     if (mounted) {
       setState(() => _backupMsg = ok
           ? '${tr('Сохранено в папку', 'Saved to the folder')} ${FolderStore.backupName}: ${SettingsStore.backupName}'
+          : tr('Не удалось сохранить.', 'Could not save.'));
+    }
+  }
+
+  Future<bool> _writeBackup() async {
+    final json = await SettingsStore.exportJson();
+    final tmp = File('${(await getTemporaryDirectory()).path}/${SettingsStore.backupName}');
+    await tmp.writeAsString(json);
+    return FolderStore.save(tmp.path, SettingsStore.backupName, overwrite: true, dir: FolderStore.backupUri);
+  }
+
+  /// Runkee folder just chosen (free): the settings go into its Settings folder at once,
+  /// unless a copy is already there (a folder used before: that copy is kept).
+  Future<void> _afterRoot() async {
+    if (FolderStore.keysUri == null) return;
+    final old = await FolderStore.find(SettingsStore.backupName, dir: FolderStore.keysUri);
+    if (old != null) {
+      if (mounted) {
+        setState(() => _backupMsg = tr(
+            'В папке Settings уже есть настройки — они не тронуты. Вернуть их: «Восстановить из папки».',
+            'The Settings folder already holds settings — left as they are. To bring them back: "Restore from the folder".'));
+      }
+      return;
+    }
+    final ok = await _writeBackup();
+    if (mounted) {
+      setState(() => _backupMsg = ok
+          ? '${tr('Настройки сохранены в', 'Settings saved to')} ${FolderStore.backupName}'
           : tr('Не удалось сохранить.', 'Could not save.'));
     }
   }
@@ -278,9 +307,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           }),
           _row(Icons.folder_outlined, tr('Папка Runkee', 'Runkee folder'),
               value: FolderStore.rootName ?? tr('Не выбрана', 'Not selected'), onTap: () async {
-            if (!await needPro(context)) return;
-            await FolderStore.pickRoot();
+            // free: Tracks keeps the workouts, Settings a copy of the settings
+            if (!await FolderStore.pickRoot()) return;
             if (mounted) setState(() {});
+            await _afterRoot();
           }),
           _note(tr('Внутри неё приложение создаёт папки Tracks (тренировки) и Settings (настройки).',
               'The app makes the folders Tracks (workouts) and Settings (settings) inside it.')),
@@ -317,7 +347,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     'download the archive yourself on the service\'s website (you sign in there, not in Runkee) '
                     'and open it here through the Workouts folder. Opens in your phone\'s browser:')),
             _extLink('Garmin', 'https://www.garmin.com/en-US/account/datamanagement/exportdata'),
-            _extLink('Strava', 'https://www.strava.com/athlete/delete_your_account'),
+            _extLink('Strava', 'https://www.strava.com/athlete/delete_your_account',
+                after: tr('(пункт 2 — «Запрос на скачивание»)', '(step 2 — "Request Your Archive")')),
             _note(tr(
                 'Garmin и Strava — товарные знаки их владельцев. Runkee с ними не связан и не входит в ваши аккаунты.',
                 'Garmin and Strava are trademarks of their owners. Runkee is not affiliated with them and does '

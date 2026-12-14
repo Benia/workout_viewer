@@ -21,6 +21,7 @@ class LapsTable extends StatefulWidget {
   final int? selected;
   final Set<int> excluded;
   final Set<int> picked; // lap numbers
+  final ValueListenable<bool> help; // the how-to text unfolded
   final ValueChanged<LapStats> onLap;
   final ValueChanged<LapStats> onToggle;
   final VoidCallback? onToggleAll;
@@ -39,6 +40,7 @@ class LapsTable extends StatefulWidget {
     required this.onShowLaps,
     required this.excluded,
     this.picked = const {},
+    required this.help,
     this.selected,
   });
 
@@ -55,19 +57,21 @@ class _LapsTableState extends State<LapsTable> {
   late Set<int> _picked = {...widget.picked}; // lap numbers picked so far
   Set<int> _base = {}; // picked before the long press going on now
 
+  bool _removing = false; // the long press began on a picked lap: it takes laps off
+
   /// Picked lap numbers with the long press going on now.
   Set<int> get _all {
     final a = _a, b = _b;
     if (a == null || b == null) return _picked;
     final laps = widget.series.laps;
-    return {
-      ..._base,
-      for (var k = math.min(a, b); k <= math.max(a, b); k++) laps[k].index,
-    };
+    final range = {for (var k = math.min(a, b); k <= math.max(a, b); k++) laps[k].index};
+    return _removing ? _base.difference(range) : {..._base, ...range};
   }
 
   void _press(int row) {
     _base = {..._picked};
+    // a second long press on a picked lap takes it off again
+    _removing = _picked.contains(widget.series.laps[row].index);
     _a = _b = row;
     _picked = _all;
     widget.onPick(_picked);
@@ -241,26 +245,31 @@ class _LapsTableState extends State<LapsTable> {
 
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
-          child: Text(
-            [
-              if (!widget.series.lapsFromDevice)
-                tr('В файле нет кругов — отрезки по 1 км.', 'No laps in file — 1 km splits.'),
-              tr('● — рабочий круг; нажми на него, чтобы переключить.',
-                  '● — working lap; tap it to toggle.'),
-              tr('● в шапке — все круги сразу.', '● in the header — all laps at once.'),
-              tr('Нажатие на круг — переход на него на графике.',
-                  'Tap a lap — go to it on the chart.'),
-              tr('Выбор круга/кругов — их выделенное отображение на графике.',
-                  'Picking a lap or laps — they are shown highlighted on the chart.'),
-              tr('Удержание пальца на круге и переход по «Показать» — его отображение на графике с инструментами выделения.',
-                  'Hold a lap and press "Show" — it is shown on the chart with the selection tools.'),
-              tr('Удержание пальца на круге и его протягивание вверх или вниз — то же для нескольких кругов. Удержание на других кругах добавляет их, даже не подряд; сброс — крестиком.',
-                  'Hold a lap and drag up or down — the same for several laps. Holding other laps adds them, even apart; the cross clears them.'),
-            ].join('\n'),
-            style: TextStyle(fontSize: 11.5, color: pal.muted),
-          ),
+        // how to use the table: unfolds from the (i) next to the "Laps" tab
+        ValueListenableBuilder<bool>(
+          valueListenable: widget.help,
+          builder: (_, open, __) => !open
+              ? (widget.series.lapsFromDevice
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+                      child: Text(tr('В файле нет кругов — отрезки по 1 км.', 'No laps in file — 1 km splits.'),
+                          style: TextStyle(fontSize: 11.5, color: pal.muted)),
+                    ))
+              : Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+                  child: Text(
+                    [
+                      if (!widget.series.lapsFromDevice)
+                        tr('В файле нет кругов — отрезки по 1 км.', 'No laps in file — 1 km splits.'),
+                      '• ${tr('Нажатие на круг — переход на него на графике.', 'Tap a lap — go to it on the chart.')}',
+                      '• ${tr('Выбор круга/кругов — их выделенное отображение на графике.', 'Picking a lap or laps — they are shown highlighted on the chart.')}',
+                      '• ${tr('Удержание пальца на круге и переход по «Показать» — его отображение на графике с инструментами выделения.', 'Hold a lap and press "Show" — it is shown on the chart with the selection tools.')}',
+                      '• ${tr('Удержание пальца на круге и его протягивание вверх или вниз — смотри предыдущий пункт.', 'Hold a lap and drag up or down — see the previous point.')}',
+                    ].join('\n'),
+                    style: TextStyle(fontSize: 11.5, color: pal.muted),
+                  ),
+                ),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6),

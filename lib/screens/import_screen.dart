@@ -82,13 +82,17 @@ class _ImportScreenState extends State<ImportScreen> {
 
   static const _urlCh = MethodChannel('runkee/url');
 
-  Widget _link(Palette pal, String name, String url) => InkWell(
+  Widget _link(Palette pal, String name, String url, {String? after}) => InkWell(
         onTap: () => _urlCh.invokeMethod('open', {'url': url}),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 5),
-          child: Text('$name: $url',
-              style: const TextStyle(
-                  color: Color(0xFF1E88E5), fontSize: 12.5, decoration: TextDecoration.underline)),
+          child: Text.rich(TextSpan(children: [
+            TextSpan(
+                text: '$name: $url',
+                style: const TextStyle(
+                    color: Color(0xFF1E88E5), fontSize: 12.5, decoration: TextDecoration.underline)),
+            if (after != null) TextSpan(text: ' $after', style: TextStyle(color: pal.muted, fontSize: 12.5)),
+          ])),
         ),
       );
 
@@ -257,7 +261,8 @@ class _ImportScreenState extends State<ImportScreen> {
                   'Where to get an archive (opens in your phone\'s browser):'),
                   style: TextStyle(color: pal.muted, fontSize: 12.5)),
               _link(pal, 'Garmin', 'https://www.garmin.com/en-US/account/datamanagement/exportdata'),
-              _link(pal, 'Strava', 'https://www.strava.com/athlete/delete_your_account'),
+              _link(pal, 'Strava', 'https://www.strava.com/athlete/delete_your_account',
+                  after: tr('(пункт 2 — «Запрос на скачивание»)', '(step 2 — "Request Your Archive")')),
               const SizedBox(height: 4),
               Text(
                   tr('Garmin и Strava — товарные знаки их владельцев. Runkee с ними не связан и не входит '

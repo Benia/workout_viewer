@@ -880,7 +880,7 @@ class _ChartPainter extends CustomPainter {
     canvas.drawRect(Offset.zero & size, Paint()..color = pal.bg);
     // the time / distance rows under the chart: same colour as the readout above
     // 4 px of the page background above and below, so the section is set off from the chart and the map
-    canvas.drawRect(Rect.fromLTRB(0, plot.bottom + 4, size.width, size.height - 4), Paint()..color = pal.surface);
+    canvas.drawRect(Rect.fromLTRB(0, plot.bottom + 4, size.width, size.height - 4), Paint()..color = pal.panel);
 
     canvas.save();
     canvas.clipRect(plot);

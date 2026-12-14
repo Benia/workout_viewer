@@ -32,6 +32,11 @@ class Palette {
   final Color distAxis;
   final List<Color> pillZones; // HR cells in the lap table
   final Color pillText;
+  final Color? _panel;
+
+  /// The three panels round the chart: data line, time / km scales, tools.
+  /// The colour theme tints them; classic: plain surface (white by day).
+  Color get panel => _panel ?? surface;
 
   const Palette({
     required this.dark,
@@ -64,7 +69,8 @@ class Palette {
     required this.distAxis,
     required this.pillZones,
     required this.pillText,
-  });
+    Color? panel,
+  }) : _panel = panel;
 
   static const light = Palette(
     dark: false,
@@ -204,6 +210,9 @@ class Palette {
       distAxis: b.distAxis,
       pillZones: b.pillZones,
       pillText: b.pillText,
+      panel: dark
+          ? mix(deep ? const Color(0xFF121212) : b.surface, a, 0.20)
+          : mix(Colors.white, a, 0.13),
     );
   }
 
