@@ -48,6 +48,8 @@ class _LapsTableState extends State<LapsTable> {
   int? _a, _b; // selected lap rows (0-based)
 
   Palette get pal => widget.pal;
+  /// Green working-lap marks (not the cadence colour, which is grey now).
+  Color get _lapOn => pal.dark ? const Color(0xFF81C784) : const Color(0xFF2E7D32);
 
   @override
   void dispose() {
@@ -208,7 +210,7 @@ class _LapsTableState extends State<LapsTable> {
                           child: Icon(
                               widget.excluded.isEmpty ? Icons.check_circle : Icons.radio_button_unchecked,
                               size: 20,
-                              color: widget.excluded.isEmpty ? pal.cad : pal.muted),
+                              color: widget.excluded.isEmpty ? _lapOn : pal.muted),
                         ),
                       ),
                     )
@@ -246,7 +248,7 @@ class _LapsTableState extends State<LapsTable> {
                       child: SizedBox.expand(
                         child: Center(
                           child: Icon(off ? Icons.radio_button_unchecked : Icons.check_circle,
-                              size: 20, color: off ? pal.muted : pal.cad),
+                              size: 20, color: off ? pal.muted : _lapOn),
                         ),
                       ),
                     ),
