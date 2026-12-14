@@ -97,7 +97,7 @@ class AnalysisView extends StatefulWidget {
 }
 
 class _AnalysisViewState extends State<AnalysisView> {
-  static const _kSel = 'an_sel', _kSport = 'an_sport', _kCache = 'an_cache';
+  static const _kSel = 'an_sel', _kSport = 'an_sport', _kCache = 'an_cache', _kZip = 'an_unpacked';
   static const _cats = ['run', 'bike', 'hike', 'walk', 'swim', 'other'];
 
   final Map<String, AnItem> _cache = {}; // by uri|modified
@@ -115,14 +115,18 @@ class _AnalysisViewState extends State<AnalysisView> {
   bool _stop = false;
   String _unpackNote = '';
 
-  List<FolderFile> get _zips => _folder.where((f) => p.extension(f.name).toLowerCase() == '.zip').toList();
+  final Set<String> _unpacked = {}; // archives already unpacked (uri|modified)
+
+  /// Archives of the folder not unpacked yet.
+  List<FolderFile> get _zips =>
+      _folder.where((f) => p.extension(f.name).toLowerCase() == '.zip' && !_unpacked.contains(_key(f))).toList();
 
   Future<void> _unpack() async {
     final zips = _zips;
     if (zips.isEmpty || _job != null) return;
     _stop = false;
     var saved = 0, dup = 0;
-    final used = <FolderFile>[]; // archives that held workouts
+    final used = <FolderFile>[]; // archives read to their end
     for (var k = 0; k < zips.length && mounted && !_stop; k++) {
       final job = ArchiveImport(
         cats: const {}, // every sport
@@ -137,8 +141,7 @@ class _AnalysisViewState extends State<AnalysisView> {
       await job.fromZip(zips[k].uri);
       saved += job.stats.saved;
       dup += job.stats.duplicate;
-      // only an archive read to its end may be offered for deleting
-      if (job.stats.seen > 0 && job.stats.error == null && !_stop) used.add(zips[k]);
+      if (job.stats.error == null && !_stop) used.add(zips[k]);
     }
     if (!mounted) return;
     try {
@@ -152,35 +155,10 @@ class _AnalysisViewState extends State<AnalysisView> {
       _unpackNote = '${tr('Распаковано в Tracks', 'Unpacked into Tracks')}: $saved'
           '${dup > 0 ? ' · ${tr('уже были', 'already there')}: $dup' : ''}';
     });
+    // archives read to their end are not offered again (they stay in the folder as they are)
+    _unpacked.addAll(used.map(_key));
     _save();
     _work();
-    if (used.isEmpty) return;
-    final del = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: pal.surface,
-        title: Text(tr('Тренировки распакованы в Tracks', 'Workouts unpacked into Tracks'),
-            style: TextStyle(color: pal.title)),
-        content: Text(
-            '${tr('Удалить архивы', 'Delete the archives')} (${used.length})? '
-            '${tr('Это нельзя отменить; тренировки останутся в Tracks.', 'This cannot be undone; the workouts stay in Tracks.')}',
-            style: TextStyle(color: pal.text)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Оставить', 'Keep'))),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Удалить', 'Delete'))),
-        ],
-      ),
-    );
-    if (del != true) return;
-    for (final z in used) {
-      try {
-        await FolderStore.delete(z);
-      } catch (_) {}
-    }
-    try {
-      _folder = await FolderStore.list(dir: FolderStore.uri);
-    } catch (_) {}
-    if (mounted) setState(() {});
   }
 
   /// Workouts of the Tracks folder (inside the Runkee folder), read afresh on opening;
@@ -208,6 +186,7 @@ class _AnalysisViewState extends State<AnalysisView> {
       }
     } catch (_) {}
     _sport = pr.getString(_kSport) ?? 'all';
+    _unpacked.addAll(pr.getStringList(_kZip) ?? const []);
     final saved = pr.getStringList(_kSel);
     for (final k in pr.getKeys().where((k) => k.startsWith('excl_'))) {
       try {
@@ -264,6 +243,7 @@ class _AnalysisViewState extends State<AnalysisView> {
     final pr = await SharedPreferences.getInstance();
     await pr.setStringList(_kSel, _sel.toList());
     await pr.setString(_kSport, _sport);
+    await pr.setStringList(_kZip, _unpacked.toList());
     // keep only what belongs to files still in the folder
     final live = {for (final f in _folder) _key(f)};
     await pr.setString(_kCache, jsonEncode({

@@ -69,6 +69,26 @@ class WorkoutLoader {
     throw UnsupportedError('Формат $ext не поддерживается. FIT / GPX / CSV / ZIP / PNG.');
   }
 
+  /// What a ZIP holds for the workouts folder: the number of workout files in
+  /// it (nested archives count as many) and, when there is just one, that file.
+  static (int, String?, Uint8List?) zipContent(Uint8List bytes) {
+    final arc = ZipDecoder().decodeBytes(bytes);
+    var n = 0;
+    ArchiveFile? one;
+    for (final f in arc.files) {
+      if (!f.isFile) continue;
+      final e = p.extension(f.name).toLowerCase();
+      if (e == '.zip') return (2, null, null); // an export of many: unpacked by the archive reader
+      final w = e == '.gz' ? p.extension(p.basenameWithoutExtension(f.name)).toLowerCase() : e;
+      if (w == '.fit' || w == '.gpx' || w == '.tcx') {
+        n++;
+        one = f;
+      }
+    }
+    if (n != 1) return (n, null, null);
+    return (1, p.basename(one!.name), Uint8List.fromList(one.content as List<int>));
+  }
+
   static bool _isZip(Uint8List b) =>
       b.length > 4 && b[0] == 0x50 && b[1] == 0x4B && b[2] == 0x03 && b[3] == 0x04;
 

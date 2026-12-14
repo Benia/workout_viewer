@@ -16,6 +16,7 @@ import '../l10n.dart';
 import '../models/hr_zones.dart';
 import '../models/palette.dart';
 import '../models/workout_point.dart';
+import '../services/archive_import.dart';
 import '../services/folder_store.dart';
 import '../services/series_processor.dart';
 import '../services/premium.dart';
@@ -401,6 +402,24 @@ class _ViewerScreenState extends State<ViewerScreen>
   /// "2026-12-08 15-36 Порог 13,77 км · Chisinau Бег по пересеченной местности.zip".
   Future<void> _saveToFolder(String path, WorkoutData d, ProcessedSeries s) async {
     if (!Premium.pro.value) return;
+    // an archive goes into the folder unpacked: the workout file itself (or, for an
+    // export of many, every workout in it), never the ZIP
+    if (p.extension(path).toLowerCase() == '.zip') {
+      try {
+        final (n, inner, bytes) = WorkoutLoader.zipContent(await File(path).readAsBytes());
+        if (n > 1) {
+          await ArchiveImport(cats: const {}, onProgress: (_) {}).fromZip(Uri.file(path).toString());
+          _loadFolder();
+          return;
+        }
+        if (n == 0 || inner == null || bytes == null) return;
+        final tmp = p.join((await getTemporaryDirectory()).path, inner);
+        await File(tmp).writeAsBytes(bytes);
+        path = tmp;
+      } catch (_) {
+        return;
+      }
+    }
     final rename = await SettingsStore.flag('rename_files');
     final name = rename ? _folderName(path, d, s) : p.basename(path);
     if (await FolderStore.find(name) != null) return;
