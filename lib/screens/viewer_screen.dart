@@ -75,6 +75,8 @@ class _ViewerScreenState extends State<ViewerScreen>
   /// (Android keeps it in memory), at most every 30 minutes.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appActive = state == AppLifecycleState.resumed;
+    _syncShake();
     if (!isLab || state != AppLifecycleState.resumed) return;
     if (DateTime.now().difference(_lastUpdateCheck).inMinutes < 30) return;
     _lastUpdateCheck = DateTime.now();
@@ -174,6 +176,21 @@ class _ViewerScreenState extends State<ViewerScreen>
   static const _speeds = [1, 3, 5, 10, 30, 60];
   static const _shake = EventChannel('runkee/shake');
   StreamSubscription<dynamic>? _shakeSub;
+  bool _appActive = true;
+
+  /// Shake the phone: the runner does a somersault. The sensor listens only while the runner
+  /// is on the open map and the app is in front.
+  void _syncShake() {
+    final want = mounted && _appActive && _mapOpen && Premium.pro.value && _series != null;
+    if (want && _shakeSub == null) {
+      _shakeSub = _shake.receiveBroadcastStream().listen((_) {
+        if (mounted) setState(() => _flipToken++);
+      }, onError: (_) {});
+    } else if (!want && _shakeSub != null) {
+      _shakeSub!.cancel();
+      _shakeSub = null;
+    }
+  }
   int _flipToken = 0;
   bool _lapFlags = false; // lap flags on the map and the chart (off at start)
   int _speedIdx = 1; // ×3
@@ -187,8 +204,6 @@ class _ViewerScreenState extends State<ViewerScreen>
   void _stopPlay() {
     if (!_playTicker.isActive) return;
     _playTicker.stop();
-    _shakeSub?.cancel();
-    _shakeSub = null;
     if (mounted) setState(() {});
   }
 
@@ -215,10 +230,6 @@ class _ViewerScreenState extends State<ViewerScreen>
     if (_playT >= s.tMax - 1) _playT = s.tMin;
     _playLast = DateTime.now();
     _playTicker.start();
-    // shake the phone while playing: the runner does a somersault
-    _shakeSub = _shake.receiveBroadcastStream().listen((_) {
-      if (mounted) setState(() => _flipToken++);
-    }, onError: (_) {});
     setState(() {});
   }
 
@@ -1113,6 +1124,7 @@ class _ViewerScreenState extends State<ViewerScreen>
 
   @override
   Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncShake());
     final s = _series;
     final pal = _pal;
     final dark = pal.dark;
