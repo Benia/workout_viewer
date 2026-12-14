@@ -1506,13 +1506,14 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
   Timer? _timer;
   int _frame = 0;
 
-  // smooth stride: phase advances with the cadence (×playback, max 200 spm)
+  // smooth stride: phase advances with the cadence (real cadence up to 200 spm; sped-up playback up to 180)
   double _phase = 0;
   Duration _lastTick = Duration.zero;
   late final Ticker _stride = createTicker((el) {
     final dt = (el - _lastTick).inMicroseconds / 1e6;
     _lastTick = el;
-    final spm = math.min(200.0, math.max(60.0, widget.cadence) * widget.rate);
+    final cad = math.max(60.0, widget.cadence);
+    final spm = widget.rate <= 1 ? math.min(200.0, cad) : math.min(180.0, cad * widget.rate);
     setState(() => _phase += dt * math.pi * spm / 60);
   });
 
