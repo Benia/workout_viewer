@@ -69,6 +69,8 @@ class ProcessedSeries {
   /// Power with NaN for missing samples (what the chart lines take).
   late final List<double> pow = power.map((e) => e ?? double.nan).toList();
   bool get hasPower => power.any((e) => e != null && e > 0);
+  late final bool hasCadence = cad.any((e) => e.isFinite);
+  late final bool hasEffAny = eff.any((e) => e.isFinite);
   final List<double?> lat;
   final List<double?> lon;
   final List<double> hrRaw; // NaN where missing

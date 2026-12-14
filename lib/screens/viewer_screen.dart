@@ -1613,7 +1613,22 @@ class _Readout extends StatelessWidget {
             ),
     );
     if (land) {
-      // landscape: one row, the values side by side with the spacing of the selection bar
+      // landscape: one row; every value has its own slot, as wide as its widest reading,
+      // so nothing shifts when the number of digits changes; no reading: a dash
+      Widget slot(String tmpl, Color c, String? unit, Widget? value) => Stack(children: [
+            Opacity(opacity: 0, child: _item(tmpl, c, pal, unit)),
+            value ?? _item('–', pal.muted, pal),
+          ]);
+      final slots = <Widget>[
+        slot(speedMode ? '00,0' : '00:00', pal.pace, paceUnit(), pace.isFinite && pace > 0 ? bottom[0] : null),
+        slot('0:00:00', pal.text, null, top[0]),
+        slot('00,00', pal.text, tr('км', 'km'), top[1]),
+        slot('000', pal.hr, tr('уд', 'bpm'), hr.isNaN ? null : bottom[1]),
+        if (pro && series.hasCadence) slot('000', pal.cad, cadUnit(), cad.isNaN ? null : bottom[2]),
+        if (pro) slot('000', pal.eleText, tr('м', 'm'), top[2]),
+        if (pro && series.hasEffAny) slot('0,00', amber, tr('м/уд', 'm/beat'), hasEff ? top[3] : null),
+        if (pro && series.hasPower) slot('000', green, tr('Вт', 'W'), hasPow ? bottom[3] : null),
+      ];
       return Container(
         height: rowH,
         color: pal.surface,
@@ -1622,10 +1637,7 @@ class _Readout extends StatelessWidget {
           Expanded(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              child: Row(children: [
-                for (final w in [bottom[0], top[0], top[1], bottom[1], bottom[2], top[2], top[3], bottom[3]])
-                  if (w != null) w
-              ]),
+              child: Row(children: slots),
             ),
           ),
         ]),
