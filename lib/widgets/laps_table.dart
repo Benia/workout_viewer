@@ -11,17 +11,21 @@ import 'workout_chart.dart' show fmtHms, fmtPace, longPressHold, speedMode;
 
 /// Lap table filling the whole width.
 /// Tap a row -> [onLap]. Tap the round mark -> working / non-working.
-/// Long press + drag -> select several laps; [onShowRange] shows them.
+/// Long press (+ drag) -> adds laps to the picked ones; a long press elsewhere
+/// adds more, so laps need not follow each other. [onShowLaps] shows them,
+/// the cross clears the pick ([onPick] with an empty set).
 class LapsTable extends StatefulWidget {
   final ProcessedSeries series;
   final HrZones zones;
   final Palette pal;
   final int? selected;
   final Set<int> excluded;
+  final Set<int> picked; // lap numbers
   final ValueChanged<LapStats> onLap;
   final ValueChanged<LapStats> onToggle;
   final VoidCallback? onToggleAll;
-  final void Function(double t0, double t1) onShowRange;
+  final ValueChanged<Set<int>> onPick;
+  final ValueChanged<Set<int>> onShowLaps;
 
   const LapsTable({
     super.key,
@@ -31,8 +35,10 @@ class LapsTable extends StatefulWidget {
     required this.onLap,
     required this.onToggle,
     this.onToggleAll,
-    required this.onShowRange,
+    required this.onPick,
+    required this.onShowLaps,
     required this.excluded,
+    this.picked = const {},
     this.selected,
   });
 
@@ -45,7 +51,56 @@ class _LapsTableState extends State<LapsTable> {
   static const _flex = [4, 4, 7, 9, 7, 7, 7, 6, 5, 5];
 
   final _scroll = ScrollController();
-  int? _a, _b; // selected lap rows (0-based)
+  int? _a, _b; // rows of the long press going on now (0-based)
+  late Set<int> _picked = {...widget.picked}; // lap numbers picked so far
+  Set<int> _base = {}; // picked before the long press going on now
+
+  /// Picked lap numbers with the long press going on now.
+  Set<int> get _all {
+    final a = _a, b = _b;
+    if (a == null || b == null) return _picked;
+    final laps = widget.series.laps;
+    return {
+      ..._base,
+      for (var k = math.min(a, b); k <= math.max(a, b); k++) laps[k].index,
+    };
+  }
+
+  void _press(int row) {
+    _base = {..._picked};
+    _a = _b = row;
+    _picked = _all;
+    widget.onPick(_picked);
+  }
+
+  void _drag(int row) {
+    if (_b == row) return;
+    _b = row;
+    _picked = _all;
+    widget.onPick(_picked);
+  }
+
+  void _clear() {
+    _a = _b = null;
+    _base = {};
+    _picked = {};
+    widget.onPick(const {});
+  }
+
+  /// "2–4, 7, 9"
+  static String _label(List<int> nums) {
+    final out = <String>[];
+    var k = 0;
+    while (k < nums.length) {
+      var e = k;
+      while (e + 1 < nums.length && nums[e + 1] == nums[e] + 1) {
+        e++;
+      }
+      out.add(e == k ? '${nums[k]}' : '${nums[k]}–${nums[e]}');
+      k = e + 1;
+    }
+    return out.join(', ');
+  }
 
   Palette get pal => widget.pal;
   /// Green working-lap marks (not the cadence colour, which is grey now).
@@ -109,15 +164,24 @@ class _LapsTableState extends State<LapsTable> {
   }
 
   Widget _summary() {
-    final laps = widget.series.laps;
-    final lo = math.min(_a!, _b!), hi = math.max(_a!, _b!);
-    final first = laps[lo], last = laps[hi];
-    var dist = 0.0, time = 0.0;
-    for (var k = lo; k <= hi; k++) {
-      dist += laps[k].distanceM;
-      time += laps[k].timeSec;
+    final laps = widget.series.laps.where((l) => _picked.contains(l.index)).toList();
+    var dist = 0.0, time = 0.0, hrS = 0.0, hrW = 0.0, cadS = 0.0, cadW = 0.0, up = 0.0, down = 0.0;
+    double? hrMax;
+    for (final l in laps) {
+      dist += l.distanceM;
+      time += l.timeSec;
+      if (l.avgHr != null) {
+        hrS += l.avgHr! * l.timeSec;
+        hrW += l.timeSec;
+      }
+      if (l.maxHr != null && (hrMax == null || l.maxHr! > hrMax)) hrMax = l.maxHr;
+      if (l.avgCad != null) {
+        cadS += l.avgCad! * l.timeSec;
+        cadW += l.timeSec;
+      }
+      up += l.ascentM ?? 0;
+      down += l.descentM ?? 0;
     }
-    final st = widget.series.rangeStats(first.startSec, last.endSec);
     final pace = dist > 20 ? (time / 60) / (dist / 1000) : null;
     final ts = TextStyle(fontSize: 13, color: pal.text);
     Widget it(String v, Color c) => Padding(
@@ -132,24 +196,24 @@ class _LapsTableState extends State<LapsTable> {
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(children: [
-              it('${tr('К', 'L')}${first.index}–${last.index}', pal.text),
+              it('${tr('К', 'L')}${_label([for (final l in laps) l.index])}', pal.text),
               it('${_km(dist)} ${tr('км', 'km')}', pal.text),
               it(fmtHms(time), pal.text),
               it(pace == null ? '–' : fmtPace(pace), pal.pace),
-              it('${st.avgHr?.round() ?? '–'}/${st.maxHr?.round() ?? '–'}', pal.hr),
-              if (st.avgCad != null) it('${st.avgCad!.round()}', pal.cad),
-              it('↑${st.ascentM?.round() ?? 0} ↓${st.descentM?.round() ?? 0}', pal.eleText),
+              it('${hrW > 0 ? (hrS / hrW).round() : '–'}/${hrMax?.round() ?? '–'}', pal.hr),
+              if (cadW > 0) it('${(cadS / cadW).round()}', pal.cad),
+              it('↑${up.round()} ↓${down.round()}', pal.eleText),
             ]),
           ),
         ),
         TextButton(
-          onPressed: () => widget.onShowRange(first.startSec, last.endSec),
+          onPressed: () => widget.onShowLaps({..._picked}),
           child: Text(tr('Показать', 'Show')),
         ),
         IconButton(
           visualDensity: VisualDensity.compact,
           icon: Icon(Icons.close, size: 18, color: pal.text),
-          onPressed: () => setState(() => _a = _b = null),
+          onPressed: () => setState(_clear),
         ),
       ]),
     );
@@ -173,8 +237,7 @@ class _LapsTableState extends State<LapsTable> {
       '↑${tr('м', 'm')}',
       '↓${tr('м', 'm')}',
     ];
-    final lo = _a == null ? -1 : math.min(_a!, _b!);
-    final hi = _a == null ? -1 : math.max(_a!, _b!);
+    final picked = _all;
 
     return Column(
       children: [
@@ -187,10 +250,14 @@ class _LapsTableState extends State<LapsTable> {
               tr('● — рабочий круг; нажми на него, чтобы переключить.',
                   '● — working lap; tap it to toggle.'),
               tr('● в шапке — все круги сразу.', '● in the header — all laps at once.'),
-              tr('Нажатие на строку — круг на графике и карте.',
-                  'Tap a row — show the lap on the chart and map.'),
-              tr('Долгое нажатие + протяжка — выделить несколько кругов.',
-                  'Long press + drag — select several laps.'),
+              tr('Нажатие на круг — переход на него на графике.',
+                  'Tap a lap — go to it on the chart.'),
+              tr('Выбор круга/кругов — их выделенное отображение на графике.',
+                  'Picking a lap or laps — they are shown highlighted on the chart.'),
+              tr('Удержание пальца на круге и переход по «Показать» — его отображение на графике с инструментами выделения.',
+                  'Hold a lap and press "Show" — it is shown on the chart with the selection tools.'),
+              tr('Удержание пальца на круге и его протягивание вверх или вниз — то же для нескольких кругов. Удержание на других кругах добавляет их, даже не подряд; сброс — крестиком.',
+                  'Hold a lap and drag up or down — the same for several laps. Holding other laps adds them, even apart; the cross clears them.'),
             ].join('\n'),
             style: TextStyle(fontSize: 11.5, color: pal.muted),
           ),
@@ -226,8 +293,10 @@ class _LapsTableState extends State<LapsTable> {
                   GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
                 () => LongPressGestureRecognizer(duration: longPressHold),
                 (r) => r
-                  ..onLongPressStart = ((d) => setState(() => _a = _b = _rowAt(d.localPosition.dy)))
-                  ..onLongPressMoveUpdate = ((d) => setState(() => _b = _rowAt(d.localPosition.dy))),
+                  ..onLongPressStart = ((d) => setState(() => _press(_rowAt(d.localPosition.dy))))
+                  ..onLongPressMoveUpdate = ((d) => setState(() => _drag(_rowAt(d.localPosition.dy))))
+                  // the gesture is over: its laps stay picked
+                  ..onLongPressEnd = ((_) => setState(() => _a = _b = null)),
               ),
             },
             child: ListView.builder(
@@ -237,7 +306,7 @@ class _LapsTableState extends State<LapsTable> {
               itemBuilder: (_, k) {
                 final l = laps[k];
                 final off = widget.excluded.contains(l.index);
-                final inSel = k >= lo && k <= hi;
+                final inSel = picked.contains(l.index);
                 final row = Row(children: [
                   // the whole first cell is the working / non-working switch
                   Expanded(
@@ -282,7 +351,7 @@ class _LapsTableState extends State<LapsTable> {
             ),
           ),
         ),
-        if (_a != null) _summary(),
+        if (_picked.isNotEmpty) _summary(),
       ],
     );
   }

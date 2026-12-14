@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n.dart';
 import '../models/hr_zones.dart';
+import '../models/palette.dart';
 
 class SettingsStore {
   static const _kZones = 'hr_zones_v2';
@@ -62,6 +63,23 @@ class SettingsStore {
     darkMode.value = v;
     final p = await SharedPreferences.getInstance();
     await p.setBool('dark', v);
+  }
+
+  // ---- colour theme (Palette.styles) -------------------------------------
+  static final style = ValueNotifier<int>(0);
+
+  static Future<void> loadStyle() async {
+    final p = await SharedPreferences.getInstance();
+    final v = (p.getInt('style') ?? 0).clamp(0, Palette.styles.length - 1);
+    Palette.style = v;
+    style.value = v;
+  }
+
+  static Future<void> setStyle(int v) async {
+    Palette.style = v;
+    style.value = v;
+    final p = await SharedPreferences.getInstance();
+    await p.setInt('style', v);
   }
 
   // ---- screen orientation: 'auto', 'portrait', 'landscape' ----------------
@@ -162,6 +180,7 @@ class SettingsStore {
       if (k.startsWith('gc_') ||
           k.startsWith('wx_') ||
           k == 'recent' ||
+          k.startsWith('an_') || // analysis: file links of this phone
           k.startsWith('folder_')) {
         continue;
       }
@@ -194,6 +213,7 @@ class SettingsStore {
       n++;
     }
     await loadDark();
+    await loadStyle();
     await loadLang();
     await loadOrientation();
     return n;

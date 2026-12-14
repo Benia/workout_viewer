@@ -61,6 +61,8 @@ class WorkoutChart extends StatefulWidget {
   final ValueNotifier<ViewRange>? viewport;
   final Palette palette;
   final ViewRange? selection;
+  /// Picked laps apart from each other: each stretch outlined, the rest faded.
+  final List<ViewRange> marks;
   final ValueChanged<ViewRange?>? onSelect;
   final Set<int> excluded;
   /// Selection slides with the chart, centred on the middle line.
@@ -97,6 +99,7 @@ class WorkoutChart extends StatefulWidget {
     this.viewport,
     this.palette = Palette.light,
     this.selection,
+    this.marks = const [],
     this.onSelect,
     this.excluded = const {},
     this.selectionSlide = false,
@@ -560,6 +563,7 @@ class WorkoutChartState extends State<WorkoutChart>
                   cursorT: widget.cursorT,
                   pal: widget.palette,
                   selection: widget.selection,
+                  marks: widget.marks,
                   excluded: widget.excluded,
                   slide: widget.selectionSlide,
                   left: _lw,
@@ -809,6 +813,7 @@ class _ChartPainter extends CustomPainter {
   final double? cursorT;
   final Palette pal;
   final ViewRange? selection;
+  final List<ViewRange> marks;
   final Set<int> excluded;
   final bool slide;
   final double left, right;
@@ -837,6 +842,7 @@ class _ChartPainter extends CustomPainter {
     this.curve = 1,
     this.lapFlags = false,
     this.selection,
+    this.marks = const [],
     this.cursorT,
   });
 
@@ -1018,6 +1024,10 @@ class _ChartPainter extends CustomPainter {
 
   /// The selected stretch stays clear; everything around it fades towards the background.
   void _selection(Canvas c) {
+    if (marks.isNotEmpty) {
+      _marks(c);
+      return;
+    }
     final sel = selection;
     if (sel == null || sel.t1 < t0 || sel.t0 > t1) return;
     final r = Rect.fromLTRB(xT(sel.t0), plot.top, xT(sel.t1), plot.bottom);
@@ -1029,6 +1039,26 @@ class _ChartPainter extends CustomPainter {
       ..strokeWidth = 2;
     c.drawLine(r.topLeft, r.bottomLeft, edge);
     c.drawLine(r.topRight, r.bottomRight, edge);
+  }
+
+  /// Several picked stretches: each stays clear with its edges, the rest fades.
+  void _marks(Canvas c) {
+    final veil = Paint()..color = pal.bg.withOpacity(0.62);
+    final edge = Paint()
+      ..color = pal.pace
+      ..strokeWidth = 2;
+    var x = plot.left;
+    for (final m in marks) {
+      final a = xT(m.t0).clamp(plot.left, plot.right).toDouble();
+      final b = xT(m.t1).clamp(plot.left, plot.right).toDouble();
+      if (a > x) c.drawRect(Rect.fromLTRB(x, plot.top, a, plot.bottom), veil);
+      if (m.t1 >= t0 && m.t0 <= t1) {
+        if (a > plot.left) c.drawLine(Offset(a, plot.top), Offset(a, plot.bottom), edge);
+        if (b < plot.right) c.drawLine(Offset(b, plot.top), Offset(b, plot.bottom), edge);
+      }
+      x = math.max(x, b);
+    }
+    if (x < plot.right) c.drawRect(Rect.fromLTRB(x, plot.top, plot.right, plot.bottom), veil);
   }
 
   /// Grips: edges (resize) and centre (move).
@@ -1679,6 +1709,7 @@ class _ChartPainter extends CustomPainter {
       old.showCadence != showCadence ||
       old.pal != pal ||
       old.selection != selection ||
+      !identical(old.marks, marks) ||
       old.excluded != excluded ||
       old.lapFlags != lapFlags ||
       old.left != left ||

@@ -21,6 +21,8 @@ class TrackMap extends StatefulWidget {
   final ProcessedSeries series;
   final double segT0;
   final double segT1;
+  /// Picked laps apart from each other: only these stretches are marked.
+  final List<ViewRange> marks;
   final double? cursorT;
   final int fitToken;
   final bool satellite;
@@ -81,6 +83,7 @@ class TrackMap extends StatefulWidget {
     required this.series,
     required this.segT0,
     required this.segT1,
+    this.marks = const [],
     this.cursorT,
     this.fitToken = 0,
     this.satellite = true,
@@ -1096,16 +1099,9 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
             if (widget.colorMode == 'none')
               PolylineLayer(polylines: _plain(seg, sat))
             else ...[
-              // the selected stretch: a thin contour round the coloured track
-              // (white at night and on the satellite, grey by day)
-              if (seg.length >= 2)
-                PolylineLayer(polylines: [
-                  Polyline(
-                    points: seg,
-                    color: dark || sat ? Colors.white : const Color(0xFF616161),
-                    strokeWidth: 8,
-                  ),
-                ]),
+              // the selected stretch: a thin contour round the coloured track, like the
+              // white rim of the red stretch (white at night and on the satellite, grey by day)
+              PolylineLayer(polylines: _contour(seg, dark || sat)),
               // same list instance every frame: the layer can reuse its work
               PolylineLayer(polylines: _colored()),
             ],
@@ -1284,8 +1280,10 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   /// Whole track thin and the stretch red: one list instance while nothing changes.
   List<Polyline> _plain(List<LatLng> seg, bool sat) {
     final hit = _plainCache;
-    if (hit != null && identical(_plainSeg, seg) && _plainSat == sat) return hit;
+    final marks = widget.marks;
+    if (hit != null && identical(_plainSeg, seg) && identical(_plainMarks, marks) && _plainSat == sat) return hit;
     _plainSeg = seg;
+    _plainMarks = marks;
     _plainSat = sat;
     return _plainCache = [
       Polyline(
@@ -1293,15 +1291,69 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         color: sat ? Colors.white.withOpacity(0.7) : const Color(0x991565C0),
         strokeWidth: 2.5,
       ),
-      if (seg.length >= 2)
+      for (final pts in _marked(seg))
         Polyline(
-          points: seg,
+          points: pts,
           color: const Color(0xFFE53935),
           strokeWidth: 5,
           borderColor: Colors.white,
           borderStrokeWidth: 1.5,
         ),
     ];
+  }
+  Object? _plainMarks;
+
+  /// Stretches to mark: the picked laps when there are several, else the segment.
+  List<List<LatLng>> _marked(List<LatLng> seg) {
+    final marks = widget.marks;
+    if (marks.isEmpty) return [if (seg.length >= 2) seg];
+    if (identical(_markKey, marks) && identical(_markSeries, widget.series)) return _markPts;
+    final s = widget.series;
+    final out = <List<LatLng>>[];
+    for (final m in marks) {
+      final pts = <LatLng>[];
+      for (var k = 0; k < _all.length; k++) {
+        final t = s.t[_idx[k]];
+        if (t >= m.t0 && t <= m.t1) pts.add(_all[k]);
+      }
+      if (pts.length >= 2) out.add(pts);
+    }
+    _markKey = marks;
+    _markSeries = s;
+    return _markPts = out;
+  }
+  Object? _markKey, _markSeries;
+  List<List<LatLng>> _markPts = const [];
+
+  List<Polyline>? _contourCache;
+  Object? _contourSeg, _contourMarks;
+  bool? _contourLight;
+
+  /// Contour under the coloured track: the same thinned line (~1 point per 4 m)
+  /// as the track itself, so it hugs it evenly, 1.5 px on each side.
+  List<Polyline> _contour(List<LatLng> seg, bool light) {
+    final hit = _contourCache;
+    final marks = widget.marks;
+    if (hit != null && identical(_contourSeg, seg) && identical(_contourMarks, marks) && _contourLight == light) {
+      return hit;
+    }
+    _contourSeg = seg;
+    _contourMarks = marks;
+    _contourLight = light;
+    final out = <Polyline>[];
+    for (final pts in _marked(seg)) {
+      final thin = <LatLng>[pts.first];
+      for (var k = 1; k < pts.length - 1; k++) {
+        if (_dM(thin.last, pts[k]) >= 4) thin.add(pts[k]);
+      }
+      thin.add(pts.last);
+      out.add(Polyline(
+        points: thin,
+        color: light ? Colors.white : const Color(0xFF616161),
+        strokeWidth: 4.5 + 2 * 1.5,
+      ));
+    }
+    return _contourCache = out;
   }
 
   List<Polyline> _colored() {

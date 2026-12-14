@@ -27,6 +27,7 @@ import '../services/workout_loader.dart';
 import '../services/workout_naming.dart';
 import '../widgets/laps_table.dart';
 import '../widgets/lap_flag.dart';
+import '../widgets/analysis_view.dart';
 import '../widgets/summary_view.dart';
 import '../widgets/update_ui.dart';
 import '../widgets/track_map.dart';
@@ -109,6 +110,8 @@ class _ViewerScreenState extends State<ViewerScreen>
   int _fitToken = 0;
   double? _cursorT;
   int? _selLap;
+  Set<int> _pick = {}; // laps picked in the lap table (numbers), kept until its cross
+  List<ViewRange> _marks = []; // picked laps not following each other, shown together
   ViewRange? _sel;
   Set<int> _excluded = {};
   List<RecentItem> _recent = [];
@@ -341,6 +344,8 @@ class _ViewerScreenState extends State<ViewerScreen>
         _series = r.series;
         _cursorT = null;
         _selLap = null;
+        _pick = {};
+        _marks = [];
         _sel = null;
         _mapOpen = r.series.lat.any((e) => e != null); // chart + map by default
         _excluded = Premium.pro.value ? (saved ?? {}) : {}; // all laps count as working until marked (free: always)
@@ -671,6 +676,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     final wasNull = _sel == null;
     setState(() {
       _sel = r;
+      if (r != null) _marks = [];
       if (r == null) _slide = false;
       if (r != null && _slide) _slideW = r.t1 - r.t0;
       if (refit && (r == null || wasNull)) _fitToken++;
@@ -729,6 +735,23 @@ class _ViewerScreenState extends State<ViewerScreen>
     await SettingsStore.saveExcluded(_keyOf(d), next);
   }
 
+  /// Picked laps as stretches: laps following each other make one stretch.
+  List<ViewRange> _blocksOf(ProcessedSeries s, Set<int> picked) {
+    final out = <ViewRange>[];
+    LapStats? first, last;
+    for (final l in s.laps) {
+      if (picked.contains(l.index)) {
+        first ??= l;
+        last = l;
+      } else if (first != null) {
+        out.add(ViewRange(first.startSec, last!.endSec));
+        first = last = null;
+      }
+    }
+    if (first != null) out.add(ViewRange(first.startSec, last!.endSec));
+    return out;
+  }
+
   void _showLaps() {
     final s = _series;
     if (s == null) return;
@@ -742,13 +765,17 @@ class _ViewerScreenState extends State<ViewerScreen>
       backgroundColor: _pal.surface,
       constraints: BoxConstraints(maxHeight: h, minHeight: h, maxWidth: double.infinity),
       builder: (ctx) => DefaultTabController(
-        length: 2,
+        length: 3,
         child: Column(children: [
           TabBar(
             labelColor: _pal.title,
             unselectedLabelColor: _pal.muted,
             indicatorColor: _pal.pace,
-            tabs: [Tab(text: tr('Круги', 'Laps')), Tab(text: tr('Сводка', 'Summary'))],
+            tabs: [
+              Tab(text: tr('Круги', 'Laps')),
+              Tab(text: tr('Сводка', 'Summary')),
+              Tab(text: tr('Анализ', 'Analysis')),
+            ],
           ),
           Expanded(
             child: TabBarView(children: [
@@ -767,11 +794,30 @@ class _ViewerScreenState extends State<ViewerScreen>
             await _toggleAllLaps(s);
             setSheet(() {});
           },
-          onShowRange: (a, b) {
+          picked: _pick,
+          onPick: (v) {
+            setState(() {
+              _pick = v;
+              if (v.isEmpty) _marks = [];
+            });
+          },
+          onShowLaps: (v) {
+            final blocks = _blocksOf(s, v);
+            if (blocks.isEmpty) return;
             Navigator.pop(ctx);
+            final a = blocks.first.t0, b = blocks.last.t1;
             _chartKey.currentState?.showRange(a, b);
             setState(() {
-              _sel = ViewRange(a, b);
+              _pick = v;
+              if (blocks.length == 1) {
+                // one stretch: the usual selection with its tools
+                _sel = blocks.first;
+                _marks = [];
+              } else {
+                _sel = null;
+                _slide = false;
+                _marks = blocks;
+              }
               _cursorT = a;
               if (_data?.hasGps ?? false) _mapOpen = true;
               _fitToken++;
@@ -794,15 +840,41 @@ class _ViewerScreenState extends State<ViewerScreen>
           },
         ),
       ),
+              // the summary of one workout is free; comparing several is Premium
+              SummaryView(data: _data!, series: s, pal: _pal, excluded: _excluded, zones: _zonesNow),
               ValueListenableBuilder<bool>(
                 valueListenable: Premium.pro,
                 builder: (ctx, pro, _) => pro
-                    ? SummaryView(data: _data!, series: s, pal: _pal, excluded: _excluded, zones: _zonesNow)
+                    ? AnalysisView(
+                        files: _folder,
+                        zones: _zones,
+                        pal: _pal,
+                        onOpen: (f) {
+                          Navigator.pop(ctx);
+                          _openFolderFile(f);
+                        },
+                        onPickFolder: () {
+                          Navigator.pop(ctx);
+                          _openSettings();
+                        },
+                      )
                     : Center(
-                        child: FilledButton.icon(
-                          icon: const Icon(Icons.lock_outline),
-                          label: Text(tr('Сводка в Premium', 'Summary is in Premium')),
-                          onPressed: () => needPro(ctx),
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            Text(
+                              tr('Сравнение тренировок: дрейф пульса, время в зонах и темп на пульсе.',
+                                  'Comparing workouts: heart-rate drift, time in zones and pace on the pulse.'),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: _pal.text),
+                            ),
+                            const SizedBox(height: 12),
+                            FilledButton.icon(
+                              icon: const Icon(Icons.lock_outline),
+                              label: Text(tr('Анализ в Premium', 'Analysis is in Premium')),
+                              onPressed: () => needPro(ctx),
+                            ),
+                          ]),
                         ),
                       ),
               ),
@@ -1311,6 +1383,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       viewport: _viewport,
       palette: pal,
       selection: _sel,
+      marks: _marks,
       onSelect: _onSelect,
       excluded: _excluded,
       lapFlags: _lapFlags,
@@ -1358,13 +1431,14 @@ class _ViewerScreenState extends State<ViewerScreen>
       final map = ValueListenableBuilder<ViewRange>(
         valueListenable: _viewport,
         builder: (_, vr, __) {
-          final seg = _sel ?? vr;
+          final seg = _sel ?? (_marks.isNotEmpty ? ViewRange(_marks.first.t0, _marks.last.t1) : vr);
           final a = seg.t0.clamp(s.tMin, s.tMax).toDouble();
           final b = seg.t1.clamp(s.tMin, s.tMax).toDouble();
           return TrackMap(
             series: s,
             segT0: a,
             segT1: b,
+            marks: _marks,
             cursorT: _cursorT,
             fitToken: _fitToken,
             satellite: _satellite && Premium.pro.value,
@@ -1434,7 +1508,7 @@ class _ViewerScreenState extends State<ViewerScreen>
         Positioned.fill(
           child: SafeArea(
             child: Column(children: [
-              _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
+              _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, picked: (_pick.toList()..sort()), pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
               if (_sel != null)
                 _SelectionBar(
                   stats: s.rangeStats(_sel!.t0, _sel!.t1),
@@ -1481,7 +1555,7 @@ class _ViewerScreenState extends State<ViewerScreen>
 
     return Column(
       children: [
-        _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
+        _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, picked: (_pick.toList()..sort()), pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
         if (_sel != null)
           _SelectionBar(
             stats: s.rangeStats(_sel!.t0, _sel!.t1),
@@ -1562,10 +1636,12 @@ class _Readout extends StatelessWidget {
   final Palette pal;
   final bool eff, power;
   final bool lapFlags;
+  final List<int> picked; // laps picked in the lap table: their flags instead of the current one
   final bool pro; // free: time, distance, heart rate and pace only
   final VoidCallback? onLapFlags;
   const _Readout(
       {required this.series,
+      this.picked = const [],
       this.pro = true,
       required this.pal,
       this.t,
@@ -1619,7 +1695,24 @@ class _Readout extends StatelessWidget {
       !pro || cad.isNaN ? null : _item('${cad.round()}', pal.cad, pal, cadUnit()),
       !pro ? null : hasPow ? _item('${series.power[i]!.round()}', green, pal, tr('Вт', 'W')) : null,
     ];
-    final flag = SizedBox(
+    final flag = picked.isNotEmpty
+        ? GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onLapFlags,
+            child: SizedBox(
+              // up to three flags in view, the rest scroll
+              width: 6 + 22.0 * math.min(3, picked.length),
+              child: Opacity(
+                opacity: lapFlags ? 1 : 0.55,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Row(children: [for (final n in picked) LapFlag(n, size: 22)]),
+                ),
+              ),
+            ),
+          )
+        : SizedBox(
       width: 30,
       child: lap == null
           ? null

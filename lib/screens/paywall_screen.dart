@@ -45,7 +45,8 @@ class _PaywallScreenState extends State<PaywallScreen> {
         tr('Спутник и ось дистанции', 'Satellite map and distance axis'),
         tr('Выбор участка и рабочие круги', 'Segment selection and working laps'),
         tr('Каденс, эффективность, мощность, высота', 'Cadence, efficiency, power, elevation'),
-        tr('Сводка и погода', 'Summary and weather'),
+        tr('Анализ: сравнение тренировок', 'Analysis: comparing workouts'),
+        tr('Погода', 'Weather'),
         tr('Папка, последние тренировки и резервная копия', 'Folder, recent workouts and backup'),
         tr('Свои зоны пульса и темпа', 'Your own HR and pace zones'),
       ];
@@ -92,8 +93,8 @@ class _PaywallScreenState extends State<PaywallScreen> {
             ),
           const SizedBox(height: 4),
           Text(
-              tr('Бесплатно остаются: открыть файл, график пульса и темпа с зонами, таблица кругов, карта трека и ночная тема.',
-                  'Free: opening a file, the HR and pace chart with zones, the lap table, the track map and the night theme.'),
+              tr('Бесплатно остаются: открыть файл, график пульса и темпа с зонами, таблица кругов, сводка тренировки, карта трека, темы оформления и ночная тема.',
+                  'Free: opening a file, the HR and pace chart with zones, the lap table, the workout summary, the track map, the colour themes and the night theme.'),
               style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
           const SizedBox(height: 18),
           ValueListenableBuilder<List<ProductDetails>>(

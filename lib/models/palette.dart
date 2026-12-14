@@ -157,5 +157,73 @@ class Palette {
     pillText: Color(0xFFFFFFFF),
   );
 
-  static Palette of(bool dark) => dark ? night : light;
+  /// Colour theme chosen in the settings (0 = classic), see [styles].
+  static int style = 0;
+  static final Map<int, Palette> _made = {};
+
+  /// Same instance for the same theme: painters compare palettes by identity.
+  static Palette of(bool dark) {
+    final k = style * 2 + (dark ? 1 : 0);
+    return _made[k] ??= _styled(dark ? night : light, styles[style.clamp(0, styles.length - 1)], dark);
+  }
+
+  static Palette _styled(Palette b, AppStyle st, bool dark) {
+    if (st.accent == null) return b;
+    final a = st.accent!;
+    Color mix(Color x, Color y, double t) => Color.lerp(x, y, t)!;
+    final deep = st.deep && dark;
+    return Palette(
+      dark: b.dark,
+      bg: deep ? const Color(0xFF000000) : b.bg,
+      surface: deep ? const Color(0xFF121212) : b.surface,
+      text: b.text,
+      muted: b.muted,
+      grid10: b.grid10,
+      gridMin: b.gridMin,
+      zoneLine: b.zoneLine,
+      zoneDigit: b.zoneDigit,
+      lap: b.lap,
+      tagBg: deep ? const Color(0xFF121212) : b.tagBg,
+      overviewBg: deep ? const Color(0xFF0C0C0C) : b.overviewBg,
+      cursor: b.cursor,
+      hr: b.hr,
+      pace: b.pace,
+      cad: b.cad,
+      ele: b.ele,
+      hrGap: b.hrGap,
+      selection: a.withOpacity(0.2),
+      excluded: b.excluded,
+      // bars: a tint of the accent; titles: the accent made readable on them
+      appBar: dark ? mix(deep ? const Color(0xFF0A0A0A) : const Color(0xFF1A1A1A), a, 0.22) : mix(Colors.white, a, 0.16),
+      title: dark ? mix(a, Colors.white, 0.35) : mix(a, Colors.black, 0.45),
+      zones: b.zones,
+      eleText: b.eleText,
+      up: b.up,
+      down: b.down,
+      timeAxis: b.timeAxis,
+      distAxis: b.distAxis,
+      pillZones: b.pillZones,
+      pillText: b.pillText,
+    );
+  }
+
+  /// Themes in the colours of popular sports watches, under plain names
+  /// (no brand names: they are other companies' trademarks).
+  static const styles = [
+    AppStyle('classic', 'Классика', 'Classic', null, Color(0xFF1565C0)),
+    AppStyle('graphite', 'Графит', 'Graphite', Color(0xFF007CC3), Color(0xFF007CC3), deep: true),
+    AppStyle('scarlet', 'Алая', 'Scarlet', Color(0xFFD1001C), Color(0xFFD1001C)),
+    AppStyle('orange', 'Оранжевая', 'Orange', Color(0xFFFF5A1F), Color(0xFFFF5A1F)),
+    AppStyle('teal', 'Бирюзовая', 'Teal', Color(0xFF00A3AD), Color(0xFF00A3AD)),
+    AppStyle('lime', 'Лайм', 'Lime', Color(0xFF7CC600), Color(0xFF6BAA00), deep: true),
+  ];
+}
+
+class AppStyle {
+  final String id;
+  final String ru, en;
+  final Color? accent; // null: the classic colours as they were
+  final Color seed; // buttons, switches, chips
+  final bool deep; // true black at night, like a watch face
+  const AppStyle(this.id, this.ru, this.en, this.accent, this.seed, {this.deep = false});
 }

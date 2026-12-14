@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'flavor.dart';
+import 'models/palette.dart';
 import 'l10n.dart';
 import 'screens/viewer_screen.dart';
 import 'services/premium.dart';
@@ -12,6 +13,7 @@ Future<void> main() async {
   // highest refresh rate is set natively in MainActivity
   await SettingsStore.loadOrientation();
   await SettingsStore.loadDark();
+  await SettingsStore.loadStyle();
   await SettingsStore.loadLang();
   await Premium.init();
   runApp(const RunkeeApp());
@@ -22,10 +24,9 @@ class RunkeeApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFF1565C0);
     return ListenableBuilder(
-      listenable: Listenable.merge([SettingsStore.darkMode, Lang.code]),
-      builder: (_, __) => _app(SettingsStore.darkMode.value, seed),
+      listenable: Listenable.merge([SettingsStore.darkMode, SettingsStore.style, Lang.code]),
+      builder: (_, __) => _app(SettingsStore.darkMode.value, Palette.styles[SettingsStore.style.value].seed),
     );
   }
 
@@ -41,8 +42,8 @@ class RunkeeApp extends StatelessWidget {
         ),
         darkTheme: ThemeData(
           colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.dark)
-              .copyWith(surface: const Color(0xFF1F1F1F)),
-          scaffoldBackgroundColor: const Color(0xFF151515),
+              .copyWith(surface: Palette.of(true).surface),
+          scaffoldBackgroundColor: Palette.of(true).bg,
           useMaterial3: true,
           appBarTheme: const AppBarTheme(centerTitle: false),
         ),
