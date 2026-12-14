@@ -684,6 +684,18 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     });
   }
 
+  bool _liveQueued = false;
+
+  void _scheduleLiveRange() {
+    if (_liveQueued || !widget.syncZoom || widget.onMapRange == null || _selecting) return;
+    if ((_ctrl.camera.zoom - _zoomAtDown).abs() < 0.05) return; // panning only: the chart stays
+    _liveQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _liveQueued = false;
+      if (mounted && _pointers > 0) _emitMapRange();
+    });
+  }
+
   /// The stretch of the route inside the map view (the pass that holds the cursor, else the one
   /// nearest to the chart window); short excursions out of view are bridged.
   void _emitMapRange() {
@@ -1024,6 +1036,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                 _stopGlide();
                 _camTarget = null;
               }
+              // pinching the map: the chart follows while the fingers move, not only after
+              if (hasGesture && _pointers > 0) _scheduleLiveRange();
             },
             onLongPress: (_, ll) => _onLongPress(ll),
           ),

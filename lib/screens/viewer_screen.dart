@@ -1381,7 +1381,7 @@ class _ViewerScreenState extends State<ViewerScreen>
               setState(() => _syncZoom = v);
               SettingsStore.setFlag('sync_zoom', v);
             },
-            onMapRange: (a, b) => _chartKey.currentState?.showRange(a, b),
+            onMapRange: (a, b) => _chartKey.currentState?.showRange(a, b, glide: true),
             dark: pal.dark,
             colorMode: _trackColor,
             zones: _zonesNow,

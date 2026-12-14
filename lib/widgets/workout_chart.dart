@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
 
 import '../l10n.dart';
 import '../models/hr_zones.dart';
@@ -118,7 +119,7 @@ class WorkoutChart extends StatefulWidget {
 }
 
 class WorkoutChartState extends State<WorkoutChart>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   static const defaultPps = 2.0; // px per second -> 10 s = 20 px
   static const maxPps = 24.0;
 
@@ -183,6 +184,7 @@ class WorkoutChartState extends State<WorkoutChart>
 
   @override
   void dispose() {
+    _glide.dispose();
     _fling.dispose();
     super.dispose();
   }
@@ -190,18 +192,56 @@ class WorkoutChartState extends State<WorkoutChart>
   // ---- public API --------------------------------------------------------
 
   /// Fit [t0, t1] into the screen (with a small margin).
-  void showRange(double t0, double t1) {
+  void showRange(double t0, double t1, {bool glide = false}) {
     _fling.stop();
     final a = s.toD(t0), b = s.toD(t1);
     final span = math.max(20.0, (b - a) * 1.06);
-    _pps = (_plotW / span).clamp(_minPps, maxPps).toDouble();
+    final pps = (_plotW / span).clamp(_minPps, maxPps).toDouble();
+    if (glide) {
+      // the map asked: slide and zoom there smoothly instead of jumping
+      _gPps = pps;
+      _gMid = (a + b) / 2;
+      if (!_glide.isActive) {
+        _gLast = Duration.zero;
+        _glide.start();
+      }
+      return;
+    }
+    _glideStop();
+    _pps = pps;
     _tLeft = (a + b) / 2 - _span / 2;
     _clamp();
     setState(() {});
   }
 
+  // smooth move to a range asked by the map: zoom (on a log scale) and middle close
+  // the same share of the gap every millisecond (~0.3 s to settle)
+  late final Ticker _glide = createTicker(_glideStep);
+  double _gPps = defaultPps, _gMid = 0;
+  Duration _gLast = Duration.zero;
+
+  void _glideStop() {
+    if (_glide.isActive) _glide.stop();
+  }
+
+  void _glideStep(Duration el) {
+    final dtMs = _gLast == Duration.zero ? 16.0 : (el - _gLast).inMicroseconds / 1000.0;
+    _gLast = el;
+    final k = 1 - math.exp(-dtMs.clamp(0.0, 100.0) / 100.0);
+    final mid = _tLeft + _span / 2;
+    final lp = math.log(_pps), lt = math.log(_gPps);
+    final done = (lt - lp).abs() < 0.002 && (_gMid - mid).abs() < 0.3 / _pps;
+    _pps = done ? _gPps : math.exp(lp + (lt - lp) * k);
+    final m = done ? _gMid : mid + (_gMid - mid) * k;
+    _tLeft = m - _span / 2;
+    _clamp();
+    setState(() {});
+    if (done) _glide.stop();
+  }
+
   void centerOn(double t) {
     _fling.stop();
+    _glideStop();
     _tLeft = s.toD(t) - _span / 2;
     _clamp();
     setState(() {});
@@ -212,6 +252,7 @@ class WorkoutChartState extends State<WorkoutChart>
   void fitAll() {
     if (!widget.overscroll) return showRange(s.tMin, s.tMax);
     _fling.stop();
+    _glideStop();
     final mid = _tLeft + _span / 2;
     _pps = _minPps;
     _tLeft = mid - _span / 2;
@@ -325,6 +366,7 @@ class WorkoutChartState extends State<WorkoutChart>
 
   void _onScaleStart(ScaleStartDetails d) {
     _fling.stop();
+    _glideStop();
     widget.onUserGesture?.call();
     _drag = d.pointerCount == 1 ? _hitSelection(d.localFocalPoint) : 0;
     if (_drag != 0) {
@@ -383,6 +425,7 @@ class WorkoutChartState extends State<WorkoutChart>
 
   void _onLongStart(LongPressStartDetails d) {
     _fling.stop();
+    _glideStop();
     final t = _timeAtX(d.localPosition.dx);
     if (t == null) return;
     _selA = t;
