@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -66,29 +67,58 @@ class Updater {
   }
 
   /// Downloads the APK into the cache; [progress] gets 0..1.
+  /// A stalled connection (no data for 15 s) is dropped and the download resumes where it
+  /// stopped (HTTP Range), up to 4 tries, so a hang no longer needs a manual restart.
   static Future<String> download(UpdateInfo u, void Function(double) progress) async {
     final dir = Directory('${(await getTemporaryDirectory()).path}/updates');
     await dir.create(recursive: true);
-    final file = File('${dir.path}/runkee-${u.version}.apk');
-    final client = HttpClient();
-    try {
-      final req = await client.getUrl(Uri.parse(u.apkUrl));
-      req.headers.set('User-Agent', 'Runkee');
-      final res = await req.close(); // GitHub redirects to its file storage; followed
-      if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}');
-      final total = res.contentLength;
-      var got = 0;
-      final sink = file.openWrite();
-      await for (final chunk in res) {
-        sink.add(chunk);
-        got += chunk.length;
-        if (total > 0) progress(got / total);
+    // one file per build: a half-downloaded older build is never reused
+    await for (final f in dir.list()) {
+      if (f is File && !f.path.endsWith('-b${u.build}.apk')) {
+        try {
+          await f.delete();
+        } catch (_) {}
       }
-      await sink.close();
-      return file.path;
-    } finally {
-      client.close();
     }
+    final file = File('${dir.path}/runkee-${u.version}-b${u.build}.apk');
+    if (await file.exists()) await file.delete();
+    var total = -1;
+    Object? lastError;
+    for (var attempt = 0; attempt < 4; attempt++) {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 15)
+        ..idleTimeout = const Duration(seconds: 15);
+      final have = await file.exists() ? await file.length() : 0;
+      try {
+        final req = await client.getUrl(Uri.parse(u.apkUrl));
+        req.headers.set('User-Agent', 'Runkee');
+        if (have > 0) req.headers.set(HttpHeaders.rangeHeader, 'bytes=$have-');
+        final res = await req.close().timeout(const Duration(seconds: 20));
+        final resumed = res.statusCode == 206;
+        if (res.statusCode != 200 && !resumed) throw HttpException('HTTP ${res.statusCode}');
+        if (!resumed && res.contentLength > 0) total = res.contentLength;
+        if (resumed && total < 0 && res.contentLength > 0) total = have + res.contentLength;
+        var got = resumed ? have : 0;
+        final sink = file.openWrite(mode: resumed ? FileMode.append : FileMode.write);
+        try {
+          await for (final chunk in res.timeout(const Duration(seconds: 15))) {
+            sink.add(chunk);
+            got += chunk.length;
+            if (total > 0) progress(got / total);
+          }
+        } finally {
+          await sink.close();
+        }
+        if (total > 0 && got < total) throw const HttpException('incomplete');
+        return file.path;
+      } catch (e) {
+        lastError = e;
+        await Future<void>.delayed(const Duration(seconds: 2));
+      } finally {
+        client.close(force: true);
+      }
+    }
+    throw lastError ?? const HttpException('download failed');
   }
 
   /// "ok" when the installer opened, "permission" when Android first asks to
