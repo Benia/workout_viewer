@@ -53,7 +53,7 @@ class _LapsTableState extends State<LapsTable> {
   static const _rowH = 38.0;
   // lap (circle with its number), km, time, pace, GAP, HR start, HR avg, HR max, EF,
   // then (when the file has them) power, cadence, ascent
-  static const _flex = [5, 6, 8, 8, 8, 5, 5, 5, 5, 6, 6, 6];
+  static const _flex = [5, 6, 8, 8, 8, 5, 5, 5, 5, 6, 6, 7];
 
   final _scroll = ScrollController();
   int? _a, _b; // rows of the long press going on now (0-based)
@@ -301,7 +301,7 @@ class _LapsTableState extends State<LapsTable> {
       'EF',
       tr('Мощность', 'Power'),
       tr('Каденс', 'Cadence'),
-      tr('Набор\nвысоты', 'Ascent'),
+      tr('Набор/\nСброс', 'Ascent/\nDescent'),
     ];
     final x = _extra;
     final hasPow = widget.series.hasPower;
@@ -466,7 +466,8 @@ class _LapsTableState extends State<LapsTable> {
                   if (hasCad)
                     _cell(10, Text(l.avgCad?.round().toString() ?? '–', style: cs.copyWith(color: pal.cad)),
                         align: Alignment.center),
-                  _cell(11, Text(l.ascentM?.round().toString() ?? '–', style: cs), align: Alignment.center),
+                  _cell(11, Text('${l.ascentM?.round() ?? '–'}/${l.descentM?.round() ?? '–'}', style: cs),
+                      align: Alignment.center),
                 ]);
                 return Container(
                   decoration: BoxDecoration(
