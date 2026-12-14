@@ -150,8 +150,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     }
     final dtMs = _camLast == Duration.zero ? 16.0 : (el - _camLast).inMicroseconds / 1000.0;
     _camLast = el;
-    // the same share of the gap every millisecond, whatever the frame rate (~150 ms to settle)
-    final k = 1 - math.exp(-dtMs.clamp(0.0, 100.0) / 55.0);
+    // the same share of the gap every millisecond, whatever the frame rate (~0.3 s to settle)
+    final k = 1 - math.exp(-dtMs.clamp(0.0, 100.0) / 100.0);
     final cam = _ctrl.camera;
     final c = cam.center;
     final zt = _camZoom ?? cam.zoom;
@@ -624,18 +624,30 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   /// Chart -> map: a few times a second the zoom that fits the visible stretch is worked out;
   /// the map follows it when it differs by more than ~0.12 of a zoom level (so panning the chart
   /// does not make the map breathe, and a slow pinch is not missed); otherwise it only pans.
+  // bounds of the stretch, kept while the stretch list is the same instance
+  LatLngBounds? _segBounds;
+  Object? _segBoundsOf;
+  bool _syncQueued = false;
+
   void _scheduleSync() {
-    if (_syncTimer?.isActive ?? false) return;
-    _syncTimer = Timer(const Duration(milliseconds: 70), () {
+    // once per screen frame: the target moves as smoothly as the chart does
+    if (_syncQueued) return;
+    _syncQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncQueued = false;
       if (!mounted || !_ready) return;
       final seg = _segment();
       if (seg.length < 2) return;
-      final b = LatLngBounds.fromPoints(seg);
+      if (!identical(_segBoundsOf, seg) || _segBounds == null) {
+        _segBounds = LatLngBounds.fromPoints(seg);
+        _segBoundsOf = seg;
+      }
+      final b = _segBounds!;
       final cam = CameraFit.bounds(bounds: b, padding: _fitPad, maxZoom: 19).fit(_ctrl.camera);
       final zNow = _camZoom ?? _ctrl.camera.zoom;
       // a small change of the fitting zoom (the stretch only slides along) keeps the zoom,
       // so the map does not breathe; the camera glides to the new place either way
-      final z = (cam.zoom - zNow).abs() > 0.12 ? cam.zoom : null;
+      final z = (cam.zoom - zNow).abs() > 0.05 ? cam.zoom : null;
       if (widget.followRunner) {
         final c = (widget.showRunner ? _cursor() : null) ?? b.center;
         _glideTo(c, zoom: z);
