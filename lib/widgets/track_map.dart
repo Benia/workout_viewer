@@ -161,6 +161,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   void dispose() {
     _camTicker.dispose();
     _runTicker.dispose();
+    _syncTimer?.cancel();
     _confetti.dispose();
     super.dispose();
   }
@@ -552,14 +553,12 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       _scheduleCenterRunner();
     }
     final segMoved = old.segT0 != widget.segT0 || old.segT1 != widget.segT1;
-    final zoomed = ((widget.segT1 - widget.segT0) - (old.segT1 - old.segT0)).abs() >
-        0.015 * math.max(1.0, old.segT1 - old.segT0);
     if (old.fitToken != widget.fitToken) {
       _fitSegment();
     } else if (segMoved && !_selecting && DateTime.now().isBefore(_suppressFitUntil)) {
       // the chart moved because the map asked it to: leave the map as the user set it
-    } else if (segMoved && !_selecting && widget.syncZoom && zoomed) {
-      _scheduleFit(); // the chart was zoomed (also while the map follows the runner)
+    } else if (segMoved && !_selecting && widget.syncZoom) {
+      _scheduleSync(); // zoom to the visible stretch (also while the map follows the runner)
     } else if (widget.follow && !widget.followRunner && !_selecting && segMoved) {
       _scheduleFollow();
     }
@@ -586,18 +585,28 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   }
 
   DateTime _suppressFitUntil = DateTime.fromMillisecondsSinceEpoch(0);
-  bool _fitQueued = false;
+  Timer? _syncTimer;
 
-  void _scheduleFit() {
-    if (_fitQueued) return;
-    _fitQueued = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _fitQueued = false;
-      if (!mounted) return;
-      if (widget.followRunner) {
-        _fitZoomOnly();
-      } else {
-        _fitSegment();
+  /// Chart -> map: a few times a second the zoom that fits the visible stretch is worked out;
+  /// the map follows it when it differs by more than ~0.12 of a zoom level (so panning the chart
+  /// does not make the map breathe, and a slow pinch is not missed); otherwise it only pans.
+  void _scheduleSync() {
+    if (_syncTimer?.isActive ?? false) return;
+    _syncTimer = Timer(const Duration(milliseconds: 70), () {
+      if (!mounted || !_ready) return;
+      final seg = _segment();
+      if (seg.length < 2) return;
+      final b = LatLngBounds.fromPoints(seg);
+      final cam = CameraFit.bounds(bounds: b, padding: _fitPad, maxZoom: 18).fit(_ctrl.camera);
+      if ((cam.zoom - _ctrl.camera.zoom).abs() > 0.12) {
+        if (widget.followRunner) {
+          final c = (widget.showRunner ? _cursor() : null) ?? b.center;
+          _ctrl.move(c, cam.zoom);
+        } else {
+          _fitSegment();
+        }
+      } else if (!widget.followRunner) {
+        _follow();
       }
     });
   }
@@ -787,17 +796,6 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       if (t >= widget.segT0 && t <= widget.segT1) out.add(_all[k]);
     }
     return out;
-  }
-
-  /// Zoom so that the stretch fits, but keep the runner (or the stretch's middle) in the centre.
-  void _fitZoomOnly() {
-    if (!_ready) return;
-    final seg = _segment();
-    if (seg.length < 2) return;
-    final b = LatLngBounds.fromPoints(seg);
-    final cam = CameraFit.bounds(bounds: b, padding: _fitPad, maxZoom: 18).fit(_ctrl.camera);
-    final c = (widget.showRunner ? _cursor() : null) ?? b.center;
-    _ctrl.move(c, cam.zoom);
   }
 
   void _fitSegment() {
