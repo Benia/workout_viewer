@@ -617,7 +617,8 @@ class _ViewerScreenState extends State<ViewerScreen>
   }
 
   void _toggleLock() {
-    if (!_lock && !_gate()) return;
+    // free both ways: the cursor in the middle is on by default, so switching it back on
+    // must not ask for Premium
     setState(() {
       _lock = !_lock;
       if (!_lock) _slide = false; // a sliding selection needs the middle line
