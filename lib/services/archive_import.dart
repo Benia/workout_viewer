@@ -219,7 +219,7 @@ class ArchiveImport {
         stats.otherSport++;
       } else if (i.name == null || (i.stamp != null && _known.contains(i.stamp))) {
         stats.duplicate++;
-      } else if (await FolderStore.save(i.path, i.name!)) {
+      } else if (await _saveUnpacked(i.path, i.name!)) {
         stats.saved++;
         if (i.stamp != null) _known.add(i.stamp!);
       } else {
@@ -230,6 +230,28 @@ class ArchiveImport {
       } catch (_) {}
     }
     onProgress(stats);
+  }
+
+  /// Into the workouts folder unpacked: a ZIP with one workout (Garmin's
+  /// original download) goes in as that workout file, not as the ZIP.
+  static Future<bool> _saveUnpacked(String path, String name) async {
+    if (p.extension(path).toLowerCase() == '.zip') {
+      try {
+        final (n, inner, bytes) = WorkoutLoader.zipContent(await File(path).readAsBytes());
+        if (n == 1 && inner != null && bytes != null) {
+          final tmp = '${p.withoutExtension(path)}_${p.basename(inner)}';
+          await File(tmp).writeAsBytes(bytes);
+          var e = p.extension(inner).toLowerCase();
+          if (e == '.gz') e = '${p.extension(p.withoutExtension(inner)).toLowerCase()}.gz';
+          final ok = await FolderStore.save(tmp, '${p.withoutExtension(name)}$e');
+          try {
+            await File(tmp).delete();
+          } catch (_) {}
+          return ok;
+        }
+      } catch (_) {}
+    }
+    return FolderStore.save(path, name);
   }
 
   /// Any export ZIP: Garmin (FIT inside nested ZIPs), Strava (activities/
