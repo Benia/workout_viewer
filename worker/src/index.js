@@ -18,6 +18,8 @@ export default {
       if (url.pathname === '/health') return reply({ ok: true });
       if (url.pathname === '/weather' && request.method === 'GET') return weather(url, request, env);
       if (url.pathname === '/pubkey' && request.method === 'GET') return pubkey(env);
+      if (url.pathname === '/nonce' && request.method === 'POST') return nonce(env);
+      if (url.pathname === '/subscription' && request.method === 'POST') return subscription(request, env);
       if (url.pathname === '/tester' && request.method === 'POST') return tester(request, env);
       if (url.pathname === '/refresh' && request.method === 'POST') return refresh(request, env);
       return err(404, 'not_found');
@@ -166,17 +168,150 @@ async function verifyGoogle(idToken, env) {
   return String(payload.email || '').toLowerCase();
 }
 
+// ---------- Play Integrity (is this a genuine, untampered Play copy?) --------------------
+//
+// Optional: only enforced once the PLAY_INTEGRITY_SA secret (a Google Cloud service
+// account key, JSON, with the Play Integrity API role) is set. Without it the tester
+// gift still works as before -- this only raises the bar once it is configured.
+
+const pemToDer = (pem) => {
+  const b64 = pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
+  return unb64u(b64.replace(/\+/g, '-').replace(/\//g, '_'));
+};
+
+async function saAccessToken(env, scope) {
+  if (!env.PLAY_INTEGRITY_SA) return null;
+  const cacheKey = `sa:token:${scope}`;
+  const cached = await env.KV.get(cacheKey, 'json');
+  if (cached && cached.exp > now() + 60) return cached.token;
+
+  const sa = JSON.parse(env.PLAY_INTEGRITY_SA);
+  const header = b64u(new TextEncoder().encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
+  const iat = now();
+  const claims = b64u(
+    new TextEncoder().encode(
+      JSON.stringify({
+        iss: sa.client_email,
+        scope,
+        aud: 'https://oauth2.googleapis.com/token',
+        iat,
+        exp: iat + 3600,
+      }),
+    ),
+  );
+  const unsigned = `${header}.${claims}`;
+  const key = await crypto.subtle.importKey(
+    'pkcs8',
+    pemToDer(sa.private_key),
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = b64u(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned)));
+  const assertion = `${unsigned}.${sig}`;
+
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
+  });
+  if (!r.ok) return null;
+  const json = await r.json();
+  await env.KV.put(cacheKey, JSON.stringify({ token: json.access_token, exp: iat + (json.expires_in || 3000) }));
+  return json.access_token;
+}
+
+/// A short-lived, one-time value the app must echo inside its Play Integrity token
+/// (ties the token to this one request so a captured token cannot be replayed).
+async function nonce(env) {
+  const n = b64u(crypto.getRandomValues(new Uint8Array(16)));
+  await env.KV.put(`nonce:${n}`, '1', { expirationTtl: 300 });
+  return reply({ nonce: n });
+}
+
+/// true/false/null (null: not configured, or the check itself failed -- treated as "skip",
+/// never as "fail", so a Google outage cannot lock testers out of their own gift).
+async function checkIntegrity(integrityToken, env) {
+  if (!env.PLAY_INTEGRITY_SA) return null;
+  const token = await saAccessToken(env, 'https://www.googleapis.com/auth/playintegrity');
+  if (!token) return null;
+  try {
+    const r = await fetch(
+      `https://playintegrity.googleapis.com/v1/app.runkee:decodeIntegrityToken?key=`,
+      { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ integrityToken }) },
+    );
+    if (!r.ok) return null;
+    const { tokenPayloadExternal: p } = await r.json();
+    if (!p) return false;
+    const reqNonce = p.requestDetails && p.requestDetails.nonce;
+    if (!reqNonce) return false;
+    const seen = await env.KV.get(`nonce:${reqNonce}`);
+    if (!seen) return false; // missing, reused, or expired
+    await env.KV.delete(`nonce:${reqNonce}`);
+    const pkg = p.appIntegrity && p.appIntegrity.packageName;
+    const verdict = p.appIntegrity && p.appIntegrity.appRecognitionVerdict;
+    const device = p.deviceIntegrity && p.deviceIntegrity.deviceRecognitionVerdict;
+    if (pkg !== 'app.runkee') return false;
+    if (verdict !== 'PLAY_RECOGNIZED') return false;
+    if (!Array.isArray(device) || !device.includes('MEETS_DEVICE_INTEGRITY')) return false;
+    return true;
+  } catch (e) {
+    return null;
+  }
+}
+
+// ---------- subscription verification (optional, same PLAY_INTEGRITY_SA key) -------------
+//
+// Checks a purchase token against Google's own record of it (Android Publisher API)
+// instead of trusting whatever the app on the phone claims. Needs the service account
+// (see worker/README.md) also granted "View financial data" in Play Console -- API
+// access -- for app.runkee. Without the secret this endpoint just answers "not
+// configured" and the app falls back to its own 35-day local grace period, same as
+// before this existed.
+
+const PACKAGE_NAME = 'app.runkee';
+
+async function subscription(request, env) {
+  const { purchaseToken } = await request.json();
+  if (!purchaseToken) return err(400, 'bad_params');
+  if (!env.PLAY_INTEGRITY_SA) return err(503, 'not_configured');
+
+  const token = await saAccessToken(env, 'https://www.googleapis.com/auth/androidpublisher');
+  if (!token) return err(503, 'no_token');
+
+  const r = await fetch(
+    `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${PACKAGE_NAME}` +
+      `/purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)}`,
+    { headers: { authorization: `Bearer ${token}` } },
+  );
+  if (!r.ok) return err(r.status === 404 ? 404 : 502, 'upstream');
+  const j = await r.json();
+
+  const items = j.lineItems || [];
+  const expiry = items.reduce((max, it) => {
+    const t = it.expiryTime ? Date.parse(it.expiryTime) / 1000 : 0;
+    return t > max ? t : max;
+  }, 0);
+  const live = ['SUBSCRIPTION_STATE_ACTIVE', 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD'].includes(j.subscriptionState);
+  const until = live && expiry > now() ? Math.floor(expiry) : 0;
+
+  const signed = await makeToken(env, { v: 1, u: until, s: j.subscriptionState || '', i: now() });
+  return reply({ token: signed, until, state: j.subscriptionState || '' });
+}
+
 // ---------- tester gift ------------------------------------------------------------------
 
 const normDevice = (d) => String(d || '').slice(0, 64);
 
 async function tester(request, env) {
-  const { idToken, deviceId } = await request.json();
+  const { idToken, deviceId, integrityToken } = await request.json();
   const device = normDevice(deviceId);
   if (!device) return err(400, 'bad_params');
   const email = await verifyGoogle(idToken, env);
   if (!email) return err(401, 'bad_token');
   if (!testers(env).has(email)) return err(403, 'not_listed');
+  if ((await checkIntegrity(integrityToken, env)) === false) return err(403, 'integrity');
 
   const days = parseInt(env.TESTER_DAYS || '365', 10);
   const maxDev = parseInt(env.MAX_DEVICES || '2', 10);

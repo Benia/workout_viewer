@@ -48,12 +48,14 @@ class Premium {
     await _loadSaved();
     unawaited(_startStore());
     unawaited(_refreshTester());
+    unawaited(_refreshSub());
   }
 
   // ---- saved state ----------------------------------------------------------------
 
-  static int? _subConfirmed; // epoch seconds of the last store confirmation
+  static int? _subConfirmed; // epoch seconds of the last store confirmation (Play Billing, on this phone)
   static String? _giftToken;
+  static String? _subToken; // signed by the Worker, from Google's own record of the purchase
 
   static int get _now => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
@@ -61,13 +63,24 @@ class Premium {
     final p = await SharedPreferences.getInstance();
     _subConfirmed = p.getInt('prem_sub_at');
     _giftToken = p.getString('prem_gift');
+    _subToken = p.getString('prem_sub_token');
     _recompute();
   }
 
+  /// null: no signed verdict yet (not configured, offline since purchase, or a bad token) --
+  /// then the local 35-day grace decides. true/false: Google's own record, just checked.
+  static bool? _serverSubActive() {
+    final t = _subToken;
+    if (t == null || !_tokenValid(t)) return null;
+    final u = _untilOf(t);
+    return u == null ? null : u > _now;
+  }
+
   static void _recompute() {
-    final sub = _subConfirmed != null && _now - _subConfirmed! < _subGraceDays * 86400;
+    final localSub = _subConfirmed != null && _now - _subConfirmed! < _subGraceDays * 86400;
+    final sub = _serverSubActive() ?? localSub;
     final until = _giftToken == null ? null : _untilOf(_giftToken!);
-    final gift = until != null && until > _now && _giftValid();
+    final gift = until != null && until > _now && _tokenValid(_giftToken!);
     pro.value = sub || gift;
     source.value = gift ? 'tester' : (sub ? 'sub' : 'free');
   }
@@ -104,6 +117,8 @@ class Premium {
         await p.setInt('prem_sub_at', _subConfirmed!);
         _recompute();
         note.value = '';
+        // confirm with Google's own record as soon as there is a connection
+        unawaited(_verifyPurchase(d.verificationData.serverVerificationData));
       } else if (d.status == PurchaseStatus.error) {
         note.value = 'store';
       }
@@ -185,11 +200,10 @@ class Premium {
     }
   }
 
-  /// Checks the Worker's signature offline: "<payload>.<signature>", payload = {u: until, d: device}.
-  static bool _giftValid() {
-    final t = _giftToken;
+  /// Checks the Worker's signature offline: "<payload>.<signature>". Used for both the
+  /// tester gift and the signed subscription verdict -- same key, same format.
+  static bool _tokenValid(String t) {
     final k = _pub;
-    if (t == null) return false;
     if (k == null) return true; // the key is not fetched yet (first start offline): trust the stored token
     try {
       final parts = t.split('.');
@@ -198,6 +212,27 @@ class Premium {
       return ed.verify(ed.PublicKey(k), msg, Uint8List.fromList(sig));
     } catch (_) {
       return false;
+    }
+  }
+
+  static const _integrityCh = MethodChannel('runkee/integrity');
+
+  /// A Play Integrity token proving this is an untampered Play copy, tied to a one-time
+  /// nonce from the Worker. '' when the Worker has not asked for one (not yet set up) or
+  /// the device/Play Services cannot produce one -- the Worker treats that as "skip", not
+  /// "fail", so this never blocks the gift on its own.
+  static Future<String> _integrityToken() async {
+    try {
+      final nr = await http
+          .post(Uri.parse('$worker/nonce'))
+          .timeout(const Duration(seconds: 10));
+      if (nr.statusCode != 200) return '';
+      final nonce = (jsonDecode(nr.body) as Map<String, dynamic>)['nonce'] as String?;
+      if (nonce == null) return '';
+      final token = await _integrityCh.invokeMethod<String>('token', {'nonce': nonce});
+      return token ?? '';
+    } catch (_) {
+      return '';
     }
   }
 
@@ -211,10 +246,11 @@ class Premium {
       final idToken = account.authentication.idToken;
       if (idToken == null) return 'network';
       final device = await _deviceId();
+      final integrityToken = await _integrityToken();
       final r = await http
           .post(Uri.parse('$worker/tester'),
               headers: {'content-type': 'application/json'},
-              body: jsonEncode({'idToken': idToken, 'deviceId': device}))
+              body: jsonEncode({'idToken': idToken, 'deviceId': device, 'integrityToken': integrityToken}))
           .timeout(const Duration(seconds: 20));
       final j = jsonDecode(r.body) as Map<String, dynamic>;
       if (r.statusCode != 200) return (j['error'] as String?) ?? 'network';
@@ -264,5 +300,44 @@ class Premium {
     } catch (_) {
       // no connection: keep what is stored
     }
+  }
+
+  // ---- subscription, confirmed against Google's own record -----------------------------
+
+  /// Asks the Worker to check this purchase token against Google's record (Android
+  /// Publisher API) and stores the signed verdict. Never downgrades Premium on its own
+  /// when the check cannot be made (no connection, Worker not yet set up): the existing
+  /// 35-day local grace keeps covering that case, this only strengthens it once online.
+  static Future<void> _verifyPurchase(String purchaseToken) async {
+    if (purchaseToken.isEmpty) return;
+    try {
+      await _loadPub();
+      final r = await http
+          .post(Uri.parse('$worker/subscription'),
+              headers: {'content-type': 'application/json'},
+              body: jsonEncode({'purchaseToken': purchaseToken}))
+          .timeout(const Duration(seconds: 15));
+      if (r.statusCode != 200) return; // 503 "not_configured" included: nothing to store
+      final j = jsonDecode(r.body) as Map<String, dynamic>;
+      final p = await SharedPreferences.getInstance();
+      await p.setString('prem_sub_token', j['token'] as String);
+      await p.setString('prem_sub_purchase_token', purchaseToken);
+      _subToken = j['token'] as String;
+      _recompute();
+    } catch (_) {
+      // no connection: the local grace period keeps Premium working until it next succeeds
+    }
+  }
+
+  /// Re-checks every few days while there is a connection, same purchase token as before
+  /// (subscriptions renew under the same token; Google's record reflects the new period).
+  static Future<void> _refreshSub() async {
+    final p = await SharedPreferences.getInstance();
+    final token = p.getString('prem_sub_purchase_token');
+    if (token == null) return;
+    final last = p.getInt('prem_sub_checked') ?? 0;
+    if (_now - last < 3 * 86400) return;
+    await _verifyPurchase(token);
+    await p.setInt('prem_sub_checked', _now);
   }
 }

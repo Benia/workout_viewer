@@ -18,6 +18,8 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
+import com.google.android.play.core.integrity.IntegrityManagerFactory
+import com.google.android.play.core.integrity.IntegrityTokenRequest
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -233,6 +235,29 @@ class MainActivity : FlutterActivity() {
                     result.success(Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "")
                 } else {
                     result.notImplemented()
+                }
+            }
+
+        // Play Integrity: proves to our own Worker this is a genuine, untampered Play
+        // copy before it hands out the tester gift (see worker/src/index.js checkIntegrity)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/integrity")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "token") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val nonceArg = call.argument<String>("nonce")
+                if (nonceArg == null) {
+                    result.error("integrity", "no nonce", null)
+                    return@setMethodCallHandler
+                }
+                val manager = IntegrityManagerFactory.create(this)
+                manager.requestIntegrityToken(
+                    IntegrityTokenRequest.builder().setNonce(nonceArg).build()
+                ).addOnSuccessListener { response ->
+                    result.success(response.token())
+                }.addOnFailureListener { e ->
+                    result.error("integrity", e.message, null)
                 }
             }
 

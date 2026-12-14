@@ -45,6 +45,12 @@ jobs:
         env:
           VC_KEY: ${{ secrets.VISUALCROSSING_KEY }}
           TESTER_EMAILS: ${{ secrets.TESTER_EMAILS }}
+          PLAY_INTEGRITY_SA: ${{ secrets.PLAY_INTEGRITY_SA }}
         run: |
           printf '%s' "$VC_KEY" | npx --yes wrangler@4 secret put VC_KEY
           printf '%s' "${TESTER_EMAILS:-none@invalid}" | npx --yes wrangler@4 secret put TESTER_EMAILS
+          # optional: Play Integrity check for the tester gift (see worker/README.md); the
+          # tester gift still works without it, this only raises the bar once it is set
+          if [ -n "$PLAY_INTEGRITY_SA" ]; then
+            printf '%s' "$PLAY_INTEGRITY_SA" | npx --yes wrangler@4 secret put PLAY_INTEGRITY_SA
+          fi
