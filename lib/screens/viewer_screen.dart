@@ -2238,7 +2238,7 @@ class _FolderList extends StatelessWidget {
                   child: InkWell(
                     onTap: () => needPro(context),
                     child: Text(
-                        tr('Ещё $hidden — доступны в Premium', '$hidden more — available in Premium'),
+                        '${tr('Ещё', 'More')}: $hidden — ${tr('доступны в Premium', 'available in Premium')}',
                         style: TextStyle(color: pal.muted, decoration: TextDecoration.underline)),
                   ),
                 ),
