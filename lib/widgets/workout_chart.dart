@@ -34,7 +34,7 @@ class _L {
   static const font = 10.0;
   static final double left = _w('190') + 2 * gap;
   static final double right = _w('10:00') + 2 * gap;
-  static const top = 6.0;
+  static const top = 3.0; // plot top: 3 below the overview strip's drawing
   static const collapsed = 7.0; // width of a folded scale
   static const bottom = chartBottomBand;
   static const axisBtn = 34.0; // the time / km buttons at the left of the two axis rows
@@ -610,8 +610,9 @@ class _Overview extends StatelessWidget {
   /// Width of the ♥ / ⏱ switch at the left end of the strip.
   static const switchW = 22.0;
 
-  /// Strip height: 3 gap, the 28 high drawing, 3 gap.
-  static const height = 34.0;
+  /// Strip height: 3 gap above and the 28 high drawing; the other 3 gap is the chart's own
+  /// top margin (_L.top), so the drawing sits 3 from the data block and 3 from the plot.
+  static const height = 31.0;
   static const pad = 3.0;
 
   const _Overview({
@@ -671,7 +672,7 @@ class _OverviewPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     // ♥ / ⏱ switch
-    final sw = Rect.fromLTRB(left, _Overview.pad, left + _Overview.switchW - 2, size.height - _Overview.pad);
+    final sw = Rect.fromLTRB(left, _Overview.pad, left + _Overview.switchW - 2, size.height);
     canvas.drawRRect(RRect.fromRectAndRadius(sw, const Radius.circular(4)),
         Paint()..color = pal.overviewBg);
     final tp = TextPainter(
@@ -682,7 +683,7 @@ class _OverviewPainter extends CustomPainter {
     )..layout();
     tp.paint(canvas, sw.center - Offset(tp.width / 2, tp.height / 2));
 
-    final r = Rect.fromLTRB(left + _Overview.switchW, _Overview.pad, size.width - right, size.height - _Overview.pad);
+    final r = Rect.fromLTRB(left + _Overview.switchW, _Overview.pad, size.width - right, size.height);
     canvas.drawRect(r, Paint()..color = pal.overviewBg);
     final span = math.max(1.0, s.tMax - s.tMin);
     double x(double t) => r.left + (t - s.tMin) / span * r.width;
