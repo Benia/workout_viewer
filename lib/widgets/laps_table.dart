@@ -51,8 +51,9 @@ class LapsTable extends StatefulWidget {
 
 class _LapsTableState extends State<LapsTable> {
   static const _rowH = 38.0;
-  // lap (circle with its number), km, time, pace, GAP, HR start, HR avg, HR max, EF
-  static const _flex = [5, 6, 8, 8, 8, 5, 5, 5, 5];
+  // lap (circle with its number), km, time, pace, GAP, HR start, HR avg, HR max, EF,
+  // then (when the file has them) power, cadence, ascent
+  static const _flex = [5, 6, 8, 8, 8, 5, 5, 5, 5, 6, 6, 6];
 
   final _scroll = ScrollController();
   int? _a, _b; // rows of the long press going on now (0-based)
@@ -61,18 +62,26 @@ class _LapsTableState extends State<LapsTable> {
 
   // ---- GAP, HR at the start, EF per lap (worked out once per workout) -------
   Object? _xKey;
-  Map<int, (double?, double?, double?)> _x = {};
+  Map<int, (double?, double?, double?, double?)> _x = {};
 
-  /// Lap number -> (grade-adjusted pace min/km, HR at the lap start, EF m/beat).
-  Map<int, (double?, double?, double?)> get _extra {
+  /// Lap number -> (grade-adjusted pace min/km, HR at the lap start, EF m/beat, power W).
+  Map<int, (double?, double?, double?, double?)> get _extra {
     final s = widget.series;
     if (identical(_xKey, s)) return _x;
-    final out = <int, (double?, double?, double?)>{};
+    final out = <int, (double?, double?, double?, double?)>{};
     for (final l in s.laps) {
       final i0 = s.lowerBound(l.startSec);
-      var gm = 0.0, gt = 0.0;
+      var gm = 0.0, gt = 0.0, pw = 0.0, pt = 0.0;
       double? hr0;
       for (var i = math.max(1, i0); i < s.length && s.t[i] < l.endSec; i++) {
+        final w = s.power.isEmpty ? null : s.power[i];
+        if (w != null && w > 0) {
+          final d = math.min(5.0, s.t[i] - s.t[i - 1]);
+          if (d > 0) {
+            pw += w * d;
+            pt += d;
+          }
+        }
         final h = s.hrRaw[i];
         if (hr0 == null && !h.isNaN && h > 0 && s.t[i] - l.startSec < 30) hr0 = h;
         final dt = s.t[i] - s.t[i - 1];
@@ -90,7 +99,7 @@ class _LapsTableState extends State<LapsTable> {
       final gap = gm > 50 && gt > 0 ? (gt / 60) / (gm / 1000) : null;
       final hr = l.avgHr;
       final ef = gap != null && hr != null && hr > 0 ? (1000 / gap) / hr : null;
-      out[l.index] = (gap, hr0, ef);
+      out[l.index] = (gap, hr0, ef, pt > 0 ? pw / pt : null);
     }
     _xKey = s;
     return _x = out;
@@ -290,8 +299,14 @@ class _LapsTableState extends State<LapsTable> {
       tr('ЧСС\nсредн', 'HR\navg'),
       tr('ЧСС\nмакс', 'HR\nmax'),
       'EF',
+      tr('Мощность', 'Power'),
+      tr('Каденс', 'Cadence'),
+      tr('Набор\nвысоты', 'Ascent'),
     ];
     final x = _extra;
+    final hasPow = widget.series.hasPower;
+    final hasCad = widget.series.hasCadence;
+    bool shown(int k) => k < 9 || (k == 9 && hasPow) || (k == 10 && hasCad) || k == 11;
     final picked = _all;
 
     return Column(
@@ -329,6 +344,7 @@ class _LapsTableState extends State<LapsTable> {
           padding: const EdgeInsets.symmetric(horizontal: 6),
           child: Row(children: [
             for (var k = 0; k < heads.length; k++)
+              if (shown(k))
               k == 0
                   ? Expanded(
                       flex: _flex[0],
@@ -443,6 +459,14 @@ class _LapsTableState extends State<LapsTable> {
                       Text(e?.$3 == null ? '–' : Lang.num(e!.$3!.toStringAsFixed(2)),
                           style: cs.copyWith(color: pal.dark ? const Color(0xFFFFA726) : const Color(0xFFB07800))),
                       align: Alignment.center),
+                  if (hasPow)
+                    _cell(9, Text(e?.$4 == null ? '–' : '${e!.$4!.round()}',
+                        style: cs.copyWith(color: pal.dark ? const Color(0xFF66BB6A) : const Color(0xFF2E7D32))),
+                        align: Alignment.center),
+                  if (hasCad)
+                    _cell(10, Text(l.avgCad?.round().toString() ?? '–', style: cs.copyWith(color: pal.cad)),
+                        align: Alignment.center),
+                  _cell(11, Text(l.ascentM?.round().toString() ?? '–', style: cs), align: Alignment.center),
                 ]);
                 return Container(
                   decoration: BoxDecoration(
