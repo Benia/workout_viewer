@@ -26,6 +26,9 @@ class ViewRange {
 }
 
 /// Chart layout constants.
+/// Height of the band under the chart: 4 gap, the 30 high axis button / two rows, 4 gap.
+const double chartBottomBand = 38;
+
 class _L {
   static const gap = 3.0; // same gap outside and inside the scale labels
   static const font = 10.0;
@@ -33,8 +36,8 @@ class _L {
   static final double right = _w('10:00') + 2 * gap;
   static const top = 6.0;
   static const collapsed = 7.0; // width of a folded scale
-  static const bottom = 48.0;
-  static const axisBtn = 36.0; // the time / km buttons at the left of the two axis rows
+  static const bottom = chartBottomBand;
+  static const axisBtn = 34.0; // the time / km buttons at the left of the two axis rows
 
   static double _w(String s) {
     final tp = TextPainter(
@@ -1496,7 +1499,7 @@ class _ChartPainter extends CustomPainter {
       if (x - lastTx < 40) continue;
       if (x < _L.axisBtn + 14) continue; // under the axis buttons
       lastTx = x;
-      _text(c, _fmtHms(t), Offset(x, plot.bottom + 9),
+      _text(c, _fmtHms(t), Offset(x, plot.bottom + 4),
           pal.timeAxis, 10,
           center: true, bold: true);
     }
@@ -1522,7 +1525,7 @@ class _ChartPainter extends CustomPainter {
       final whole = (km - km.round()).abs() < 1e-6;
       _text(c,
           Lang.num(km.toStringAsFixed(ds < 0.1 ? 2 : (whole ? 0 : 1))),
-          Offset(x, plot.bottom + 31), pal.distAxis, 10,
+          Offset(x, plot.bottom + 19), pal.distAxis, 10,
           center: true, bold: true);
     }
   }

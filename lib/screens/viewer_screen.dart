@@ -1318,58 +1318,24 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
       },
     );
 
-    // time / km buttons at the left of the two axis rows: the lit one is the axis in use
-    // 20 x 20 buttons, 2 dp apart; the touch area is 34 wide, the time one reaches 5 dp up
-    // and the distance one 5 dp down (24 and 21 dp high, they do not overlap)
-    Widget axisBtn(IconData icon, String tip, bool on, Color c, bool toDist, double top, double hitTop, double hitH) =>
-        Positioned(
-          left: 0,
-          top: hitTop,
-          width: 34,
-          height: hitH,
-          child: Tooltip(
-            message: tip,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
-                if (_byDistance != toDist) _toggleAxis();
-              },
-              child: Stack(children: [
-                Positioned(
-                  left: 7,
-                  top: top - hitTop,
-                  width: 20,
-                  height: 20,
-                  child: Container(
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      // on: the colour of the axis, bright; off: no colour, grey outline
-                      color: on ? c : Colors.transparent,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: on ? c : pal.text.withOpacity(0.28), width: 0.8),
-                    ),
-                    child: Icon(icon,
-                        size: 14,
-                        color: on
-                            ? (pal.dark ? const Color(0xFF1C1C1C) : Colors.white)
-                            : pal.text.withOpacity(0.42)),
-                  ),
-                ),
-              ]),
-            ),
-          ),
-        );
     final Widget chartW = Stack(children: [
       Positioned.fill(child: chart),
       Positioned(
         left: 0,
         bottom: 0,
         width: 34,
-        height: 48,
-        child: Stack(children: [
-          axisBtn(Icons.schedule, tr('Ось: время', 'Axis: time'), !_byDistance, pal.timeAxis, false, 5, 0, 25),
-          axisBtn(Icons.straighten, tr('Ось: километры', 'Axis: distance'), _byDistance, pal.distAxis, true, 27, 27, 21),
-        ]),
+        height: chartBottomBand,
+        child: Tooltip(
+          message: _byDistance ? tr('Ось: километры', 'Axis: distance') : tr('Ось: время', 'Axis: time'),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _toggleAxis,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(2, 4, 2, 4),
+              child: _AxisSwitch(byDistance: _byDistance, pal: pal),
+            ),
+          ),
+        ),
       ),
     ]);
     Widget main = chartW;
@@ -2064,4 +2030,71 @@ class _FolderList extends StatelessWidget {
         ),
     ]);
   }
+}
+
+/// One 30 x 30 button for the axis under the chart: the upper-left half (clock) is the time
+/// axis, the lower-right half (ruler) is the distance axis; the half in use is filled with
+/// the axis colour.
+class _AxisSwitch extends StatelessWidget {
+  final bool byDistance;
+  final Palette pal;
+  const _AxisSwitch({required this.byDistance, required this.pal});
+
+  @override
+  Widget build(BuildContext context) {
+    final onInk = pal.dark ? const Color(0xFF1C1C1C) : Colors.white;
+    final offInk = pal.text.withOpacity(0.42);
+    return SizedBox(
+      width: 30,
+      height: 30,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: CustomPaint(
+          painter: _AxisSwitchPainter(byDistance, pal.timeAxis, pal.distAxis, pal.text.withOpacity(0.28)),
+          child: Stack(children: [
+            Positioned(
+                left: 3,
+                top: 3,
+                child: Icon(Icons.schedule, size: 13, color: byDistance ? offInk : onInk)),
+            Positioned(
+                right: 3,
+                bottom: 3,
+                child: Icon(Icons.straighten, size: 13, color: byDistance ? onInk : offInk)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _AxisSwitchPainter extends CustomPainter {
+  final bool byDistance;
+  final Color time, dist, line;
+  const _AxisSwitchPainter(this.byDistance, this.time, this.dist, this.line);
+
+  @override
+  void paint(Canvas c, Size sz) {
+    final w = sz.width, h = sz.height;
+    final upper = Path()
+      ..moveTo(0, 0)
+      ..lineTo(w, 0)
+      ..lineTo(0, h)
+      ..close();
+    final lower = Path()
+      ..moveTo(w, 0)
+      ..lineTo(w, h)
+      ..lineTo(0, h)
+      ..close();
+    c.drawPath(byDistance ? lower : upper, Paint()..color = byDistance ? dist : time);
+    final p = Paint()
+      ..color = line
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    c.drawLine(Offset(w, 0), Offset(0, h), p);
+    c.drawRRect(RRect.fromRectAndRadius(Offset.zero & sz, const Radius.circular(6)), p);
+  }
+
+  @override
+  bool shouldRepaint(covariant _AxisSwitchPainter old) =>
+      old.byDistance != byDistance || old.time != time || old.dist != dist || old.line != line;
 }
