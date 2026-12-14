@@ -78,6 +78,7 @@ class _ViewerScreenState extends State<ViewerScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appActive = state == AppLifecycleState.resumed;
     _syncShake();
+    if (_appActive) _applySystemUi();
     if (!isLab || state != AppLifecycleState.resumed) return;
     if (DateTime.now().difference(_lastUpdateCheck).inMinutes < 30) return;
     _lastUpdateCheck = DateTime.now();
@@ -133,6 +134,7 @@ class _ViewerScreenState extends State<ViewerScreen>
   bool _syncZoom = true; // setting: map and chart scale follow each other
   bool _byDistance = false; // chart x by distance instead of time
   bool _hideStatus = false; // setting: no phone status bar, the app takes its place
+  Timer? _reHide; // puts the status bar away again after a touch at the top edge
   bool _slide = false; // selection slides with the chart
   double _slideW = 60;
   List<FolderFile> _folder = [];
@@ -173,6 +175,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     _shakeSub?.cancel();
     _viewport.dispose();
     _lapHelp.dispose();
+    _reHide?.cancel();
     super.dispose();
   }
 
@@ -268,6 +271,17 @@ class _ViewerScreenState extends State<ViewerScreen>
     _showEff = false; // efficiency, cadence and power lines start off every time
     _showPower = false;
     _applySystemUi();
+    // a finger at the top edge brings the phone's status bar back, and with the bar
+    // hidden by the setting Android leaves it there (over the date and menu line):
+    // hide it again after 3 s, as Android itself does in full screen
+    SystemChrome.setSystemUIChangeCallback((visible) async {
+      _reHide?.cancel();
+      if (visible && (_hideStatus || _full)) {
+        _reHide = Timer(const Duration(seconds: 3), () {
+          if (mounted) _applySystemUi();
+        });
+      }
+    });
     _trackColor = await SettingsStore.loadTrackColor();
     _overviewPace = await SettingsStore.flag('overview_pace');
     _trail = await SettingsStore.flag('trail');
