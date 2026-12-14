@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 
 import '../flavor.dart';
 import '../l10n.dart';
@@ -78,6 +79,18 @@ class _ImportScreenState extends State<ImportScreen> {
     if (ok != true) return false;
     return FolderStore.pick();
   }
+
+  static const _urlCh = MethodChannel('runkee/url');
+
+  Widget _link(Palette pal, String name, String url) => InkWell(
+        onTap: () => _urlCh.invokeMethod('open', {'url': url}),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5),
+          child: Text('$name: $url',
+              style: const TextStyle(
+                  color: Color(0xFF1E88E5), fontSize: 12.5, decoration: TextDecoration.underline)),
+        ),
+      );
 
   ArchiveImport _newJob() => ArchiveImport(
         cats: Set<String>.from(_cats),
@@ -235,6 +248,24 @@ class _ImportScreenState extends State<ImportScreen> {
             tr('Выбрать архив', 'Choose archive'),
             Icons.archive_outlined,
             busy ? null : _zip,
+          ),
+          // official export pages, opened in the phone's own browser: you sign in there, not here
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(tr('Где скачать архив (откроется в браузере телефона):',
+                  'Where to get an archive (opens in your phone\'s browser):'),
+                  style: TextStyle(color: pal.muted, fontSize: 12.5)),
+              _link(pal, 'Garmin', 'https://www.garmin.com/en-US/account/datamanagement/exportdata'),
+              _link(pal, 'Strava', 'https://www.strava.com/athlete/delete_your_account'),
+              const SizedBox(height: 4),
+              Text(
+                  tr('Garmin и Strava — товарные знаки их владельцев. Runkee с ними не связан и не входит '
+                      'в ваши аккаунты.',
+                      'Garmin and Strava are trademarks of their owners. Runkee is not affiliated with them '
+                      'and does not sign in to your accounts.'),
+                  style: TextStyle(color: pal.muted, fontSize: 11.5)),
+            ]),
           ),
           if (isLab)
             _card(

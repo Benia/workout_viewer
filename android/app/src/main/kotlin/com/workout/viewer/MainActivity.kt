@@ -236,6 +236,26 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        // links open in the phone's own browser (never inside the app)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/url")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "open") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                try {
+                    val u = Uri.parse(call.argument<String>("url")!!)
+                    if (u.scheme != "https") {
+                        result.error("url", "https only", null)
+                        return@setMethodCallHandler
+                    }
+                    startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.success(false)
+                }
+            }
+
         // install a downloaded update over the current app
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/install")
             .setMethodCallHandler { call, result ->
