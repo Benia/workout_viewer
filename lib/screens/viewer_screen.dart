@@ -1269,7 +1269,8 @@ class _ViewerScreenState extends State<ViewerScreen>
     final full = _full && landscape && s != null && !_loading;
     final hideBar = _hideStatus && !landscape && !full;
     final scaffold = Scaffold(
-      backgroundColor: pal.bg,
+      // a workout on screen: the page shows only in the 2 px gaps between the panels
+      backgroundColor: s != null && _data != null && !_loading ? pal.gap : pal.bg,
       appBar: full ? null : AppBar(
         toolbarHeight: 48,
         backgroundColor: pal.appBar,
@@ -1479,7 +1480,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             behavior: HitTestBehavior.opaque,
             onTap: _toggleAxis,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(2, 4, 2, 4),
+              padding: const EdgeInsets.fromLTRB(2, 2, 2, 0),
               child: _AxisSwitch(byDistance: _byDistance, pal: pal),
             ),
           ),
@@ -1543,6 +1544,7 @@ class _ViewerScreenState extends State<ViewerScreen>
           );
         },
       );
+      // 2 px gaps everywhere (the page colour shows through)
       main = landscape
           ? Row(children: [
               Expanded(flex: 3, child: chartW),
@@ -1551,7 +1553,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             ])
           : Column(children: [
               Expanded(flex: 3, child: chartW),
-              // no extra gap: the chart's own 4 px of background under the time / km section is it
+              const SizedBox(height: 2),
               Expanded(flex: 2, child: map),
             ]);
     }
@@ -1569,6 +1571,7 @@ class _ViewerScreenState extends State<ViewerScreen>
           child: SafeArea(
             child: Column(children: [
               _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
+              if (_sel != null) const SizedBox(height: 2),
               if (_sel != null)
                 _SelectionBar(
                   stats: s.rangeStats(_sel!.t0, _sel!.t1),
@@ -1615,7 +1618,9 @@ class _ViewerScreenState extends State<ViewerScreen>
 
     return Column(
       children: [
+        const SizedBox(height: 2),
         _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
+        if (_sel != null) const SizedBox(height: 2),
         if (_sel != null)
           _SelectionBar(
             stats: s.rangeStats(_sel!.t0, _sel!.t1),
@@ -1627,6 +1632,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             onAxis: _toggleAxis,
           ),
         Expanded(child: main),
+        const SizedBox(height: 2),
         _Controls(
           data: _data!,
           series: s,
@@ -1838,7 +1844,7 @@ class _SelectionBar extends StatelessWidget {
     final l = stats;
     return Container(
       height: 32,
-      color: pal.selection.withOpacity(0.35),
+      color: Color.alphaBlend(pal.selection.withOpacity(0.35), pal.bg), // opaque: it sits on the gap colour
       child: Row(
         children: [
           Expanded(
@@ -1994,10 +2000,10 @@ class _Controls extends StatelessWidget {
                 IconButton(
                   tooltip: playing ? tr('Пауза', 'Pause') : tr('Воспроизвести', 'Play'),
                   visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(minWidth: 34, minHeight: 40),
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
                   icon: Icon(playing ? Icons.pause_circle_outline : Icons.play_circle_outline,
-                      size: 24, color: _Ic.coral),
+                      size: 29, color: _Ic.coral),
                   onPressed: onPlay,
                 ),
                 GestureDetector(

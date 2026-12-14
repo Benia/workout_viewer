@@ -27,8 +27,8 @@ class ViewRange {
 }
 
 /// Chart layout constants.
-/// Height of the band under the chart: 4 gap, the 30 high axis button / two rows, 4 gap.
-const double chartBottomBand = 38;
+/// Height of the band under the chart: a 2 px gap, then the 30 high axis button / two rows.
+const double chartBottomBand = 32;
 
 class _L {
   static const gap = 3.0; // same gap outside and inside the scale labels
@@ -660,10 +660,10 @@ class _Overview extends StatelessWidget {
   /// Width of the ♥ / ⏱ switch at the left end of the strip.
   static const switchW = 22.0;
 
-  /// Strip: a gap above, the drawing (28 high, 26 in landscape) and the chart's own top margin
-  /// (plotTop) as the gap below: 3 + 28 + 3 in portrait (34), 2 + 26 + 2 in landscape (30).
-  static double padFor(bool land) => land ? 2.0 : 3.0;
-  static double heightFor(bool land) => land ? 28.0 : 31.0;
+  /// Strip: a 2 px gap above, the drawing (28 high, 26 in landscape) and the chart's own top
+  /// margin (plotTop) as the 2 px gap below: 2 + 28 + 2 in portrait, 2 + 26 + 2 in landscape.
+  static double padFor(bool land) => 2.0;
+  static double heightFor(bool land) => land ? 28.0 : 30.0;
 
   const _Overview({
     required this.series,
@@ -723,6 +723,8 @@ class _OverviewPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // the row in the chart's colour (the gap above it is left to the page's gap colour)
+    canvas.drawRect(Rect.fromLTRB(0, pad, size.width, size.height), Paint()..color = pal.bg);
     // ♥ / ⏱ switch
     final sw = Rect.fromLTRB(left, pad, left + _Overview.switchW - 2, size.height);
     canvas.drawRRect(RRect.fromRectAndRadius(sw, const Radius.circular(4)),
@@ -877,10 +879,11 @@ class _ChartPainter extends CustomPainter {
     t1 = series.fromD(d0 + plot.width / pps);
     _ranges();
 
-    canvas.drawRect(Offset.zero & size, Paint()..color = pal.bg);
-    // the time / distance rows under the chart: same colour as the readout above
-    // 4 px of the page background above and below, so the section is set off from the chart and the map
-    canvas.drawRect(Rect.fromLTRB(0, plot.bottom + 4, size.width, size.height - 4), Paint()..color = pal.panel);
+    // 2 px gaps (a tone darker) above the chart and above the time / km band,
+    // which has the colour of the data line
+    canvas.drawRect(Offset.zero & size, Paint()..color = pal.gap);
+    canvas.drawRect(Rect.fromLTRB(0, plotTop, size.width, plot.bottom), Paint()..color = pal.bg);
+    canvas.drawRect(Rect.fromLTRB(0, plot.bottom + 2, size.width, size.height), Paint()..color = pal.panel);
 
     canvas.save();
     canvas.clipRect(plot);
@@ -1588,7 +1591,7 @@ class _ChartPainter extends CustomPainter {
       if (x - lastTx < 40) continue;
       if (x < _L.axisBtn + 14) continue; // under the axis buttons
       lastTx = x;
-      _text(c, _fmtHms(t), Offset(x, plot.bottom + 4),
+      _text(c, _fmtHms(t), Offset(x, plot.bottom + 2),
           pal.timeAxis, 10,
           center: true, bold: true);
     }
@@ -1614,7 +1617,7 @@ class _ChartPainter extends CustomPainter {
       final whole = (km - km.round()).abs() < 1e-6;
       _text(c,
           Lang.num(km.toStringAsFixed(ds < 0.1 ? 2 : (whole ? 0 : 1))),
-          Offset(x, plot.bottom + 19), pal.distAxis, 10,
+          Offset(x, plot.bottom + 17), pal.distAxis, 10,
           center: true, bold: true);
     }
   }

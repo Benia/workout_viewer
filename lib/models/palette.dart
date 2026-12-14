@@ -33,6 +33,11 @@ class Palette {
   final List<Color> pillZones; // HR cells in the lap table
   final Color pillText;
   final Color? _panel;
+  final Color? _gap;
+
+  /// The 2 px gaps between the panels of the main screen: a tone darker than
+  /// the chart's background, so every panel stands apart.
+  Color get gap => _gap ?? (dark ? const Color(0xFF0D0D0D) : const Color(0xFFD3D1CD));
 
   /// The three panels round the chart: data line, time / km scales, tools.
   /// The colour theme tints them; classic: plain surface (white by day).
@@ -70,7 +75,9 @@ class Palette {
     required this.pillZones,
     required this.pillText,
     Color? panel,
-  }) : _panel = panel;
+    Color? gap,
+  })  : _panel = panel,
+        _gap = gap;
 
   static const light = Palette(
     dark: false,
@@ -180,7 +187,8 @@ class Palette {
     final deep = st.deep && dark;
     return Palette(
       dark: b.dark,
-      bg: deep ? const Color(0xFF000000) : b.bg,
+      // true black for the gaps; the chart a hair lighter so they still show
+      bg: deep ? const Color(0xFF0A0A0A) : b.bg,
       surface: deep ? const Color(0xFF121212) : b.surface,
       text: b.text,
       muted: b.muted,
@@ -200,8 +208,9 @@ class Palette {
       selection: a.withOpacity(0.2),
       excluded: b.excluded,
       // bars: a tint of the accent; titles: the accent made readable on them
-      appBar: dark ? mix(deep ? const Color(0xFF0A0A0A) : const Color(0xFF1A1A1A), a, 0.22) : mix(Colors.white, a, 0.16),
-      title: dark ? mix(a, Colors.white, 0.35) : mix(a, Colors.black, 0.45),
+      // by day a little denser than at night
+      appBar: dark ? mix(deep ? const Color(0xFF0A0A0A) : const Color(0xFF1A1A1A), a, 0.22) : mix(Colors.white, a, 0.26),
+      title: dark ? mix(a, Colors.white, 0.35) : mix(a, Colors.black, 0.50),
       zones: b.zones,
       eleText: b.eleText,
       up: b.up,
@@ -212,7 +221,8 @@ class Palette {
       pillText: b.pillText,
       panel: dark
           ? mix(deep ? const Color(0xFF121212) : b.surface, a, 0.20)
-          : mix(Colors.white, a, 0.13),
+          : mix(Colors.white, a, 0.20),
+      gap: deep ? const Color(0xFF000000) : null,
     );
   }
 
