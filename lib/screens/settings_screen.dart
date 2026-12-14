@@ -137,6 +137,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       onTap: () => on(!v));
 
+  static const _urlCh = MethodChannel('runkee/url');
+
+  Widget _extLink(String name, String url) => InkWell(
+        onTap: () => _urlCh.invokeMethod('open', {'url': url}),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(32, 3, 0, 3),
+          child: Text('$name: $url',
+              style: const TextStyle(
+                  color: Color(0xFF1E88E5), fontSize: 12.5, decoration: TextDecoration.underline)),
+        ),
+      );
+
   Widget _note(String t) => Padding(
         padding: const EdgeInsets.fromLTRB(32, 0, 0, 6),
         child: Text(t, style: TextStyle(color: pal.muted, fontSize: 12.5)),
@@ -275,6 +287,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]);
             },
           ),
+          if (!isLab) ...[
+            _row(Icons.history_edu_outlined, tr('Свои данные из Garmin и Strava', 'Your Garmin and Strava data'),
+                iconColor: pal.muted),
+            _note(tr(
+                'Runkee открывает файлы FIT, GPX и TCX, в том числе из официального экспорта данных. '
+                    'Архив вы скачиваете сами на сайте сервиса (вход в аккаунт — там, не в Runkee) и открываете '
+                    'здесь через «Папку для тренировок». Откроется в браузере телефона:',
+                'Runkee opens FIT, GPX and TCX files, including those from the official data export. You '
+                    'download the archive yourself on the service\'s website (you sign in there, not in Runkee) '
+                    'and open it here through the Workouts folder. Opens in your phone\'s browser:')),
+            _extLink('Garmin', 'https://www.garmin.com/en-US/account/datamanagement/exportdata'),
+            _extLink('Strava', 'https://www.strava.com/athlete/delete_your_account'),
+            _note(tr(
+                'Garmin и Strava — товарные знаки их владельцев. Runkee с ними не связан и не входит в ваши аккаунты.',
+                'Garmin and Strava are trademarks of their owners. Runkee is not affiliated with them and does '
+                    'not sign in to your accounts.')),
+          ],
           if (FolderStore.uri != null)
             _row(Icons.folder_off_outlined, tr('Убрать папку', 'Remove folder'), onTap: () async {
               await FolderStore.clear();
