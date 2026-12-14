@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:in_app_purchase/in_app_purchase.dart';
+import 'package:in_app_purchase_android/billing_client_wrappers.dart' show PricingPhaseWrapper;
 import 'package:in_app_purchase_android/in_app_purchase_android.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -102,7 +103,16 @@ class Premium {
   static Future<void> loadPlans() async {
     try {
       final r = await InAppPurchase.instance.queryProductDetails({productId});
-      plans.value = r.productDetails;
+      // Google lists every base plan and every offer on it as its own entry: keep one per
+      // base plan, the free-trial offer when Google offers it to this user (it is left out
+      // once the trial has been used), else the plain plan
+      final best = <String, ProductDetails>{};
+      for (final d in r.productDetails) {
+        final plan = planOf(d);
+        final cur = best[plan];
+        if (cur == null || (hasTrial(d) && !hasTrial(cur))) best[plan] = d;
+      }
+      plans.value = best.values.toList();
     } catch (_) {
       plans.value = const [];
     }
@@ -138,6 +148,41 @@ class Premium {
       if (offers != null && i != null && i >= 0 && i < offers.length) return offers[i].basePlanId;
     }
     return '';
+  }
+
+  /// The entry carries the free-trial offer (a free first phase).
+  static bool hasTrial(ProductDetails d) {
+    if (d is GooglePlayProductDetails) {
+      final offers = d.productDetails.subscriptionOfferDetails;
+      final i = d.subscriptionIndex;
+      if (offers != null && i != null && i >= 0 && i < offers.length) {
+        return offers[i].offerId != null &&
+            offers[i].pricingPhases.any((ph) => ph.priceAmountMicros == 0);
+      }
+    }
+    return false;
+  }
+
+  /// The recurring price (with a trial, Google's own price field holds the free first phase).
+  static String priceOf(ProductDetails d) {
+    final ph = _lastPhase(d);
+    return ph?.formattedPrice ?? d.price;
+  }
+
+  static double rawPriceOf(ProductDetails d) {
+    final ph = _lastPhase(d);
+    return ph == null ? d.rawPrice : ph.priceAmountMicros / 1e6;
+  }
+
+  static PricingPhaseWrapper? _lastPhase(ProductDetails d) {
+    if (d is GooglePlayProductDetails) {
+      final offers = d.productDetails.subscriptionOfferDetails;
+      final i = d.subscriptionIndex;
+      if (offers != null && i != null && i >= 0 && i < offers.length && offers[i].pricingPhases.isNotEmpty) {
+        return offers[i].pricingPhases.last;
+      }
+    }
+    return null;
   }
 
   static Future<void> buy(ProductDetails d) async {

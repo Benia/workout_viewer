@@ -106,7 +106,7 @@ class _PaywallScreenState extends State<PaywallScreen> {
                         'Buying is not available right now. The free part works as usual.'),
                     style: TextStyle(color: cs.onSurfaceVariant));
               }
-              final sorted = [...plans]..sort((a, b) => a.rawPrice.compareTo(b.rawPrice));
+              final sorted = [...plans]..sort((a, b) => Premium.rawPriceOf(a).compareTo(Premium.rawPriceOf(b)));
               return Column(children: [
                 for (final d in sorted)
                   Padding(
@@ -117,7 +117,9 @@ class _PaywallScreenState extends State<PaywallScreen> {
                           backgroundColor: Premium.planOf(d) == 'yearly' ? cs.primary : cs.secondary),
                       onPressed: () => Premium.buy(d),
                       child: Text(
-                          '${tr('7 дней бесплатно, затем', '7 days free, then')} ${d.price} / '
+                          // the trial line only when Google offers the trial to this user
+                          '${Premium.hasTrial(d) ? '${tr('7 дней бесплатно, затем', '7 days free, then')} ' : ''}'
+                          '${Premium.priceOf(d)} / '
                           '${Premium.planOf(d) == 'yearly' ? tr('год', 'year') : tr('месяц', 'month')}',
                           textAlign: TextAlign.center),
                     ),
