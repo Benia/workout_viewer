@@ -266,6 +266,7 @@ class _LapsTableState extends State<LapsTable> {
                       '• ${tr('Выбор круга/кругов — их выделенное отображение на графике.', 'Picking a lap or laps — they are shown highlighted on the chart.')}',
                       '• ${tr('Удержание пальца на круге и переход по «Показать» — его отображение на графике с инструментами выделения.', 'Hold a lap and press "Show" — it is shown on the chart with the selection tools.')}',
                       '• ${tr('Удержание пальца на круге и его протягивание вверх или вниз — смотри предыдущий пункт.', 'Hold a lap and drag up or down — see the previous point.')}',
+                      '• ${tr('Повторное удержание отменяет выделение.', 'Holding again cancels the selection.')}',
                     ].join('\n'),
                     style: TextStyle(fontSize: 11.5, color: pal.muted),
                   ),
