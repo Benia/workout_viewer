@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../l10n.dart';
 import '../models/hr_zones.dart';
 import '../models/palette.dart';
+import '../services/archive_import.dart';
 import '../services/folder_store.dart';
 import '../services/series_processor.dart';
 import '../services/workout_loader.dart';
@@ -108,6 +109,79 @@ class _AnalysisViewState extends State<AnalysisView> {
   Map<String, List<int>> _excl = {};
 
   Palette get pal => widget.pal;
+
+  // ---- unpacking the archives of the folder into Tracks --------------------
+  ArchiveImport? _job;
+  bool _stop = false;
+  String _unpackNote = '';
+
+  List<FolderFile> get _zips => _folder.where((f) => p.extension(f.name).toLowerCase() == '.zip').toList();
+
+  Future<void> _unpack() async {
+    final zips = _zips;
+    if (zips.isEmpty || _job != null) return;
+    _stop = false;
+    var saved = 0, dup = 0;
+    final used = <FolderFile>[]; // archives that held workouts
+    for (var k = 0; k < zips.length && mounted && !_stop; k++) {
+      final job = ArchiveImport(
+        cats: const {}, // every sport
+        onProgress: (st) {
+          if (mounted) {
+            setState(() => _unpackNote =
+                '${tr('Архив', 'Archive')} ${k + 1}/${zips.length}: ${tr('сохранено', 'saved')} ${saved + st.saved}');
+          }
+        },
+      );
+      setState(() => _job = job);
+      await job.fromZip(zips[k].uri);
+      saved += job.stats.saved;
+      dup += job.stats.duplicate;
+      // only an archive read to its end may be offered for deleting
+      if (job.stats.seen > 0 && job.stats.error == null && !_stop) used.add(zips[k]);
+    }
+    if (!mounted) return;
+    try {
+      _folder = await FolderStore.list(dir: FolderStore.uri);
+    } catch (_) {}
+    // the new workouts: the latest ten in the comparison when there was next to nothing
+    final live = {for (final f in _files) f.uri};
+    if (_sel.where(live.contains).length < 2) _sel = _shown.take(10).map((f) => f.uri).toSet();
+    setState(() {
+      _job = null;
+      _unpackNote = '${tr('Распаковано в Tracks', 'Unpacked into Tracks')}: $saved'
+          '${dup > 0 ? ' · ${tr('уже были', 'already there')}: $dup' : ''}';
+    });
+    _save();
+    _work();
+    if (used.isEmpty) return;
+    final del = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: pal.surface,
+        title: Text(tr('Тренировки распакованы в Tracks', 'Workouts unpacked into Tracks'),
+            style: TextStyle(color: pal.title)),
+        content: Text(
+            '${tr('Удалить архивы', 'Delete the archives')} (${used.length})? '
+            '${tr('Это нельзя отменить; тренировки останутся в Tracks.', 'This cannot be undone; the workouts stay in Tracks.')}',
+            style: TextStyle(color: pal.text)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Оставить', 'Keep'))),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Удалить', 'Delete'))),
+        ],
+      ),
+    );
+    if (del != true) return;
+    for (final z in used) {
+      try {
+        await FolderStore.delete(z);
+      } catch (_) {}
+    }
+    try {
+      _folder = await FolderStore.list(dir: FolderStore.uri);
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
 
   /// Workouts of the Tracks folder (inside the Runkee folder), read afresh on opening;
   /// without a Runkee folder, the workouts folder chosen on its own.
@@ -341,6 +415,46 @@ class _AnalysisViewState extends State<AnalysisView> {
           ),
         ),
       ),
+      if (_zips.isNotEmpty || _job != null || _unpackNote.isNotEmpty)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (_zips.isNotEmpty && _job == null)
+                Text(
+                  '${tr('Архивов в папке', 'Archives in the folder')}: ${_zips.length}. '
+                  '${tr('Тренировки в них «Анализ» не видит, пока их не распаковать.', 'The Analysis does not see the workouts in them until they are unpacked.')}',
+                  style: TextStyle(fontSize: 12.5, color: pal.text),
+                ),
+              if (_unpackNote.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(_unpackNote, style: TextStyle(fontSize: 12.5, color: pal.pace, fontWeight: FontWeight.w600)),
+                ),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: _job != null
+                    ? Row(children: [
+                        const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                        const SizedBox(width: 10),
+                        TextButton(
+                            onPressed: () {
+                              _stop = true;
+                              _job?.cancel();
+                            },
+                            child: Text(tr('Остановить', 'Stop'))),
+                      ])
+                    : _zips.isEmpty
+                        ? const SizedBox.shrink()
+                        : FilledButton.tonalIcon(
+                            icon: const Icon(Icons.unarchive_outlined),
+                            label: Text(tr('Распаковать архивы', 'Unpack the archives')),
+                            onPressed: _unpack,
+                          ),
+              ),
+            ]),
+          ),
+        ),
       if (waiting > 0)
         SliverToBoxAdapter(
           child: Padding(

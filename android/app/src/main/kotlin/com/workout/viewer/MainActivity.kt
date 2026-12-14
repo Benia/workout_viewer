@@ -401,6 +401,10 @@ class MainActivity : FlutterActivity() {
                     "read" -> background(result) {
                         copyToCache(Uri.parse(call.argument<String>("uri")))
                     }
+                    "delete" -> background(result) {
+                        // a file of the chosen folder (the user agreed to it in the app)
+                        DocumentFile.fromSingleUri(this, Uri.parse(call.argument<String>("uri")))?.delete() == true
+                    }
                     "write" -> background(result) {
                         val dir = dirOf(call.argument<String>("tree")!!) ?: return@background false
                         val name = call.argument<String>("name")!!

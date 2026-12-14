@@ -152,6 +152,10 @@ class FolderStore {
   /// Copies a folder file to the app cache and returns its local path.
   static Future<String?> read(FolderFile f) => _ch.invokeMethod<String>('read', {'uri': f.uri});
 
+  /// Deletes a file of the folder (only on the user's say-so).
+  static Future<bool> delete(FolderFile f) async =>
+      await _ch.invokeMethod<bool>('delete', {'uri': f.uri}) ?? false;
+
   /// Saves a local file into the folder (skipped if a file of that name exists).
   static Future<bool> save(String localPath, String fileName, {bool overwrite = false, String? dir}) async {
     final u = dir ?? uri;
