@@ -610,9 +610,9 @@ class _Overview extends StatelessWidget {
   /// Width of the ♥ / ⏱ switch at the left end of the strip.
   static const switchW = 22.0;
 
-  /// Strip height: 4 gap, the 26 high drawing, 4 gap.
+  /// Strip height: 3 gap, the 28 high drawing, 3 gap.
   static const height = 34.0;
-  static const pad = 4.0;
+  static const pad = 3.0;
 
   const _Overview({
     required this.series,
