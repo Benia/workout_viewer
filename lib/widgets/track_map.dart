@@ -1609,7 +1609,7 @@ class _FigurePainter extends CustomPainter {
       // braid hanging from the back of the head
       final bp = Paint()
         ..color = Colors.black87
-        ..strokeWidth = 3
+        ..strokeWidth = 4.6
         ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke;
       final dir = (fig == _Fig.lounge) ? 1.0 : -1.0;
@@ -1774,7 +1774,7 @@ class _StridePainter extends CustomPainter {
       final sway = math.sin(phase * 2) * 2.2;
       final bp = Paint()
         ..color = Colors.black87
-        ..strokeWidth = 3.4
+        ..strokeWidth = 4.4
         ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke;
       c.drawPath(
@@ -1927,7 +1927,7 @@ class _BikePainter extends CustomPainter {
     if (female) {
       final bp = Paint()
         ..color = ink
-        ..strokeWidth = 2.6
+        ..strokeWidth = 4.0
         ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke;
       final sway = pose == 0 ? math.sin(phase * 2) * 1.5 : 0.0;
@@ -1956,7 +1956,7 @@ class _FrontBraidPainter extends CustomPainter {
     c.scale(k);
     final bp = Paint()
       ..color = Colors.black87
-      ..strokeWidth = 2.4
+      ..strokeWidth = 3.4
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
     c.drawPath(
