@@ -1417,7 +1417,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
         Positioned.fill(
           child: SafeArea(
             child: Column(children: [
-              _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
+              _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
               if (_sel != null)
                 _SelectionBar(
                   stats: s.rangeStats(_sel!.t0, _sel!.t1),
@@ -1464,7 +1464,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
 
     return Column(
       children: [
-        _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
+        _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
         if (_sel != null)
           _SelectionBar(
             stats: s.rangeStats(_sel!.t0, _sel!.t1),
@@ -1545,9 +1545,11 @@ class _Readout extends StatelessWidget {
   final Palette pal;
   final bool eff, power;
   final bool lapFlags;
+  final bool pro; // free: time, distance, heart rate and pace only
   final VoidCallback? onLapFlags;
   const _Readout(
       {required this.series,
+      this.pro = true,
       required this.pal,
       this.t,
       this.eff = false,
@@ -1591,14 +1593,14 @@ class _Readout extends StatelessWidget {
     final top = <Widget?>[
       _item(fmtHms(tt), pal.text, pal),
       _item(fmtKm(series.dist[i]), pal.text, pal, tr('км', 'km')),
-      _item('${series.ele[i].round()}', pal.eleText, pal, tr('м', 'm')),
-      hasEff ? _item(Lang.num(series.eff[i].toStringAsFixed(2)), amber, pal, tr('м/уд', 'm/beat')) : null,
+      !pro ? null : _item('${series.ele[i].round()}', pal.eleText, pal, tr('м', 'm')),
+      !pro ? null : hasEff ? _item(Lang.num(series.eff[i].toStringAsFixed(2)), amber, pal, tr('м/уд', 'm/beat')) : null,
     ];
     final bottom = <Widget?>[
       _item(fmtPace(pace), pal.pace, pal, paceUnit()),
       _item(hr.isNaN ? '–' : '${hr.round()}', pal.hr, pal, tr('уд', 'bpm')),
-      cad.isNaN ? null : _item('${cad.round()}', pal.cad, pal, cadUnit()),
-      hasPow ? _item('${series.power[i]!.round()}', green, pal, tr('Вт', 'W')) : null,
+      !pro || cad.isNaN ? null : _item('${cad.round()}', pal.cad, pal, cadUnit()),
+      !pro ? null : hasPow ? _item('${series.power[i]!.round()}', green, pal, tr('Вт', 'W')) : null,
     ];
     final flag = SizedBox(
       width: 30,
