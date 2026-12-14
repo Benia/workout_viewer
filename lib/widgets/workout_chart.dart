@@ -442,7 +442,7 @@ class WorkoutChartState extends State<WorkoutChart>
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (ctx, box) {
       _boxW = box.maxWidth;
-      _chartH = box.maxHeight - 30; // minus the overview strip
+      _chartH = box.maxHeight - _Overview.height; // minus the overview strip
       final w = box.maxWidth - _lw - _rw;
       if (!_laidOut || (w - _plotW).abs() > 0.5) {
         final newW = math.max(50.0, w);
@@ -610,6 +610,10 @@ class _Overview extends StatelessWidget {
   /// Width of the ♥ / ⏱ switch at the left end of the strip.
   static const switchW = 22.0;
 
+  /// Strip height: 4 gap, the 26 high drawing, 4 gap.
+  static const height = 34.0;
+  static const pad = 4.0;
+
   const _Overview({
     required this.series,
     required this.t0,
@@ -645,7 +649,7 @@ class _Overview extends StatelessWidget {
         },
         onHorizontalDragUpdate: (d) => onSeek(tAt(d.localPosition.dx)),
         child: CustomPaint(
-          size: Size(box.maxWidth, 30),
+          size: Size(box.maxWidth, _Overview.height),
           painter: _OverviewPainter(series, t0, t1, cursorT, pal, left, right, pace, laps),
         ),
       );
@@ -667,7 +671,7 @@ class _OverviewPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     // ♥ / ⏱ switch
-    final sw = Rect.fromLTRB(left, 7, left + _Overview.switchW - 2, size.height - 1);
+    final sw = Rect.fromLTRB(left, _Overview.pad, left + _Overview.switchW - 2, size.height - _Overview.pad);
     canvas.drawRRect(RRect.fromRectAndRadius(sw, const Radius.circular(4)),
         Paint()..color = pal.overviewBg);
     final tp = TextPainter(
@@ -678,7 +682,7 @@ class _OverviewPainter extends CustomPainter {
     )..layout();
     tp.paint(canvas, sw.center - Offset(tp.width / 2, tp.height / 2));
 
-    final r = Rect.fromLTRB(left + _Overview.switchW, 7, size.width - right, size.height - 1);
+    final r = Rect.fromLTRB(left + _Overview.switchW, _Overview.pad, size.width - right, size.height - _Overview.pad);
     canvas.drawRect(r, Paint()..color = pal.overviewBg);
     final span = math.max(1.0, s.tMax - s.tMin);
     double x(double t) => r.left + (t - s.tMin) / span * r.width;
