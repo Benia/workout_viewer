@@ -138,42 +138,58 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     _ctrl.move(LatLng(c.latitude + dLat * k, c.longitude + dLon * k), cam.zoom);
   }
 
-  // runner marker: slides to the new cursor position, legs move while sliding
-  late final AnimationController _anim = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 110))
-    ..addListener(() => setState(() {}));
-  LatLng? _from, _to;
+  // runner marker: follows the cursor every frame, closing ~1-e^(-dt/60ms) of the gap
+  // (no restarted tweens, so no jerks; the lag stays near 60 ms); legs move while it slides
+  late final Ticker _runTicker = createTicker(_runStep);
+  LatLng? _pos, _to;
+  Duration _lastTick = Duration.zero;
+  static const _tauMs = 60.0;
 
   @override
   void dispose() {
     _camTicker.dispose();
-    _anim.dispose();
+    _runTicker.dispose();
     _confetti.dispose();
     super.dispose();
   }
 
-  LatLng? _shown() {
-    final a = _from, b = _to;
-    if (b == null) return null;
-    if (a == null || !_anim.isAnimating) return b;
-    final u = Curves.easeOut.transform(_anim.value);
-    return LatLng(a.latitude + (b.latitude - a.latitude) * u,
-        a.longitude + (b.longitude - a.longitude) * u);
+  LatLng? _shown() => _pos ?? _to;
+
+  void _runStep(Duration el) {
+    final dtMs = _lastTick == Duration.zero ? 16.0 : (el - _lastTick).inMicroseconds / 1000.0;
+    _lastTick = el;
+    final p = _pos, t = _to;
+    if (p == null || t == null) {
+      _runTicker.stop();
+      return;
+    }
+    final k = 1 - math.exp(-dtMs.clamp(0.0, 100.0) / _tauMs);
+    final n = LatLng(p.latitude + (t.latitude - p.latitude) * k, p.longitude + (t.longitude - p.longitude) * k);
+    if (_dM(n, t) < 0.05) {
+      _pos = t;
+      _runTicker.stop();
+    } else {
+      _pos = n;
+    }
+    if (mounted) setState(() {});
   }
 
   void _moveRunner() {
     final next = _cursor();
     if (next == null) {
       _to = null;
+      _pos = null;
+      if (_runTicker.isActive) _runTicker.stop();
       return;
     }
-    final cur = _shown();
-    _from = cur;
     _to = next;
-    if (cur != null && _dM(cur, next) < 600) {
-      _anim.forward(from: 0);
-    } else {
-      _anim.value = 1;
+    final cur = _pos;
+    if (cur == null || _dM(cur, next) >= 600) {
+      _pos = next; // a jump (new workout, tap far away): no slide
+      if (_runTicker.isActive) _runTicker.stop();
+    } else if (!_runTicker.isActive) {
+      _lastTick = Duration.zero;
+      _runTicker.start();
     }
   }
 
@@ -274,7 +290,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       lean: lean,
       color: _ramp[zone.clamp(0, _ramp.length - 1)],
       cadence: s.cad[i].isNaN ? 160 : s.cad[i],
-      moving: _anim.isAnimating,
+      moving: _runTicker.isActive,
       lamp: night,
       female: widget.female,
       bike: widget.bike,
@@ -497,6 +513,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     super.initState();
     _buildAll();
     _to = _cursor();
+    _pos = _to;
   }
 
   @override
