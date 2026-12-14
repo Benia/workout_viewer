@@ -122,29 +122,49 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   late final Ticker _camTicker = createTicker(_camStep);
   LatLng? _camTarget;
 
-  void _glideTo(LatLng p) {
+  double? _camZoom; // zoom the camera glides to (null: keep the zoom it has)
+  Duration _camLast = Duration.zero;
+
+  /// Glide the camera to [p] (and to [zoom], if given) instead of jumping: the map moves
+  /// smoothly even when the target changes several times a second.
+  void _glideTo(LatLng p, {double? zoom}) {
     _camTarget = p;
-    if (!_camTicker.isActive) _camTicker.start();
+    if (zoom != null) _camZoom = zoom;
+    if (!_camTicker.isActive) {
+      _camLast = Duration.zero;
+      _camTicker.start();
+    }
   }
 
-  void _camStep(Duration _) {
+  void _stopGlide() {
+    _camTarget = null;
+    _camZoom = null;
+    if (_camTicker.isActive) _camTicker.stop();
+  }
+
+  void _camStep(Duration el) {
     final tgt = _camTarget;
     if (!mounted || !_ready || tgt == null) {
       _camTicker.stop();
       return;
     }
+    final dtMs = _camLast == Duration.zero ? 16.0 : (el - _camLast).inMicroseconds / 1000.0;
+    _camLast = el;
+    // the same share of the gap every millisecond, whatever the frame rate (~150 ms to settle)
+    final k = 1 - math.exp(-dtMs.clamp(0.0, 100.0) / 55.0);
     final cam = _ctrl.camera;
     final c = cam.center;
+    final zt = _camZoom ?? cam.zoom;
     final dLat = tgt.latitude - c.latitude, dLon = tgt.longitude - c.longitude;
-    // close enough (well under a pixel at this zoom): snap and stop
+    final dZ = zt - cam.zoom;
+    // close enough (well under a pixel, a hair of a zoom level): snap and stop
     final degPerPx = 360 / (256 * math.pow(2, cam.zoom));
-    if (dLat.abs() < degPerPx * 0.3 && dLon.abs() < degPerPx * 0.3) {
-      _ctrl.move(tgt, cam.zoom);
-      _camTicker.stop();
+    if (dLat.abs() < degPerPx * 0.3 && dLon.abs() < degPerPx * 0.3 && dZ.abs() < 0.004) {
+      _ctrl.move(tgt, zt);
+      _stopGlide();
       return;
     }
-    const k = 0.16; // share of the remaining distance per frame
-    _ctrl.move(LatLng(c.latitude + dLat * k, c.longitude + dLon * k), cam.zoom);
+    _ctrl.move(LatLng(c.latitude + dLat * k, c.longitude + dLon * k), cam.zoom + dZ * k);
   }
 
   // runner marker: follows the cursor every frame, closing ~1-e^(-dt/60ms) of the gap
@@ -612,14 +632,16 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       if (seg.length < 2) return;
       final b = LatLngBounds.fromPoints(seg);
       final cam = CameraFit.bounds(bounds: b, padding: _fitPad, maxZoom: 19).fit(_ctrl.camera);
-      if ((cam.zoom - _ctrl.camera.zoom).abs() > 0.12) {
-        if (widget.followRunner) {
-          final c = (widget.showRunner ? _cursor() : null) ?? b.center;
-          _ctrl.move(c, cam.zoom);
-        } else {
-          _fitSegment();
-        }
-      } else if (!widget.followRunner) {
+      final zNow = _camZoom ?? _ctrl.camera.zoom;
+      // a small change of the fitting zoom (the stretch only slides along) keeps the zoom,
+      // so the map does not breathe; the camera glides to the new place either way
+      final z = (cam.zoom - zNow).abs() > 0.12 ? cam.zoom : null;
+      if (widget.followRunner) {
+        final c = (widget.showRunner ? _cursor() : null) ?? b.center;
+        _glideTo(c, zoom: z);
+      } else if (z != null) {
+        _glideTo(cam.center, zoom: z);
+      } else {
         _follow();
       }
     });
@@ -631,6 +653,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   double _zoomAtDown = 0;
 
   void _ptrDown() {
+    _stopGlide();
     if (_pointers == 0) {
       _gesture = false;
       if (_ready) _zoomAtDown = _ctrl.camera.zoom;
@@ -986,7 +1009,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                 _gesture = true;
               }
               if (hasGesture && _camTicker.isActive) {
-                _camTicker.stop();
+                _stopGlide();
                 _camTarget = null;
               }
             },
@@ -1140,11 +1163,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                   'pace' => const Color(0xFF1E88E5),
                   _ => const Color(0xFF8D6E63),
                 }),
-              if (widget.onFollowRunner != null)
-                _btn(widget.followRunner ? Icons.gps_fixed : Icons.gps_not_fixed,
-                    () => widget.onFollowRunner!(!widget.followRunner),
-                    widget.followRunner ? const Color(0xFF1E88E5) : const Color(0xFF9E9E9E)),
-              // scale of the map and of the chart follow each other
+              // scale of the map and of the chart follow each other (under the colour button)
               if (widget.onSyncZoom != null)
                 Tooltip(
                   message: widget.syncZoom

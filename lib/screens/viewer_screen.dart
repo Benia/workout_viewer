@@ -126,7 +126,6 @@ class _ViewerScreenState extends State<ViewerScreen>
   bool _overviewPace = false;
   bool _trail = true;
   bool _bubble = false;
-  bool _followRunner = false;
   bool _syncZoom = true; // setting: map and chart scale follow each other
   bool _byDistance = false; // chart x by distance instead of time
   bool _hideStatus = false; // setting: no phone status bar, the app takes its place
@@ -268,7 +267,6 @@ class _ViewerScreenState extends State<ViewerScreen>
     _overviewPace = await SettingsStore.flag('overview_pace');
     _trail = await SettingsStore.flag('trail');
     _bubble = await SettingsStore.flag('bubble');
-    _followRunner = await SettingsStore.flag('follow_runner');
     _syncZoom = await SettingsStore.flag('sync_zoom');
     _byDistance = await SettingsStore.flag('axis_distance');
     await FolderStore.load();
@@ -1401,12 +1399,8 @@ class _ViewerScreenState extends State<ViewerScreen>
             flipToken: _flipToken,
             start: _data?.startTime,
             playRate: _playing ? _speeds[_speedIdx].toDouble() : 1,
-            followRunner: _followRunner,
-            onFollowRunner: (v) {
-              // free too: the map keeps the cursor in the middle (the runner figure itself is Premium)
-              setState(() => _followRunner = v);
-              SettingsStore.setFlag('follow_runner', v);
-            },
+            // the map always keeps the runner (free: the visible stretch) in the middle
+            followRunner: true,
             onToggleSatellite: () {
               if (!_gate()) return;
               setState(() => _satellite = !_satellite);
