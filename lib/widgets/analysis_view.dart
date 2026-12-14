@@ -451,7 +451,7 @@ abstract class _AnPainter extends CustomPainter {
       text: TextSpan(text: s, style: TextStyle(fontSize: size, color: color ?? pal.muted)),
       textDirection: TextDirection.ltr,
     )..layout();
-    final dx = right ? -tp.width : (centre ? -tp.width / 2 : 0);
+    final double dx = right ? -tp.width : (centre ? -tp.width / 2 : 0.0);
     tp.paint(c, at.translate(dx, -tp.height / 2));
   }
 
