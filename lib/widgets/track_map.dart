@@ -447,7 +447,19 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   }
 
   /// Small flags where laps begin, chequered flag at the finish.
+  List<Marker>? _flagsCache;
+  Object? _flagsSeries;
+  bool? _flagsLaps;
+
   List<Marker> _flags() {
+    final hit = _flagsCache;
+    if (hit != null && identical(_flagsSeries, widget.series) && _flagsLaps == widget.lapFlags) return hit;
+    _flagsSeries = widget.series;
+    _flagsLaps = widget.lapFlags;
+    return _flagsCache = _buildFlags();
+  }
+
+  List<Marker> _buildFlags() {
     final s = widget.series;
     final out = <Marker>[];
     LatLng? at(double t) {
@@ -788,14 +800,27 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     }
   }
 
+  // The same list instance until the stretch changes: the polyline layers can reuse their work
+  // (a new list every frame made the map redraw the whole track 60 times a second).
+  List<LatLng>? _segCache;
+  Object? _segSeries;
+  double _segC0 = double.nan, _segC1 = double.nan;
+
   List<LatLng> _segment() {
     final s = widget.series;
+    final hit = _segCache;
+    if (hit != null && identical(_segSeries, s) && _segC0 == widget.segT0 && _segC1 == widget.segT1) {
+      return hit;
+    }
     final out = <LatLng>[];
     for (var k = 0; k < _all.length; k++) {
       final t = s.t[_idx[k]];
       if (t >= widget.segT0 && t <= widget.segT1) out.add(_all[k]);
     }
-    return out;
+    _segSeries = s;
+    _segC0 = widget.segT0;
+    _segC1 = widget.segT1;
+    return _segCache = out;
   }
 
   void _fitSegment() {
@@ -1006,23 +1031,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                     tileBuilder: dark ? darkModeTileBuilder : null,
                   ),
             if (widget.colorMode == 'none')
-              PolylineLayer(
-                polylines: [
-                  Polyline(
-                    points: _all,
-                    color: sat ? Colors.white.withOpacity(0.7) : const Color(0x991565C0),
-                    strokeWidth: 2.5,
-                  ),
-                  if (seg.length >= 2)
-                    Polyline(
-                      points: seg,
-                      color: const Color(0xFFE53935),
-                      strokeWidth: 5,
-                      borderColor: Colors.white,
-                      borderStrokeWidth: 1.5,
-                    ),
-                ],
-              )
+              PolylineLayer(polylines: _plain(seg, sat))
             else ...[
               // the selected stretch: a thin contour round the coloured track
               // (white at night and on the satellite, grey by day)
@@ -1198,6 +1207,33 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
 
   /// Coloured track, rebuilt only when the workout, mode or zones change
   /// (not on every runner step: that made the chart lag).
+  List<Polyline>? _plainCache;
+  Object? _plainSeg;
+  bool? _plainSat;
+
+  /// Whole track thin and the stretch red: one list instance while nothing changes.
+  List<Polyline> _plain(List<LatLng> seg, bool sat) {
+    final hit = _plainCache;
+    if (hit != null && identical(_plainSeg, seg) && _plainSat == sat) return hit;
+    _plainSeg = seg;
+    _plainSat = sat;
+    return _plainCache = [
+      Polyline(
+        points: _all,
+        color: sat ? Colors.white.withOpacity(0.7) : const Color(0x991565C0),
+        strokeWidth: 2.5,
+      ),
+      if (seg.length >= 2)
+        Polyline(
+          points: seg,
+          color: const Color(0xFFE53935),
+          strokeWidth: 5,
+          borderColor: Colors.white,
+          borderStrokeWidth: 1.5,
+        ),
+    ];
+  }
+
   List<Polyline> _colored() {
     final key = Object.hash(widget.series, widget.colorMode, widget.zones.uppers.join(','));
     if (key == _coloredKey && _coloredCache != null) return _coloredCache!;

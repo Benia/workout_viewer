@@ -6,6 +6,7 @@ import 'dart:isolate';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -66,7 +67,8 @@ class ViewerScreen extends StatefulWidget {
   State<ViewerScreen> createState() => _ViewerScreenState();
 }
 
-class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver {
+class _ViewerScreenState extends State<ViewerScreen>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   DateTime _lastUpdateCheck = DateTime.now();
 
   /// Runkee Lab: look for a newer version also when coming back to the app
@@ -162,7 +164,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   void dispose() {
     Premium.pro.removeListener(_onPro);
     WidgetsBinding.instance.removeObserver(this);
-    _playTimer?.cancel();
+    _playTicker.dispose();
     _shakeSub?.cancel();
     _viewport.dispose();
     super.dispose();
@@ -175,16 +177,16 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   int _flipToken = 0;
   bool _lapFlags = false; // lap flags on the map and the chart (off at start)
   int _speedIdx = 1; // ×3
-  Timer? _playTimer;
+  // one step per screen frame (a 16 ms timer beat against the display and made the steps uneven)
+  late final Ticker _playTicker = createTicker((_) => _playStep());
   double _playT = 0;
   DateTime _playLast = DateTime.now();
 
-  bool get _playing => _playTimer != null;
+  bool get _playing => _playTicker.isActive;
 
   void _stopPlay() {
-    if (_playTimer == null) return;
-    _playTimer!.cancel();
-    _playTimer = null;
+    if (!_playTicker.isActive) return;
+    _playTicker.stop();
     _shakeSub?.cancel();
     _shakeSub = null;
     if (mounted) setState(() {});
@@ -212,7 +214,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     _playT = _cursorT ?? s.tMin;
     if (_playT >= s.tMax - 1) _playT = s.tMin;
     _playLast = DateTime.now();
-    _playTimer = Timer.periodic(const Duration(milliseconds: 16), (_) => _playStep());
+    _playTicker.start();
     // shake the phone while playing: the runner does a somersault
     _shakeSub = _shake.receiveBroadcastStream().listen((_) {
       if (mounted) setState(() => _flipToken++);
