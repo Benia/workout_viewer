@@ -318,6 +318,8 @@ class _LapsTableState extends State<LapsTable> {
                       '• ${tr('Удержание пальца на круге и переход по «Показать» — его отображение на графике с инструментами выделения.', 'Hold a lap and press "Show" — it is shown on the chart with the selection tools.')}',
                       '• ${tr('Удержание пальца на круге и его протягивание вверх или вниз — смотри предыдущий пункт.', 'Hold a lap and drag up or down — see the previous point.')}',
                       '• ${tr('Повторное удержание отменяет выделение.', 'Holding again cancels the selection.')}',
+                      '• ${tr('Выделенный номер круга — помечает круг как рабочий или нерабочий. Нерабочие круги (разминка, ходьба домой) не учитываются в сводке, рабочем времени, дрейфе, зонах и «Анализе». В таблице они бледные. Пометка сохраняется для этой тренировки (Premium).', 'Highlighted lap number — marks the lap as working or non-working. Non-working laps (warm-up, the walk home) are left out of the summary, working time, drift, zones and the Analysis. They are faded in the table. The mark is kept for this workout (Premium).')}',
+                      '• ${tr('Удержание — временно выделяет круги, чтобы посмотреть их на графике и карте и увидеть их суммарные цифры. На расчёты не влияет и не сохраняется', 'Holding — picks laps for a while, to see them on the chart and map and get their totals. It does not change any figures and is not kept')}',
                     ].join('\n'),
                     style: TextStyle(fontSize: 11.5, color: pal.muted),
                   ),
