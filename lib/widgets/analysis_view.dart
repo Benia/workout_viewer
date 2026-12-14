@@ -133,13 +133,15 @@ class _AnalysisViewState extends State<AnalysisView> {
         m.forEach((k, v) => _cache[k] = AnItem.fromJson(Map<String, dynamic>.from(v as Map)));
       }
     } catch (_) {}
-    _sport = pr.getString(_kSport) ?? 'run';
+    _sport = pr.getString(_kSport) ?? 'all';
     final saved = pr.getStringList(_kSel);
     for (final k in pr.getKeys().where((k) => k.startsWith('excl_'))) {
       try {
         _excl[k.substring(5)] = [for (final v in pr.getStringList(k) ?? const <String>[]) int.tryParse(v) ?? -1];
       } catch (_) {}
     }
+    // a kind saved earlier that the folder no longer has: all
+    if (_sport != 'all' && !_files.any((f) => _catOf(f) == _sport)) _sport = 'all';
     if (saved != null) {
       _sel = saved.toSet();
     } else {
@@ -196,18 +198,32 @@ class _AnalysisViewState extends State<AnalysisView> {
     }));
   }
 
-  /// Works out the chosen workouts that have no figures yet, one by one.
+  bool _todo(FolderFile f) => !_cache.containsKey(_key(f)) && !_failed.contains(_key(f));
+
+  /// Works out the chosen workouts that have no figures yet, one by one; then,
+  /// quietly, the rest of the folder, so that the kind filter knows every file
+  /// (names from other apps do not tell the sport). Done once: kept in a cache.
   Future<void> _work() async {
     if (_busy != null) return;
+    var n = 0;
     while (mounted) {
       FolderFile? next;
       for (final f in _shown) {
-        if (_sel.contains(f.uri) && !_cache.containsKey(_key(f)) && !_failed.contains(_key(f))) {
+        if (_sel.contains(f.uri) && _todo(f)) {
           next = f;
           break;
         }
       }
+      if (next == null) {
+        for (final f in _files) {
+          if (_todo(f)) {
+            next = f;
+            break;
+          }
+        }
+      }
       if (next == null) break;
+      if (++n % 10 == 0) _save();
       final f = next;
       setState(() => _busy = f.uri);
       String? path;
@@ -291,7 +307,8 @@ class _AnalysisViewState extends State<AnalysisView> {
         .compareTo(b.$2.start ?? FolderStore.whenOf(b.$1).millisecondsSinceEpoch));
     final present = {for (final f in _files) _catOf(f)};
     final cats = ['all', ..._cats.where(present.contains)];
-    final waiting = shown.where((f) => _sel.contains(f.uri) && !_cache.containsKey(_key(f)) && !_failed.contains(_key(f))).length;
+    final waiting = shown.where((f) => _sel.contains(f.uri) && _todo(f)).length;
+    final unknown = _files.where(_todo).length;
     final allOn = shown.isNotEmpty && shown.every((f) => _sel.contains(f.uri));
     final ts = TextStyle(fontSize: 12.5, color: pal.text);
 
@@ -312,6 +329,16 @@ class _AnalysisViewState extends State<AnalysisView> {
                 ),
               ),
           ]),
+        ),
+      ),
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
+          child: Text(
+            '${tr('Тренировок в папке', 'Workouts in the folder')} ${FolderStore.name ?? ''}: ${_files.length}'
+            '${waiting == 0 && unknown > 0 ? ' · ${tr('разбираю', 'reading')} ${_files.length - unknown}/${_files.length}' : ''}',
+            style: TextStyle(fontSize: 11.5, color: pal.muted),
+          ),
         ),
       ),
       if (waiting > 0)
