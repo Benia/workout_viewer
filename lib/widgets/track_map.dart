@@ -48,6 +48,11 @@ class TrackMap extends StatefulWidget {
   /// Map keeps the runner in the middle.
   final bool followRunner;
 
+  /// Chart and map scale follow each other: a chart zoom fits the visible stretch into the map,
+  /// a map zoom reports the part of the route on screen through [onMapRange].
+  final bool syncZoom;
+  final void Function(double t0, double t1)? onMapRange;
+
   /// Runner figure, bubble and playback marker (a Premium feature in the Play build).
   final bool showRunner;
 
@@ -94,6 +99,8 @@ class TrackMap extends StatefulWidget {
     this.trail = true,
     this.bubble = false,
     this.followRunner = false,
+    this.syncZoom = false,
+    this.onMapRange,
     this.showRunner = true,
     this.female = false,
     this.bike = false,
@@ -542,7 +549,15 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         !widget.followRunner &&
         !_selecting &&
         (old.segT0 != widget.segT0 || old.segT1 != widget.segT1)) {
-      _scheduleFollow();
+      if (DateTime.now().isBefore(_suppressFitUntil)) {
+        // the chart moved because the map asked it to: leave the map as the user set it
+      } else if (widget.syncZoom &&
+          ((widget.segT1 - widget.segT0) - (old.segT1 - old.segT0)).abs() >
+              0.015 * math.max(1.0, old.segT1 - old.segT0)) {
+        _scheduleFit(); // the chart was zoomed: the visible stretch fills the map
+      } else {
+        _scheduleFollow();
+      }
     }
   }
 
@@ -564,6 +579,87 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       }
       if (p != null) _glideTo(p);
     });
+  }
+
+  DateTime _suppressFitUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _fitQueued = false;
+
+  void _scheduleFit() {
+    if (_fitQueued) return;
+    _fitQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _fitQueued = false;
+      if (mounted) _fitSegment();
+    });
+  }
+
+  // map -> chart: after the user has zoomed the map, the chart shows the part of the route on screen
+  int _pointers = 0;
+  bool _gesture = false;
+  double _zoomAtDown = 0;
+
+  void _ptrDown() {
+    if (_pointers == 0) {
+      _gesture = false;
+      if (_ready) _zoomAtDown = _ctrl.camera.zoom;
+    }
+    _pointers++;
+  }
+
+  void _ptrUp() {
+    _pointers = math.max(0, _pointers - 1);
+    if (_pointers > 0 || !_ready || !_gesture) return;
+    if (!widget.syncZoom || widget.onMapRange == null || _selecting) return;
+    if ((_ctrl.camera.zoom - _zoomAtDown).abs() < 0.05) return;
+    // let the pinch / fling settle first
+    Future.delayed(const Duration(milliseconds: 300), () {
+      if (mounted && _pointers == 0) _emitMapRange();
+    });
+  }
+
+  /// The stretch of the route inside the map view (the pass that holds the cursor, else the one
+  /// nearest to the chart window); short excursions out of view are bridged.
+  void _emitMapRange() {
+    final cb = widget.onMapRange;
+    if (cb == null || !_ready || _all.length < 2) return;
+    final vis = _ctrl.camera.visibleBounds;
+    final s = widget.series;
+    final runs = <(double, double)>[];
+    int? start;
+    var last = -1;
+    for (var k = 0; k < _all.length; k++) {
+      if (vis.contains(_all[k])) {
+        start ??= k;
+        last = k;
+      } else if (start != null && k - last > 15) {
+        runs.add((s.t[_idx[start]], s.t[_idx[last]]));
+        start = null;
+      }
+    }
+    if (start != null) runs.add((s.t[_idx[start]], s.t[_idx[last]]));
+    runs.removeWhere((r) => r.$2 - r.$1 < 20);
+    if (runs.isEmpty) return;
+    final ct = widget.cursorT;
+    (double, double)? pick;
+    if (ct != null) {
+      for (final r in runs) {
+        if (ct >= r.$1 && ct <= r.$2) pick = r;
+      }
+    }
+    if (pick == null) {
+      final mid = (widget.segT0 + widget.segT1) / 2;
+      var best = double.infinity;
+      for (final r in runs) {
+        final d = mid < r.$1 ? r.$1 - mid : (mid > r.$2 ? mid - r.$2 : 0.0);
+        if (d < best) {
+          best = d;
+          pick = r;
+        }
+      }
+    }
+    if (pick == null) return;
+    _suppressFitUntil = DateTime.now().add(const Duration(milliseconds: 1500));
+    cb(pick.$1, pick.$2);
   }
 
   void _scheduleFollow() {
@@ -793,9 +889,16 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     return Stack(
       children: [
         Listener(
+          onPointerDown: (_) => _ptrDown(),
           onPointerMove: _onPointerMove,
-          onPointerUp: (_) => _onPointerUp(),
-          onPointerCancel: (_) => _onPointerUp(),
+          onPointerUp: (_) {
+            _ptrUp();
+            _onPointerUp();
+          },
+          onPointerCancel: (_) {
+            _ptrUp();
+            _onPointerUp();
+          },
           child: FlutterMap(
           mapController: _ctrl,
           options: MapOptions(
@@ -821,7 +924,10 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
             onTap: (_, ll) => _pick(ll),
             // the user moves the map: stop gliding
             onPositionChanged: (_, hasGesture) {
-              if (hasGesture) _userMoved = true;
+              if (hasGesture) {
+                _userMoved = true;
+                _gesture = true;
+              }
               if (hasGesture && _camTicker.isActive) {
                 _camTicker.stop();
                 _camTarget = null;

@@ -123,6 +123,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
   bool _trail = true;
   bool _bubble = false;
   bool _followRunner = false;
+  bool _syncZoom = true; // setting: map and chart scale follow each other
   bool _byDistance = false; // chart x by distance instead of time
   bool _hideStatus = false; // setting: no phone status bar, the app takes its place
   bool _slide = false; // selection slides with the chart
@@ -255,6 +256,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     _trail = await SettingsStore.flag('trail');
     _bubble = await SettingsStore.flag('bubble');
     _followRunner = await SettingsStore.flag('follow_runner');
+    _syncZoom = await SettingsStore.flag('sync_zoom');
     _byDistance = await SettingsStore.flag('axis_distance');
     await FolderStore.load();
     if (!mounted) return;
@@ -479,6 +481,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
     final eff = await SettingsStore.loadEff();
     final trail = await SettingsStore.flag('trail');
     final bubble = await SettingsStore.flag('bubble');
+    final syncZoom = await SettingsStore.flag('sync_zoom');
     _applySystemUi();
     if (!mounted) return;
     setState(() {
@@ -486,6 +489,7 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
       _showEff = eff;
       _trail = trail;
       _bubble = bubble;
+      _syncZoom = syncZoom;
     });
     _loadFolder();
     // smoothing only changes how lines are drawn
@@ -1361,6 +1365,8 @@ class _ViewerScreenState extends State<ViewerScreen> with WidgetsBindingObserver
             onSelect: (r) => _onSelect(r, refit: false),
             onSelectEnd: _onMapSelectEnd,
             follow: true,
+            syncZoom: _syncZoom,
+            onMapRange: (a, b) => _chartKey.currentState?.showRange(a, b),
             dark: pal.dark,
             colorMode: _trackColor,
             zones: _zonesNow,

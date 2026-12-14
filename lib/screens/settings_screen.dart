@@ -30,6 +30,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _eff = false;
   bool _bubble = false;
   bool _hideStatus = false;
+  bool _syncZoom = true;
   String? _backupMsg;
   String? _updateMsg;
   bool _checking = false;
@@ -60,12 +61,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final e = await SettingsStore.loadEff();
       final bu = await SettingsStore.flag('bubble');
       final hs = await SettingsStore.flag('hide_status');
+      final sz = await SettingsStore.flag('sync_zoom');
       if (mounted) {
         setState(() {
           _smoothing = sm;
           _eff = e;
           _bubble = bu;
           _hideStatus = hs;
+          _syncZoom = sz;
         });
       }
     }();
@@ -233,6 +236,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             SystemChrome.setEnabledSystemUIMode(v ? SystemUiMode.manual : SystemUiMode.edgeToEdge,
                 overlays: v ? [SystemUiOverlay.bottom] : SystemUiOverlay.values);
           }),
+          _switch(Icons.sync_alt, tr('Масштаб карты и графика связаны', 'Map and chart scale linked'), _syncZoom, (v) {
+            setState(() => _syncZoom = v);
+            SettingsStore.setFlag('sync_zoom', v);
+          }),
+          _note(tr('Меняешь масштаб графика, карта вписывает видимый участок. Меняешь масштаб карты, график показывает видимую на ней часть пути.',
+              'Zoom the chart and the map fits the visible stretch. Zoom the map and the chart shows the part of the route visible on it.')),
           _switch(Icons.chat_bubble_outline, tr('Темп и пульс рядом с бегуном', 'Pace and HR next to the runner'),
               _bubble, (v) {
             setState(() => _bubble = v);

@@ -127,6 +127,7 @@ class SettingsStore {
     'bubble': false,
     'follow_runner': true,
     'rename_files': true,
+    'sync_zoom': true, // chart and map scale follow each other
     'hide_status': false, // saved files get "date time type km · title" names
   };
   static Future<bool> flag(String k) async =>
