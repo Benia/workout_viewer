@@ -838,7 +838,6 @@ class _ChartPainter extends CustomPainter {
     _grid(canvas);
     _elevation(canvas);
     _pauses(canvas);
-    _selection(canvas);
     _laps(canvas);
     _hrMaxLine(canvas);
     if (showEff) _effLine(canvas);
@@ -849,6 +848,7 @@ class _ChartPainter extends CustomPainter {
     _line(canvas, series.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), hrColor, 2.2,
         keep: series.hrExt.map((e) => e.abs() - 1).toSet(),
         gapColor: pal.hrGap);
+    _selection(canvas);
     _excludedLaps(canvas);
     _valueLabels(canvas);
     _cursor(canvas);
@@ -972,11 +972,14 @@ class _ChartPainter extends CustomPainter {
   }
 
 
+  /// The selected stretch stays clear; everything around it fades towards the background.
   void _selection(Canvas c) {
     final sel = selection;
     if (sel == null || sel.t1 < t0 || sel.t0 > t1) return;
     final r = Rect.fromLTRB(xT(sel.t0), plot.top, xT(sel.t1), plot.bottom);
-    c.drawRect(r, Paint()..color = pal.selection);
+    final veil = Paint()..color = pal.bg.withOpacity(0.62);
+    if (r.left > plot.left) c.drawRect(Rect.fromLTRB(plot.left, plot.top, math.min(r.left, plot.right), plot.bottom), veil);
+    if (r.right < plot.right) c.drawRect(Rect.fromLTRB(math.max(r.right, plot.left), plot.top, plot.right, plot.bottom), veil);
     final edge = Paint()
       ..color = pal.pace
       ..strokeWidth = 2;
