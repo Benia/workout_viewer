@@ -1496,9 +1496,8 @@ class _ChartPainter extends CustomPainter {
       if (x - lastTx < 40) continue;
       if (x < _L.axisBtn + 14) continue; // under the axis buttons
       lastTx = x;
-      final major = t % 60 == 0;
       _text(c, _fmtHms(t), Offset(x, plot.bottom + 9),
-          major ? pal.timeAxis : pal.timeAxis.withOpacity(0.7), 10,
+          pal.timeAxis, 10,
           center: true, bold: true);
     }
 
@@ -1523,7 +1522,7 @@ class _ChartPainter extends CustomPainter {
       final whole = (km - km.round()).abs() < 1e-6;
       _text(c,
           Lang.num(km.toStringAsFixed(ds < 0.1 ? 2 : (whole ? 0 : 1))),
-          Offset(x, plot.bottom + 31), whole ? pal.distAxis : pal.distAxis.withOpacity(0.7), 10,
+          Offset(x, plot.bottom + 31), pal.distAxis, 10,
           center: true, bold: true);
     }
   }
