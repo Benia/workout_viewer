@@ -483,7 +483,6 @@ class _ViewerScreenState extends State<ViewerScreen>
     final eff = await SettingsStore.loadEff();
     final trail = await SettingsStore.flag('trail');
     final bubble = await SettingsStore.flag('bubble');
-    final syncZoom = await SettingsStore.flag('sync_zoom');
     _applySystemUi();
     if (!mounted) return;
     setState(() {
@@ -491,7 +490,6 @@ class _ViewerScreenState extends State<ViewerScreen>
       _showEff = eff;
       _trail = trail;
       _bubble = bubble;
-      _syncZoom = syncZoom;
     });
     _loadFolder();
     // smoothing only changes how lines are drawn
@@ -1368,6 +1366,10 @@ class _ViewerScreenState extends State<ViewerScreen>
             onSelectEnd: _onMapSelectEnd,
             follow: true,
             syncZoom: _syncZoom,
+            onSyncZoom: (v) {
+              setState(() => _syncZoom = v);
+              SettingsStore.setFlag('sync_zoom', v);
+            },
             onMapRange: (a, b) => _chartKey.currentState?.showRange(a, b),
             dark: pal.dark,
             colorMode: _trackColor,

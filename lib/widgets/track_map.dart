@@ -62,6 +62,7 @@ class TrackMap extends StatefulWidget {
   /// A ride: the figure is a cyclist.
   final bool bike;
   final ValueChanged<bool>? onFollowRunner;
+  final ValueChanged<bool>? onSyncZoom;
 
   /// Lap flags on the map (off by default; toggled from the data line).
   final bool lapFlags;
@@ -105,6 +106,7 @@ class TrackMap extends StatefulWidget {
     this.female = false,
     this.bike = false,
     this.onFollowRunner,
+    this.onSyncZoom,
     this.lapFlags = false,
     this.flipToken = 0,
     this.start,
@@ -1130,6 +1132,17 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                 _btn(widget.followRunner ? Icons.gps_fixed : Icons.gps_not_fixed,
                     () => widget.onFollowRunner!(!widget.followRunner),
                     widget.followRunner ? const Color(0xFF1E88E5) : const Color(0xFF9E9E9E)),
+              // scale of the map and of the chart follow each other
+              if (widget.onSyncZoom != null)
+                Tooltip(
+                  message: widget.syncZoom
+                      ? tr('Масштаб карты и графика связан', 'Map and chart scale linked')
+                      : tr('Масштаб карты и графика не связан', 'Map and chart scale not linked'),
+                  triggerMode: TooltipTriggerMode.longPress,
+                  child: _btn(widget.syncZoom ? Icons.link : Icons.link_off,
+                      () => widget.onSyncZoom!(!widget.syncZoom),
+                      widget.syncZoom ? const Color(0xFF8E24AA) : const Color(0xFF9E9E9E)),
+                ),
             ],
           ),
         ),
