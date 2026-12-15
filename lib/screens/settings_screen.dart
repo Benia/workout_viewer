@@ -12,7 +12,7 @@ import '../services/folder_store.dart';
 import '../services/settings_store.dart';
 import '../services/updater.dart';
 import '../version.dart';
-import '../widgets/summary_view.dart' show SummaryCard;
+import '../widgets/summary_view.dart' show SummaryCard, blockListPad;
 import '../widgets/update_ui.dart';
 import 'zones_screen.dart';
 import 'paywall_screen.dart';
@@ -242,28 +242,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: Text(tr('Настройки', 'Settings'),
             style: TextStyle(color: pal.barText, fontWeight: FontWeight.w800)),
       ),
-      body: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 12), children: [
+      body: ListView(padding: blockListPad(12, 12), children: [
         SummaryCard(pal: pal, icon: Icons.palette_outlined, title: tr('Внешний вид', 'Appearance'), children: [
           _row(Icons.translate, tr('Язык', 'Language'), value: Lang.names[Lang.code.value], onTap: () async {
             final c = await _choose(Lang.names, Lang.code.value);
             if (c != null) await SettingsStore.setLang(c);
             if (mounted) setState(() {});
           }),
-          _row(Icons.color_lens_outlined, tr('Тема оформления', 'Colour theme'),
-              value: tr(Palette.styles[Palette.style].ru, Palette.styles[Palette.style].en)),
+          _switch(Icons.crop_square, tr('Блоки в тонкой рамке', 'Outlined blocks'), SettingsStore.apple.value, (v) {
+            setState(() => SettingsStore.apple.value = v);
+            SettingsStore.setFlag('apple_style', v);
+          }),
+          _row(Icons.color_lens_outlined, tr('Тема оформления', 'Colour theme')),
           Padding(
             padding: const EdgeInsets.fromLTRB(28, 0, 0, 8),
-            child: Wrap(spacing: 6, runSpacing: 6, children: [
+            child: Wrap(spacing: 10, runSpacing: 10, children: [
               for (var k = 0; k < Palette.styles.length; k++)
-                ChoiceChip(
-                  avatar: CircleAvatar(backgroundColor: Palette.styles[k].seed, radius: 8),
-                  label: Text(tr(Palette.styles[k].ru, Palette.styles[k].en)),
-                  selected: Palette.style == k,
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (_) async {
-                    await SettingsStore.setStyle(k);
-                    if (mounted) setState(() {});
-                  },
+                Tooltip(
+                  message: tr(Palette.styles[k].ru, Palette.styles[k].en),
+                  child: InkResponse(
+                    radius: 24,
+                    onTap: () async {
+                      await SettingsStore.setStyle(k);
+                      if (mounted) setState(() {});
+                    },
+                    child: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: Palette.styles[k].seed,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                            color: Palette.style == k ? pal.title : pal.muted.withOpacity(0.35),
+                            width: Palette.style == k ? 3 : 1),
+                      ),
+                      child: Palette.style == k ? const Icon(Icons.check, size: 18, color: Colors.white) : null,
+                    ),
+                  ),
                 ),
             ]),
           ),

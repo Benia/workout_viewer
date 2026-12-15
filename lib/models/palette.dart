@@ -43,6 +43,9 @@ class Palette {
   /// the chart's background, so every panel stands apart.
   Color get gap => _gap ?? (dark ? const Color(0xFF0D0D0D) : const Color(0xFFD3D1CD));
 
+  /// 1 px outline of every block of the main screen («Apple style»).
+  Color get outline => dark ? const Color(0x47FFFFFF) : const Color(0xFF8D939B);
+
   /// The three panels round the chart: data line, time / km scales, tools.
   /// The colour theme tints them; classic: plain surface (white by day).
   Color get panel => _panel ?? surface;

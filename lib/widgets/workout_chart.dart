@@ -9,6 +9,7 @@ import '../l10n.dart';
 import '../models/hr_zones.dart';
 import '../models/palette.dart';
 import '../services/series_processor.dart';
+import '../services/settings_store.dart';
 
 typedef TimeCallback = void Function(double elapsedSec);
 
@@ -29,6 +30,24 @@ class ViewRange {
 /// Chart layout constants.
 /// Height of the band under the chart: a 2 px gap, then the 30 high axis button / two rows.
 const double chartBottomBand = 32;
+
+/// «Outlined blocks»: a thin outline with 4 px corners round a band of the chart; the
+/// slivers outside the rounded corners are filled with the gap colour.
+void paintBandOutline(Canvas c, Rect r, Color line, Color gap) {
+  final rr = RRect.fromRectAndRadius(r.deflate(0.5), const Radius.circular(4));
+  c.drawPath(
+      Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRect(r)
+        ..addRRect(rr),
+      Paint()..color = gap);
+  c.drawRRect(
+      rr,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = line);
+}
 
 class _L {
   static const gap = 3.0; // same gap outside and inside the scale labels
@@ -554,6 +573,7 @@ class WorkoutChartState extends State<WorkoutChart>
               child: CustomPaint(
                 size: Size.infinite,
                 painter: _ChartPainter(
+                  outlined: SettingsStore.apple.value,
                   plotTop: _Overview.padFor(land),
                   series: s,
                   zones: widget.zones,
@@ -702,7 +722,8 @@ class _Overview extends StatelessWidget {
         onHorizontalDragUpdate: (d) => onSeek(tAt(d.localPosition.dx)),
         child: CustomPaint(
           size: Size(box.maxWidth, _Overview.heightFor(land)),
-          painter: _OverviewPainter(series, t0, t1, cursorT, pal, left, right, pace, laps, _Overview.padFor(land)),
+          painter: _OverviewPainter(series, t0, t1, cursorT, pal, left, right, pace, laps, _Overview.padFor(land),
+              outlined: SettingsStore.apple.value),
         ),
       );
     });
@@ -719,7 +740,9 @@ class _OverviewPainter extends CustomPainter {
   final bool laps;
   final double pad;
   _OverviewPainter(
-      this.s, this.t0, this.t1, this.cursorT, this.pal, this.left, this.right, this.pace, this.laps, this.pad);
+      this.s, this.t0, this.t1, this.cursorT, this.pal, this.left, this.right, this.pace, this.laps, this.pad,
+      {this.outlined = false});
+  final bool outlined;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -797,11 +820,12 @@ class _OverviewPainter extends CustomPainter {
       canvas.drawLine(Offset(cx, r.top), Offset(cx, r.bottom),
           Paint()..color = pal.cursor..strokeWidth = 1.5);
     }
+    if (outlined) paintBandOutline(canvas, Rect.fromLTRB(0, pad, size.width, size.height), pal.outline, pal.gap);
   }
 
   @override
   bool shouldRepaint(covariant _OverviewPainter o) =>
-      o.t0 != t0 || o.t1 != t1 || o.cursorT != cursorT || o.s != s || o.pal != pal || o.left != left || o.right != right || o.pace != pace || o.laps != laps || o.pad != pad;
+      o.t0 != t0 || o.t1 != t1 || o.cursorT != cursorT || o.s != s || o.pal != pal || o.left != left || o.right != right || o.pace != pace || o.laps != laps || o.pad != pad || o.outlined != outlined;
 }
 
 // ---------------------------------------------------------------------------
@@ -825,8 +849,10 @@ class _ChartPainter extends CustomPainter {
   final int curve;
   final bool lapFlags;
   final double plotTop;
+  final bool outlined;
 
   _ChartPainter({
+    this.outlined = false,
     required this.plotTop,
     required this.series,
     required this.zones,
@@ -909,6 +935,10 @@ class _ChartPainter extends CustomPainter {
     canvas.restore();
 
     _axes(canvas, size);
+    if (outlined) {
+      paintBandOutline(canvas, Rect.fromLTRB(0, plotTop, size.width, plot.bottom), pal.outline, pal.gap);
+      paintBandOutline(canvas, Rect.fromLTRB(0, plot.bottom + 2, size.width, size.height), pal.outline, pal.gap);
+    }
   }
 
   /// Squeezed pauses: hatched band with the real pause length.
@@ -1704,6 +1734,7 @@ class _ChartPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ChartPainter old) =>
       old.plotTop != plotTop ||
+      old.outlined != outlined ||
       old.series != series ||
       old.d0 != d0 ||
       old.pps != pps ||

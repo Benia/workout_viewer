@@ -18,6 +18,12 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.appupdate.AppUpdateOptions
+import com.google.android.play.core.install.InstallStateUpdatedListener
+import com.google.android.play.core.install.model.AppUpdateType
+import com.google.android.play.core.install.model.InstallStatus
+import com.google.android.play.core.install.model.UpdateAvailability
 import com.google.android.play.core.integrity.IntegrityManagerFactory
 import com.google.android.play.core.integrity.IntegrityTokenRequest
 import io.flutter.embedding.android.FlutterActivity
@@ -258,6 +264,41 @@ class MainActivity : FlutterActivity() {
                     result.success(response.token())
                 }.addOnFailureListener { e ->
                     result.error("integrity", e.message, null)
+                }
+            }
+
+        // Google Play: is a newer version waiting in the store? (Play copy only; for
+        // sideloaded copies the check just fails and Dart ignores it)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/playupdate")
+            .setMethodCallHandler { call, result ->
+                val mgr = AppUpdateManagerFactory.create(this)
+                when (call.method) {
+                    "check" -> mgr.appUpdateInfo.addOnSuccessListener { info ->
+                        val ok = info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE
+                        result.success(if (ok) info.availableVersionCode() else 0)
+                    }.addOnFailureListener { result.success(0) }
+                    "start" -> mgr.appUpdateInfo.addOnSuccessListener { info ->
+                        try {
+                            val imm = info.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE)
+                            val type = if (imm) AppUpdateType.IMMEDIATE else AppUpdateType.FLEXIBLE
+                            if (!imm) {
+                                val l = object : InstallStateUpdatedListener {
+                                    override fun onStateUpdate(state: com.google.android.play.core.install.InstallState) {
+                                        if (state.installStatus() == InstallStatus.DOWNLOADED) {
+                                            mgr.completeUpdate()
+                                            mgr.unregisterListener(this)
+                                        }
+                                    }
+                                }
+                                mgr.registerListener(l)
+                            }
+                            mgr.startUpdateFlowForResult(info, this, AppUpdateOptions.newBuilder(type).build(), 7411)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.success(false)
+                        }
+                    }.addOnFailureListener { result.success(false) }
+                    else -> result.notImplemented()
                 }
             }
 

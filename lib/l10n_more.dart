@@ -378,6 +378,11 @@ const trEs = <String, String>{
   'Here age counts smoothly: the thresholds between neighbouring bands are recalculated for your exact age. For a man with a VO₂max of 40 the table gives the same rating (64) at 50 and at 59; here it is 57 at 50 and 72 at 59.': 'Aquí la edad cuenta de forma gradual: los umbrales entre franjas vecinas se recalculan para tu edad exacta. Para un hombre con VO₂max 40, la tabla da la misma valoración (64) a los 50 y a los 59; aquí es 57 a los 50 y 72 a los 59.',
   'The score of 0–100 shows the place among peers: 50 is about the middle, 80 is better than most, 95 and above is the top. It is a guide, not a medical figure. The VO₂max figure of a watch is approximate too.': 'La puntuación de 0 a 100 muestra el lugar entre personas de tu edad: 50 es más o menos la mitad, 80 es mejor que la mayoría y 95 o más es la cima. Es una orientación, no un dato médico. La cifra de VO₂max de un reloj también es aproximada.',
   'Garmin and Cooper Institute are names of their owners; the app is not affiliated with them.': 'Garmin y Cooper Institute son nombres de sus propietarios; la app no está afiliada a ellos.',
+  'A new version of Runkee': 'Nueva versión de Runkee',
+  'An update is available in Google Play. Install it now?': 'Hay una actualización en Google Play. ¿Instalarla ahora?',
+  'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Límite inferior de cada categoría: un VO₂max de este valor o más. El número bajo el nombre es el percentil: el porcentaje de personas de tu edad al que superas.',
+  'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Fuente de las tablas: The Cooper Institute® (www.CooperInstitute.org), tal como las publica Garmin. © The Cooper Institute. Todos los derechos pertenecen a su titular.',
+  'Outlined blocks': 'Bloques con borde fino',
 };
 
 const trFr = <String, String>{
@@ -758,6 +763,11 @@ const trFr = <String, String>{
   'Here age counts smoothly: the thresholds between neighbouring bands are recalculated for your exact age. For a man with a VO₂max of 40 the table gives the same rating (64) at 50 and at 59; here it is 57 at 50 and 72 at 59.': 'Ici l\'âge compte de façon continue : les seuils entre tranches voisines sont recalculés pour ton âge exact. Pour un homme avec une VO₂max de 40, le tableau donne la même note (64) à 50 et à 59 ans ; ici c\'est 57 à 50 ans et 72 à 59 ans.',
   'The score of 0–100 shows the place among peers: 50 is about the middle, 80 is better than most, 95 and above is the top. It is a guide, not a medical figure. The VO₂max figure of a watch is approximate too.': 'Le score de 0 à 100 indique la place parmi les personnes du même âge : 50 est à peu près le milieu, 80 est mieux que la plupart, 95 et plus est le sommet. C\'est un repère, pas une donnée médicale. La valeur de VO₂max d\'une montre est elle aussi approximative.',
   'Garmin and Cooper Institute are names of their owners; the app is not affiliated with them.': 'Garmin et Cooper Institute sont des noms de leurs propriétaires ; l\'appli n\'y est pas affiliée.',
+  'A new version of Runkee': 'Nouvelle version de Runkee',
+  'An update is available in Google Play. Install it now?': 'Une mise à jour est disponible dans Google Play. L\'installer maintenant ?',
+  'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Limite basse de chaque catégorie : une VO₂max à partir de cette valeur. Le nombre sous le nom est le percentile : la part des personnes de ton âge que tu devances, en %.',
+  'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Source des tableaux : The Cooper Institute® (www.CooperInstitute.org), tels que publiés par Garmin. © The Cooper Institute. Tous droits réservés à son titulaire.',
+  'Outlined blocks': 'Blocs avec contour fin',
 };
 
 const trIt = <String, String>{
@@ -1138,6 +1148,11 @@ const trIt = <String, String>{
   'Here age counts smoothly: the thresholds between neighbouring bands are recalculated for your exact age. For a man with a VO₂max of 40 the table gives the same rating (64) at 50 and at 59; here it is 57 at 50 and 72 at 59.': 'Qui l\'età conta in modo graduale: le soglie tra fasce vicine sono ricalcolate per la tua età esatta. Per un uomo con VO₂max 40 la tabella dà la stessa valutazione (64) a 50 e a 59 anni; qui è 57 a 50 e 72 a 59.',
   'The score of 0–100 shows the place among peers: 50 is about the middle, 80 is better than most, 95 and above is the top. It is a guide, not a medical figure. The VO₂max figure of a watch is approximate too.': 'Il punteggio da 0 a 100 mostra la posizione tra i coetanei: 50 è circa la metà, 80 è meglio della maggior parte, 95 e oltre è il vertice. È un riferimento, non un dato medico. Anche il valore di VO₂max di un orologio è approssimativo.',
   'Garmin and Cooper Institute are names of their owners; the app is not affiliated with them.': 'Garmin e Cooper Institute sono nomi dei rispettivi proprietari; l\'app non è affiliata a loro.',
+  'A new version of Runkee': 'Nuova versione di Runkee',
+  'An update is available in Google Play. Install it now?': 'Un aggiornamento è disponibile su Google Play. Installarlo ora?',
+  'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Limite inferiore di ogni categoria: un VO₂max da questo valore in su. Il numero sotto il nome è il percentile: la quota di coetanei che superi, in %.',
+  'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Fonte delle tabelle: The Cooper Institute® (www.CooperInstitute.org), come pubblicate da Garmin. © The Cooper Institute. Tutti i diritti appartengono al titolare.',
+  'Outlined blocks': 'Blocchi con bordo sottile',
 };
 
 const trPl = <String, String>{
@@ -1518,6 +1533,11 @@ const trPl = <String, String>{
   'Here age counts smoothly: the thresholds between neighbouring bands are recalculated for your exact age. For a man with a VO₂max of 40 the table gives the same rating (64) at 50 and at 59; here it is 57 at 50 and 72 at 59.': 'Tutaj wiek liczy się płynnie: progi między sąsiednimi przedziałami są przeliczane na twój dokładny wiek. Dla mężczyzny z VO₂max 40 tabela daje tę samą ocenę (64) w wieku 50 i 59 lat; tutaj jest to 57 w wieku 50 lat i 72 w wieku 59 lat.',
   'The score of 0–100 shows the place among peers: 50 is about the middle, 80 is better than most, 95 and above is the top. It is a guide, not a medical figure. The VO₂max figure of a watch is approximate too.': 'Ocena 0–100 pokazuje miejsce wśród rówieśników: 50 to mniej więcej środek, 80 jest lepsze niż u większości, 95 i więcej to czołówka. To wskazówka, a nie wynik medyczny. Wartość VO₂max z zegarka też jest przybliżona.',
   'Garmin and Cooper Institute are names of their owners; the app is not affiliated with them.': 'Garmin i Cooper Institute to nazwy ich właścicieli; aplikacja nie jest z nimi powiązana.',
+  'A new version of Runkee': 'Nowa wersja Runkee',
+  'An update is available in Google Play. Install it now?': 'W Google Play jest dostępna aktualizacja. Zainstalować teraz?',
+  'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Dolna granica każdej kategorii: VO₂max od tej wartości wzwyż. Liczba pod nazwą to percentyl: jaki odsetek rówieśników wyprzedzasz, w %.',
+  'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Źródło tabel: The Cooper Institute® (www.CooperInstitute.org), w postaci publikowanej przez Garmin. © The Cooper Institute. Wszelkie prawa należą do właściciela.',
+  'Outlined blocks': 'Bloki w cienkiej ramce',
 };
 
 const trPt = <String, String>{
@@ -1898,6 +1918,11 @@ const trPt = <String, String>{
   'Here age counts smoothly: the thresholds between neighbouring bands are recalculated for your exact age. For a man with a VO₂max of 40 the table gives the same rating (64) at 50 and at 59; here it is 57 at 50 and 72 at 59.': 'Aqui a idade conta de forma gradual: os limites entre faixas vizinhas são recalculados para a sua idade exata. Para um homem com VO₂max 40, a tabela dá a mesma avaliação (64) aos 50 e aos 59; aqui é 57 aos 50 e 72 aos 59.',
   'The score of 0–100 shows the place among peers: 50 is about the middle, 80 is better than most, 95 and above is the top. It is a guide, not a medical figure. The VO₂max figure of a watch is approximate too.': 'A pontuação de 0 a 100 mostra o lugar entre pessoas da sua idade: 50 é mais ou menos o meio, 80 é melhor que a maioria e 95 ou mais é o topo. É uma referência, não um dado médico. O valor de VO₂max de um relógio também é aproximado.',
   'Garmin and Cooper Institute are names of their owners; the app is not affiliated with them.': 'Garmin e Cooper Institute são nomes de seus donos; o app não tem vínculo com eles.',
+  'A new version of Runkee': 'Nova versão do Runkee',
+  'An update is available in Google Play. Install it now?': 'Há uma atualização no Google Play. Instalar agora?',
+  'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Limite inferior de cada categoria: um VO₂max a partir deste valor. O número sob o nome é o percentil: a parcela de pessoas da sua idade que você supera, em %.',
+  'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Fonte das tabelas: The Cooper Institute® (www.CooperInstitute.org), como publicadas pela Garmin. © The Cooper Institute. Todos os direitos pertencem ao titular.',
+  'Outlined blocks': 'Blocos com borda fina',
 };
 
 const trJa = <String, String>{
@@ -2278,6 +2303,11 @@ const trJa = <String, String>{
   'Here age counts smoothly: the thresholds between neighbouring bands are recalculated for your exact age. For a man with a VO₂max of 40 the table gives the same rating (64) at 50 and at 59; here it is 57 at 50 and 72 at 59.': 'ここでは年齢を連続的に扱い、隣り合う区分の境界値をあなたの正確な年齢に合わせて再計算します。VO₂max 40 の男性の場合、表では50歳でも59歳でも同じ評価(64)ですが、ここでは50歳で57、59歳で72になります。',
   'The score of 0–100 shows the place among peers: 50 is about the middle, 80 is better than most, 95 and above is the top. It is a guide, not a medical figure. The VO₂max figure of a watch is approximate too.': '0〜100のスコアは同年代の中での位置を示します。50はほぼ真ん中、80はほとんどの人より上、95以上はトップです。これは目安であり、医学的な数値ではありません。時計の VO₂max の値自体も概算です。',
   'Garmin and Cooper Institute are names of their owners; the app is not affiliated with them.': 'Garmin と Cooper Institute は各所有者の名称です。アプリはこれらと提携していません。',
+  'A new version of Runkee': 'Runkee の新バージョン',
+  'An update is available in Google Play. Install it now?': 'Google Play に更新があります。今すぐインストールしますか?',
+  'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': '各カテゴリーの下限:この値以上の VO₂max。名前の下の数字はパーセンタイルで、同年代のうち上回っている人の割合(%)です。',
+  'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': '表の出典:The Cooper Institute®(www.CooperInstitute.org)。Garmin が公開している形式です。© The Cooper Institute. 全ての権利は所有者に帰属します。',
+  'Outlined blocks': '細い枠線のブロック',
 };
 
 const trUk = <String, String>{
@@ -2658,6 +2688,11 @@ const trUk = <String, String>{
   'Here age counts smoothly: the thresholds between neighbouring bands are recalculated for your exact age. For a man with a VO₂max of 40 the table gives the same rating (64) at 50 and at 59; here it is 57 at 50 and 72 at 59.': 'Тут вік враховується плавно: пороги між сусідніми смугами перераховуються за твоїм точним віком. Для чоловіка з VO₂max 40 таблиця дає однакову оцінку (64) у 50 і у 59 років, а тут: 57 у 50 років і 72 у 59.',
   'The score of 0–100 shows the place among peers: 50 is about the middle, 80 is better than most, 95 and above is the top. It is a guide, not a medical figure. The VO₂max figure of a watch is approximate too.': 'Оцінка 0–100 показує місце серед ровесників: 50 — приблизно середина, 80 — краще за більшість, 95 і вище — топ. Це орієнтир, а не медичний показник. Сама цифра VO₂max у годинника теж приблизна.',
   'Garmin and Cooper Institute are names of their owners; the app is not affiliated with them.': 'Garmin і Cooper Institute — назви їхніх власників; застосунок з ними не пов’язаний.',
+  'A new version of Runkee': 'Нова версія Runkee',
+  'An update is available in Google Play. Install it now?': 'У Google Play є оновлення. Встановити зараз?',
+  'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Нижня межа кожної категорії: VO₂max від цього значення й вище. Число під назвою — перцентиль: яку частку ровесників ти випереджаєш, у %.',
+  'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Джерело таблиць: The Cooper Institute® (www.CooperInstitute.org), у вигляді, в якому їх публікує Garmin. © The Cooper Institute. Усі права належать власнику.',
+  'Outlined blocks': 'Блоки в тонкій рамці',
 };
 
 const trNl = <String, String>{
@@ -3038,5 +3073,10 @@ const trNl = <String, String>{
   'Here age counts smoothly: the thresholds between neighbouring bands are recalculated for your exact age. For a man with a VO₂max of 40 the table gives the same rating (64) at 50 and at 59; here it is 57 at 50 and 72 at 59.': 'Hier telt leeftijd geleidelijk: de drempels tussen aangrenzende banden worden herberekend voor je exacte leeftijd. Voor een man met VO₂max 40 geeft de tabel op 50 en op 59 dezelfde beoordeling (64); hier is het 57 op 50 en 72 op 59.',
   'The score of 0–100 shows the place among peers: 50 is about the middle, 80 is better than most, 95 and above is the top. It is a guide, not a medical figure. The VO₂max figure of a watch is approximate too.': 'De score van 0–100 toont de plaats onder leeftijdsgenoten: 50 is ongeveer het midden, 80 is beter dan de meesten, 95 en hoger is de top. Het is een richtlijn, geen medisch cijfer. Ook het VO₂max-cijfer van een horloge is bij benadering.',
   'Garmin and Cooper Institute are names of their owners; the app is not affiliated with them.': 'Garmin en Cooper Institute zijn namen van hun eigenaren; de app is er niet aan verbonden.',
+  'A new version of Runkee': 'Nieuwe versie van Runkee',
+  'An update is available in Google Play. Install it now?': 'Er is een update beschikbaar in Google Play. Nu installeren?',
+  'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Ondergrens van elke categorie: een VO₂max vanaf deze waarde. Het getal onder de naam is het percentiel: het aandeel leeftijdsgenoten dat je voorbij bent, in %.',
+  'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Bron van de tabellen: The Cooper Institute® (www.CooperInstitute.org), zoals gepubliceerd door Garmin. © The Cooper Institute. Alle rechten berusten bij de eigenaar.',
+  'Outlined blocks': 'Blokken met dunne rand',
 };
 

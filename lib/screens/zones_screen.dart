@@ -234,7 +234,7 @@ class _ZonesScreenState extends State<ZonesScreen> {
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
           border: Border.all(color: Colors.grey.withOpacity(0.4)),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(SettingsStore.apple.value ? 4 : 8),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           for (final r in rows) Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Text(r)),

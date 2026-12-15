@@ -38,6 +38,7 @@ import 'image_screen.dart';
 import 'import_screen.dart';
 import 'settings_screen.dart';
 import 'vo2max_screen.dart';
+import '../services/play_update.dart';
 import 'zones_screen.dart';
 
 class _Loaded {
@@ -148,12 +149,17 @@ class _ViewerScreenState extends State<ViewerScreen>
     super.initState();
     _loadSettings();
     Premium.pro.addListener(_onPro);
+    SettingsStore.apple.addListener(_onApple);
+    SettingsStore.flag('apple_style').then((v) => SettingsStore.apple.value = v);
     WidgetsBinding.instance.addObserver(this);
     _viewport.addListener(_onViewport);
     // look for a newer version a moment after start
     if (isLab) Future.delayed(const Duration(seconds: 3), () async {
       final u = await Updater.check();
       if (u != null && mounted) showUpdateBanner(context, u);
+    });
+    if (!isLab) Future.delayed(const Duration(seconds: 4), () {
+      if (mounted) PlayUpdate.offer(context);
     });
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'openFile' && call.arguments is String) {
@@ -169,8 +175,13 @@ class _ViewerScreenState extends State<ViewerScreen>
     });
   }
 
+  void _onApple() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    SettingsStore.apple.removeListener(_onApple);
     Premium.pro.removeListener(_onPro);
     WidgetsBinding.instance.removeObserver(this);
     _playTicker.dispose();
@@ -507,6 +518,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       sheetAnimationStyle: AnimationStyle.noAnimation,
       context: context,
       isScrollControlled: true,
+      shape: blockSheetShape(_pal),
       showDragHandle: true,
       useSafeArea: true,
       backgroundColor: _pal.surface,
@@ -801,6 +813,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       sheetAnimationStyle: AnimationStyle.noAnimation,
       context: context,
       isScrollControlled: true,
+      shape: blockSheetShape(_pal),
       showDragHandle: true,
       useSafeArea: true,
       backgroundColor: _pal.surface,
@@ -955,6 +968,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       sheetAnimationStyle: AnimationStyle.noAnimation,
       context: context,
       isScrollControlled: true,
+      shape: blockSheetShape(_pal),
       showDragHandle: true,
       useSafeArea: true,
       backgroundColor: _pal.surface,
@@ -1077,7 +1091,7 @@ class _ViewerScreenState extends State<ViewerScreen>
         backgroundColor: pal.surface,
         surfaceTintColor: Colors.transparent,
         insetPadding: const EdgeInsets.symmetric(horizontal: 28),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: blockDialogShape(pal, 18),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1367,6 +1381,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             onPressed: _openFile,
           ),
           PopupMenuButton<int>(
+            shape: blockMenuShape(pal),
             popUpAnimationStyle: AnimationStyle.noAnimation,
             padding: EdgeInsets.zero,
             icon: const Icon(Icons.more_vert, color: _Ic.violet),
@@ -1566,14 +1581,14 @@ class _ViewerScreenState extends State<ViewerScreen>
                 flex: 2,
                 child: Column(children: [
                   const SizedBox(height: 2),
-                  Expanded(child: map),
+                  Expanded(child: _frame(pal, map)),
                 ]),
               ),
             ])
           : Column(children: [
               Expanded(flex: 3, child: chartW),
               const SizedBox(height: 2),
-              Expanded(flex: 2, child: map),
+              Expanded(flex: 2, child: _frame(pal, map)),
             ]);
     }
 
@@ -1588,21 +1603,27 @@ class _ViewerScreenState extends State<ViewerScreen>
       return Stack(children: [
         Positioned.fill(
           child: SafeArea(
-            child: Column(children: [
-              _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
-              if (_sel != null) const SizedBox(height: 2),
-              if (_sel != null)
-                _SelectionBar(
-                  stats: s.rangeStats(_sel!.t0, _sel!.t1),
-                  pal: pal,
-                  onClose: () => _onSelect(null),
-                  slide: _slide,
-                  onSlide: _toggleSlide,
-                  byDistance: _byDistance,
-                  onAxis: _toggleAxis,
-                ),
-              Expanded(child: main),
-            ]),
+            child: Padding(
+              padding: EdgeInsets.all(SettingsStore.apple.value ? 2 : 0),
+              child: Column(children: [
+                _frame(pal, _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags))),
+                if (_sel != null) const SizedBox(height: 2),
+                if (_sel != null)
+                  _frame(
+                    pal,
+                    _SelectionBar(
+                      stats: s.rangeStats(_sel!.t0, _sel!.t1),
+                      pal: pal,
+                      onClose: () => _onSelect(null),
+                      slide: _slide,
+                      onSlide: _toggleSlide,
+                      byDistance: _byDistance,
+                      onAxis: _toggleAxis,
+                    ),
+                  ),
+                Expanded(child: main),
+              ]),
+            ),
           ),
         ),
         Positioned(
@@ -1635,13 +1656,15 @@ class _ViewerScreenState extends State<ViewerScreen>
       ]);
     }
 
-    return Column(
+    final ap = SettingsStore.apple.value;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(ap ? 2 : 0, 2, ap ? 2 : 0, ap ? 2 : 0),
+      child: Column(
       children: [
-        const SizedBox(height: 2),
-        _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags)),
+        _frame(pal, _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags))),
         if (_sel != null) const SizedBox(height: 2),
         if (_sel != null)
-          _SelectionBar(
+          _frame(pal, _SelectionBar(
             stats: s.rangeStats(_sel!.t0, _sel!.t1),
             pal: pal,
             onClose: () => _onSelect(null),
@@ -1649,10 +1672,10 @@ class _ViewerScreenState extends State<ViewerScreen>
             onSlide: _toggleSlide,
             byDistance: _byDistance,
             onAxis: _toggleAxis,
-          ),
+          )),
         Expanded(child: main),
         const SizedBox(height: 2),
-        _Controls(
+        _frame(pal, _Controls(
           data: _data!,
           series: s,
           excluded: _excluded,
@@ -1691,8 +1714,9 @@ class _ViewerScreenState extends State<ViewerScreen>
           onSpeed: _nextSpeed,
           lock: _lock,
           onLock: _toggleLock,
-        ),
+        )),
       ],
+    ),
     );
   }
 }
@@ -1913,6 +1937,18 @@ class _Ic {
   static const coral = Color(0xFFF4511E);
 }
 
+/// «Apple style»: a block with a thin outline and small rounded corners.
+Widget _frame(Palette pal, Widget child) => !SettingsStore.apple.value
+    ? child
+    : Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        border: Border.all(color: pal.outline, width: 1),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: child,
+    );
+
 class _Controls extends StatelessWidget {
   final WorkoutData data;
   final ProcessedSeries series;
@@ -1975,7 +2011,7 @@ class _Controls extends StatelessWidget {
           onPressed: f,
         );
     return Material(
-      elevation: 4,
+      elevation: 0,
       color: pal.panel,
       child: SafeArea(
         top: false,

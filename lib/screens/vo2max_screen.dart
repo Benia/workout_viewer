@@ -11,7 +11,7 @@ import '../l10n.dart';
 import '../models/palette.dart';
 import '../services/folder_store.dart';
 import '../services/vo2max.dart';
-import '../widgets/summary_view.dart' show SummaryCard;
+import '../widgets/summary_view.dart' show SummaryCard, blockDeco, blockGap, blockListPad;
 
 String _f1(double v) => Lang.num(v.toStringAsFixed(1));
 
@@ -180,7 +180,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
       ),
       body: !_ready
           ? const Center(child: CircularProgressIndicator())
-          : ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 24), children: _content(pal)),
+          : ListView(padding: blockListPad(12, 24), children: _content(pal)),
     );
   }
 
@@ -222,17 +222,12 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
       _fitness(pal, v, age),
       _scale(pal, th),
       _how(pal),
-      _norms(pal, age),
     ];
   }
 
   Widget _card(Palette pal, {required Widget child}) => Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        decoration: BoxDecoration(
-          color: pal.dark ? const Color(0xFF262626) : Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: pal.muted.withOpacity(0.18)),
-        ),
+        margin: EdgeInsets.only(bottom: blockGap()),
+        decoration: blockDeco(pal),
         child: child,
       );
 
@@ -258,46 +253,65 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
       const SizedBox(height: 10),
       Row(children: [
         Expanded(
-          child: Text(tr('Дата рождения (месяц и год)', 'Date of birth (month and year)'),
-              style: TextStyle(color: pal.text, fontSize: 13.5)),
+          child: Text(tr('Дата рождения (месяц и год)', 'Date of birth (month and year)').replaceFirst(' (', '\n('),
+              style: TextStyle(color: pal.text, fontSize: 15, height: 1.3)),
         ),
-        DropdownButton<int>(
-          value: _p.birthMonth,
-          hint: Text(tr('мес.', 'mo.')),
-          items: [for (var m = 1; m <= 12; m++) DropdownMenuItem(value: m, child: Text(m.toString().padLeft(2, '0')))],
-          onChanged: (m) {
-            _p.birthMonth = m;
-            _changed();
-          },
+        SizedBox(
+          width: 76,
+          child: DropdownButton<int>(
+            isExpanded: true,
+            style: TextStyle(color: pal.text, fontSize: 15),
+            value: _p.birthMonth,
+            hint: Text(tr('мес.', 'mo.'), style: TextStyle(color: pal.text, fontSize: 15)),
+            items: [for (var m = 1; m <= 12; m++) DropdownMenuItem(value: m, child: Text(m.toString().padLeft(2, '0')))],
+            onChanged: (m) {
+              _p.birthMonth = m;
+              _changed();
+            },
+          ),
         ),
-        const SizedBox(width: 8),
-        DropdownButton<int>(
-          value: _p.birthYear,
-          hint: Text(tr('год', 'year')),
-          items: [for (var y = years - 12; y >= years - 95; y--) DropdownMenuItem(value: y, child: Text('$y'))],
-          onChanged: (y) {
-            _p.birthYear = y;
-            _changed();
-          },
+        const SizedBox(width: 10),
+        SizedBox(
+          width: 76,
+          child: DropdownButton<int>(
+            isExpanded: true,
+            style: TextStyle(color: pal.text, fontSize: 15),
+            value: _p.birthYear,
+            hint: Text(tr('год', 'year'), style: TextStyle(color: pal.text, fontSize: 15)),
+            items: [for (var y = years - 12; y >= years - 95; y--) DropdownMenuItem(value: y, child: Text('$y'))],
+            onChanged: (y) {
+              _p.birthYear = y;
+              _changed();
+            },
+          ),
         ),
       ]),
-      const SizedBox(height: 6),
-      TextField(
-        controller: _valCtl,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        decoration: InputDecoration(
-          labelText: tr('VO₂max с часов', 'VO₂max from your watch'),
-          suffixText: tr('мл/кг/мин', 'ml/kg/min'),
-          isDense: true,
+      const SizedBox(height: 10),
+      Row(children: [
+        Expanded(
+          child: Text(tr('VO₂max с часов', 'VO₂max from your watch'), style: TextStyle(color: pal.text, fontSize: 15, height: 1.3)),
         ),
-        onChanged: (t) {
-          final x = double.tryParse(t.replaceAll(',', '.'));
-          if (x != null && x >= 10 && x <= 90) {
-            _p.value = x;
-            _changed();
-          }
-        },
-      ),
+        SizedBox(
+          width: 162,
+          child: TextField(
+            controller: _valCtl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: TextStyle(color: pal.text, fontSize: 15),
+            decoration: InputDecoration(
+              suffixText: tr('мл/кг/мин', 'ml/kg/min'),
+              suffixStyle: TextStyle(color: pal.muted, fontSize: 15),
+              isDense: true,
+            ),
+            onChanged: (t) {
+              final x = double.tryParse(t.replaceAll(',', '.'));
+              if (x != null && x >= 10 && x <= 90) {
+                _p.value = x;
+                _changed();
+              }
+            },
+          ),
+        ),
+      ]),
       if (last != null && _p.value != null)
         Align(
           alignment: Alignment.centerLeft,
@@ -307,14 +321,14 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
               _valCtl.text = _f1(last.v);
               _changed();
             },
-            child: Text('${tr('Брать из последней пробежки', 'Take from the last run')}: ${_f1(last.v)} · ${_dmy(last.t)}'),
+            child: Text('${tr('Брать из последней пробежки', 'Take from the last run')}: ${_f1(last.v)} · ${_dmy(last.t)}', style: const TextStyle(fontSize: 13)),
           ),
         )
       else if (last != null)
         Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Text('${tr('Из последней пробежки', 'From the last run')}: ${_f1(last.v)} · ${_dmy(last.t)}',
-              style: TextStyle(fontSize: 12, color: pal.muted)),
+              style: TextStyle(fontSize: 13, color: pal.muted)),
         ),
     ]);
   }
@@ -337,7 +351,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
               CustomPaint(size: const Size(220, 210), painter: _GaugePainter(sc.toDouble(), pal)),
               Column(mainAxisSize: MainAxisSize.min, children: [
                 Text('$sc', style: TextStyle(fontSize: 52, fontWeight: FontWeight.w800, color: pal.title, height: 1)),
-                Text(tr('из 100', 'of 100'), style: TextStyle(fontSize: 12, color: pal.muted)),
+                Text(tr('из 100', 'of 100'), style: TextStyle(fontSize: 13, color: pal.muted)),
               ]),
             ]),
           ),
@@ -345,7 +359,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(20)),
             child: Text(tr(cat.ru, cat.en),
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16)),
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15)),
           ),
           const SizedBox(height: 10),
           Text('VO₂max ${_f1(v)}',
@@ -353,7 +367,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
           const SizedBox(height: 2),
           Text(
             '${tr('Сверстники', 'Peers')}: $who${showAge ? ', ${tr('возраст', 'age')} ${age.floor()}' : ''}',
-            style: TextStyle(fontSize: 12.5, color: pal.muted),
+            style: TextStyle(fontSize: 13, color: pal.muted),
           ),
           const SizedBox(height: 8),
           if (goal != null)
@@ -363,11 +377,11 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
                   .replaceAll('{v}', _f1(goal.$2))
                   .replaceAll('{n}', _f1(v)),
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: pal.text),
+              style: TextStyle(fontSize: 15, color: pal.text),
             )
           else
             Text(tr('Это высшая ступень шкалы.', 'This is the top step of the scale.'),
-                textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: pal.text)),
+                textAlign: TextAlign.center, style: TextStyle(fontSize: 15, color: pal.text)),
         ]),
       ),
     );
@@ -391,7 +405,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
     Widget sw(Color c, String t) => Row(mainAxisSize: MainAxisSize.min, children: [
           Container(width: 10, height: 10, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(2))),
           const SizedBox(width: 5),
-          Text(t, style: TextStyle(fontSize: 12, color: pal.muted)),
+          Text(t, style: TextStyle(fontSize: 13, color: pal.muted)),
         ]);
     return _card(
       pal,
@@ -405,7 +419,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
           ]),
           const SizedBox(height: 2),
           Text(tr('Только пробежки из папки Tracks', 'Runs from the Tracks folder only'),
-              style: TextStyle(fontSize: 12, color: pal.muted)),
+              style: TextStyle(fontSize: 13, color: pal.muted)),
           const SizedBox(height: 8),
           if (pts.length < 2) ...[
             Text(
@@ -438,7 +452,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
               _sel != null && _sel! < pts.length
                   ? '${_dmy(pts[_sel!].t)} · VO₂max ${_f1(pts[_sel!].v)} · ${tr('оценка', 'score')} ${pts[_sel!].s}'
                   : tr('Нажми на точку: дата, значение, оценка.', 'Tap a point: date, value, score.'),
-              style: TextStyle(fontSize: 12.5, color: pal.text),
+              style: TextStyle(fontSize: 13, color: pal.muted),
             ),
           ],
           if (_scanning)
@@ -448,7 +462,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
                 const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
                 const SizedBox(width: 8),
                 Text('${tr('Читаю тренировки', 'Reading workouts')}: $_done/$_total',
-                    style: TextStyle(fontSize: 12, color: pal.muted)),
+                    style: TextStyle(fontSize: 13, color: pal.muted)),
               ]),
             ),
         ]),
@@ -473,11 +487,11 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
     final sc2 = Vo2Calc.shown(Vo2Calc.score(v, Vo2Calc.thresholds(_p.male, a0)));
     final cat2 = Vo2Calc.catOf(sc2);
     return SummaryCard(pal: pal, icon: Icons.cake_outlined, title: tr('Возраст по форме', 'Age by fitness'), children: [
-      Text(line, style: TextStyle(color: pal.text, fontSize: 13.5)),
+      Text(line, style: TextStyle(color: pal.text, fontSize: 15)),
       const SizedBox(height: 10),
-      Text(tr('Если бы мне было…', 'If I were…'), style: TextStyle(color: pal.title, fontWeight: FontWeight.w700)),
+      Text(tr('Если бы мне было…', 'If I were…'), style: TextStyle(color: pal.text, fontSize: 15)),
       Row(children: [
-        SizedBox(width: 34, child: Text('${a0.round()}', style: TextStyle(fontWeight: FontWeight.w800, color: pal.title, fontSize: 16))),
+        SizedBox(width: 34, child: Text('${a0.round()}', style: TextStyle(fontWeight: FontWeight.w800, color: pal.title, fontSize: 15))),
         Expanded(
           child: Slider(
             min: 20,
@@ -492,10 +506,10 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
           decoration: BoxDecoration(color: Color(cat2.color), borderRadius: BorderRadius.circular(12)),
-          child: Text(tr(cat2.ru, cat2.en), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+          child: Text(tr(cat2.ru, cat2.en), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15)),
         ),
         const SizedBox(width: 10),
-        Text('${tr('оценка', 'score')} $sc2', style: TextStyle(color: pal.text, fontWeight: FontWeight.w700)),
+        Text('${tr('оценка', 'score')} $sc2', style: TextStyle(color: pal.text, fontSize: 15)),
       ]),
     ]);
   }
@@ -510,7 +524,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
     ];
     return SummaryCard(pal: pal, icon: Icons.stacked_bar_chart, title: tr('Шкала оценок', 'Scale'), children: [
       Text(tr('VO₂max для твоего пола и возраста', 'VO₂max for your sex and age'),
-          style: TextStyle(fontSize: 12, color: pal.muted)),
+          style: TextStyle(fontSize: 13, color: pal.muted)),
       const SizedBox(height: 6),
       for (final r in rows)
         Padding(
@@ -518,9 +532,9 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
           child: Row(children: [
             Container(width: 12, height: 12, decoration: BoxDecoration(color: Color(r.$1.color), shape: BoxShape.circle)),
             const SizedBox(width: 8),
-            Expanded(child: Text(tr(r.$1.ru, r.$1.en), style: TextStyle(color: pal.text, fontWeight: FontWeight.w700))),
-            SizedBox(width: 62, child: Text('${r.$1.from}–${r.$1.to}', style: TextStyle(color: pal.muted))),
-            SizedBox(width: 96, child: Text(r.$2, textAlign: TextAlign.right, style: TextStyle(color: pal.text))),
+            Expanded(child: Text(tr(r.$1.ru, r.$1.en), style: TextStyle(color: pal.text, fontSize: 15, fontWeight: FontWeight.w800))),
+            SizedBox(width: 62, child: Text('${r.$1.from}–${r.$1.to}', style: TextStyle(color: pal.muted, fontSize: 15))),
+            SizedBox(width: 100, child: Text(r.$2, textAlign: TextAlign.right, style: TextStyle(color: pal.text, fontSize: 15))),
           ]),
         ),
     ]);
@@ -544,7 +558,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
   Widget _how(Palette pal) {
     Widget para(String ru, String en) => Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: Text(tr(ru, en), style: TextStyle(fontSize: 13.5, color: pal.text, height: 1.35)),
+          child: Text(tr(ru, en), style: TextStyle(fontSize: 15, color: pal.text, height: 1.35)),
         );
     return _tile(pal, Icons.help_outline, tr('Как это считается', 'How it is worked out'), [
       para(
@@ -562,40 +576,6 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
       para(
           'Garmin и Cooper Institute — названия их владельцев; приложение с ними не связано.',
           'Garmin and Cooper Institute are names of their owners; the app is not affiliated with them.'),
-    ]);
-  }
-
-  Widget _norms(Palette pal, double age) {
-    final t = Vo2Calc.table(_p.male);
-    var bi = ((age - 20) / 10).floor();
-    if (bi < 0) bi = 0;
-    if (bi > 5) bi = 5;
-    Widget cell(String s, {bool head = false, bool hi = false}) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
-          child: Text(s,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: head || hi ? FontWeight.w800 : FontWeight.w400,
-                  color: head ? pal.muted : pal.text)),
-        );
-    return _tile(pal, Icons.table_chart_outlined, tr('Таблица норм по десятилетиям', 'Norms by decade'), [
-      Text(
-          tr('VO₂max, при котором оценка равна 40, 60, 80 и 95 (по десятилетиям, как в обычных таблицах).',
-              'The VO₂max at which the score is 40, 60, 80 and 95 (by decade, as in the usual tables).'),
-          style: TextStyle(fontSize: 12, color: pal.muted)),
-      const SizedBox(height: 6),
-      Table(children: [
-        TableRow(children: [cell(tr('Возраст', 'Age'), head: true), cell('40', head: true), cell('60', head: true), cell('80', head: true), cell('95', head: true)]),
-        for (var i = 0; i < 6; i++)
-          TableRow(
-            decoration: i == bi ? BoxDecoration(color: pal.pace.withOpacity(0.12)) : null,
-            children: [
-              cell(Vo2Calc.bandNames[i], hi: i == bi),
-              for (var j = 0; j < 4; j++) cell(_f1(t[i][j]), hi: i == bi),
-            ],
-          ),
-      ]),
     ]);
   }
 }
@@ -659,7 +639,7 @@ class _HistPainter extends CustomPainter {
   final int? sel;
   _HistPainter(this.pts, this.pal, this.cV, this.cS, this.sel);
 
-  static const left = 38.0, right = 28.0, top = 8.0, bottom = 20.0;
+  static const left = 40.0, right = 30.0, top = 8.0, bottom = 24.0;
 
   Rect _plot(Size s) => Rect.fromLTRB(left, top, s.width - right, s.height - bottom);
 
@@ -686,7 +666,7 @@ class _HistPainter extends CustomPainter {
 
   void _text(Canvas c, String s, Offset at, {bool right = false, bool centre = false}) {
     final tp = TextPainter(
-      text: TextSpan(text: s, style: TextStyle(fontSize: 10, color: pal.muted)),
+      text: TextSpan(text: s, style: TextStyle(fontSize: 12, color: pal.muted)),
       textDirection: TextDirection.ltr,
     )..layout();
     final dx = right ? -tp.width : (centre ? -tp.width / 2 : 0.0);
@@ -740,12 +720,23 @@ class _HistPainter extends CustomPainter {
       _text(c, _f1((lo + k * stepV).toDouble()), Offset(r.left - 4, y), right: true);
       _text(c, '${rLo + k * rStep}', Offset(r.right + 4, y));
     }
-    // dates: first, middle, last
-    final labelIdx = pts.length > 2 ? [0, pts.length ~/ 2, pts.length - 1] : [0, pts.length - 1];
-    for (final i in labelIdx) {
-      final d = pts[i].t;
-      String two(int v) => v.toString().padLeft(2, '0');
-      _text(c, '${two(d.day)}.${two(d.month)}', Offset(_x(r, i), r.bottom + 10), centre: true);
+    // dates: the 1st of every month (thinned if the labels would touch)
+    final t0 = pts.first.t.millisecondsSinceEpoch, t1 = pts.last.t.millisecondsSinceEpoch;
+    final names = _months[Lang.code.value] ?? _months['en']!;
+    final ms = <DateTime>[];
+    var mdt = DateTime(pts.first.t.year, pts.first.t.month + 1, 1);
+    while (mdt.millisecondsSinceEpoch <= t1) {
+      ms.add(mdt);
+      mdt = DateTime(mdt.year, mdt.month + 1, 1);
+    }
+    if (ms.isNotEmpty && t1 > t0) {
+      final pxPerMonth = (r.width - 16) * 30.4 * 86400000 / (t1 - t0);
+      final every = math.max(1, (36 / pxPerMonth).ceil());
+      for (var k = 0; k < ms.length; k += every) {
+        final x = r.left + 8 + (r.width - 16) * (ms[k].millisecondsSinceEpoch - t0) / (t1 - t0);
+        c.drawLine(Offset(x, r.bottom), Offset(x, r.bottom + 3), grid);
+        _text(c, names[ms[k].month - 1], Offset(x, r.bottom + 13), centre: true);
+      }
     }
     if (sel != null && sel! < pts.length) {
       final x = _x(r, sel!);
@@ -766,7 +757,7 @@ class _HistPainter extends CustomPainter {
         pV,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2
+          ..strokeWidth = 1.5
           ..strokeJoin = StrokeJoin.round
           ..color = cV);
     _dashed(
@@ -774,35 +765,30 @@ class _HistPainter extends CustomPainter {
         pS,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2
+          ..strokeWidth = 1.5
           ..color = cS);
-    final ring = Paint()..color = pal.dark ? const Color(0xFF262626) : Colors.white;
     for (var i = 0; i < pts.length; i++) {
       final x = _x(r, i);
-      final big = i == sel;
-      c.drawCircle(Offset(x, yV(pts[i].v)), (big ? 6.5 : 5), ring);
-      c.drawCircle(Offset(x, yV(pts[i].v)), (big ? 4.5 : 3.5), Paint()..color = cV);
-      // diamond for the score
-      final cy = yS(pts[i].s.toDouble());
-      final d = big ? 6.0 : 5.0;
-      final dia = Path()
-        ..moveTo(x, cy - d)
-        ..lineTo(x + d, cy)
-        ..lineTo(x, cy + d)
-        ..lineTo(x - d, cy)
-        ..close();
-      c.drawPath(dia, ring);
-      final d2 = d - 1.6;
-      c.drawPath(
-          Path()
-            ..moveTo(x, cy - d2)
-            ..lineTo(x + d2, cy)
-            ..lineTo(x, cy + d2)
-            ..lineTo(x - d2, cy)
-            ..close(),
-          Paint()..color = cS);
+      final rad = i == sel ? 4.5 : 2.5;
+      c.drawCircle(Offset(x, yV(pts[i].v)), rad, Paint()..color = cV);
+      c.drawCircle(Offset(x, yS(pts[i].s.toDouble())), rad, Paint()..color = cS);
     }
   }
+
+  static const _months = {
+    'ru': ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'],
+    'en': ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+    'de': ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'],
+    'ro': ['ian', 'feb', 'mar', 'apr', 'mai', 'iun', 'iul', 'aug', 'sep', 'oct', 'noi', 'dec'],
+    'es': ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'],
+    'fr': ['janv', 'févr', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc'],
+    'it': ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'],
+    'pl': ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'],
+    'pt': ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'],
+    'ja': ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'],
+    'uk': ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'],
+    'nl': ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'],
+  };
 
   @override
   bool shouldRepaint(covariant _HistPainter old) => old.pts != pts || old.sel != sel || old.pal != pal;

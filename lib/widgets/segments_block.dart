@@ -7,6 +7,7 @@ import '../l10n.dart';
 import '../models/palette.dart';
 import '../services/folder_store.dart';
 import '../services/segments.dart';
+import 'summary_view.dart' show blockDeco, blockGap, blockListPad;
 
 String _len(double m) => m >= 1000
     ? '${Lang.num((m / 1000).toStringAsFixed(2))} ${tr('км', 'km')}'
@@ -251,7 +252,7 @@ class _SegmentScreenState extends State<SegmentScreen> {
       ),
       body: !_ready
           ? const Center(child: CircularProgressIndicator())
-          : ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 24), children: [
+          : ListView(padding: blockListPad(12, 24), children: [
               if (ref.isNotEmpty) _mapCard(ref.first),
               _workoutsCard(),
               _partsCard(),
@@ -259,14 +260,10 @@ class _SegmentScreenState extends State<SegmentScreen> {
     );
   }
 
-  BoxDecoration get _deco => BoxDecoration(
-        color: pal.dark ? const Color(0xFF262626) : Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: pal.muted.withOpacity(0.18)),
-      );
+  BoxDecoration get _deco => blockDeco(pal);
 
   Widget _mapCard(_Row r) => Container(
-        margin: const EdgeInsets.only(bottom: 12),
+        margin: EdgeInsets.only(bottom: blockGap()),
         padding: const EdgeInsets.all(10),
         decoration: _deco,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -329,7 +326,7 @@ class _SegmentScreenState extends State<SegmentScreen> {
       ));
     }
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: EdgeInsets.only(bottom: blockGap()),
       padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
       decoration: _deco,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

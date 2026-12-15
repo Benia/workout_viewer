@@ -147,7 +147,11 @@ class SettingsStore {
     'rename_files': true,
     'sync_zoom': true, // chart and map scale follow each other
     'hide_status': false, // saved files get "date time type km · title" names
+    'apple_style': true, // blocks with a thin outline and small rounded corners
   };
+  /// «Apple style» on / off; the main screen listens to it.
+  static final ValueNotifier<bool> apple = ValueNotifier<bool>(true);
+
   static Future<bool> flag(String k) async =>
       (await SharedPreferences.getInstance()).getBool(k) ?? (_flagDefaults[k] ?? false);
   static Future<void> setFlag(String k, bool v) async =>

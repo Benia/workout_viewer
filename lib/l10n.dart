@@ -484,6 +484,11 @@ const _de = <String, String>{
   'Here age counts smoothly: the thresholds between neighbouring bands are recalculated for your exact age. For a man with a VO₂max of 40 the table gives the same rating (64) at 50 and at 59; here it is 57 at 50 and 72 at 59.': 'Hier zählt das Alter fließend: Die Schwellen zwischen benachbarten Bändern werden für dein genaues Alter umgerechnet. Für einen Mann mit VO₂max 40 gibt die Tabelle mit 50 und mit 59 dieselbe Bewertung (64); hier sind es 57 mit 50 und 72 mit 59.',
   'The score of 0–100 shows the place among peers: 50 is about the middle, 80 is better than most, 95 and above is the top. It is a guide, not a medical figure. The VO₂max figure of a watch is approximate too.': 'Die Bewertung von 0–100 zeigt den Platz unter Gleichaltrigen: 50 ist etwa die Mitte, 80 ist besser als die meisten, ab 95 ist man an der Spitze. Sie ist ein Richtwert, kein medizinischer Wert. Auch der VO₂max-Wert einer Uhr ist nur ungefähr.',
   'Garmin and Cooper Institute are names of their owners; the app is not affiliated with them.': 'Garmin und Cooper Institute sind Namen ihrer Inhaber; die App ist nicht mit ihnen verbunden.',
+  'A new version of Runkee': 'Neue Version von Runkee',
+  'An update is available in Google Play. Install it now?': 'In Google Play ist ein Update verfügbar. Jetzt installieren?',
+  'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Untergrenze jeder Kategorie: ein VO₂max ab diesem Wert. Die Zahl unter dem Namen ist das Perzentil: der Anteil Gleichaltriger, vor dem du liegst, in %.',
+  'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Quelle der Tabellen: The Cooper Institute® (www.CooperInstitute.org), wie von Garmin veröffentlicht. © The Cooper Institute. Alle Rechte liegen beim Inhaber.',
+  'Outlined blocks': 'Blöcke mit dünnem Rahmen',
 };
 
 const _ro = <String, String>{
@@ -906,4 +911,9 @@ const _ro = <String, String>{
   'Here age counts smoothly: the thresholds between neighbouring bands are recalculated for your exact age. For a man with a VO₂max of 40 the table gives the same rating (64) at 50 and at 59; here it is 57 at 50 and 72 at 59.': 'Aici vârsta contează gradual: pragurile dintre benzile vecine se recalculează pentru vârsta ta exactă. Pentru un bărbat cu VO₂max 40, tabelul dă aceeași evaluare (64) la 50 și la 59 de ani; aici este 57 la 50 și 72 la 59.',
   'The score of 0–100 shows the place among peers: 50 is about the middle, 80 is better than most, 95 and above is the top. It is a guide, not a medical figure. The VO₂max figure of a watch is approximate too.': 'Scorul de 0–100 arată locul printre persoanele de aceeași vârstă: 50 este aproximativ la mijloc, 80 este mai bun decât majoritatea, 95 și peste înseamnă top. Este o orientare, nu o valoare medicală. Nici valoarea VO₂max a unui ceas nu este exactă.',
   'Garmin and Cooper Institute are names of their owners; the app is not affiliated with them.': 'Garmin și Cooper Institute sunt nume ale proprietarilor lor; aplicația nu este afiliată cu ei.',
+  'A new version of Runkee': 'Versiune nouă Runkee',
+  'An update is available in Google Play. Install it now?': 'Este disponibilă o actualizare în Google Play. O instalezi acum?',
+  'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Limita inferioară a fiecărei categorii: un VO₂max de la această valoare în sus. Numărul de sub nume este percentila: ce procent dintre persoanele de aceeași vârstă depășești.',
+  'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Sursa tabelelor: The Cooper Institute® (www.CooperInstitute.org), așa cum sunt publicate de Garmin. © The Cooper Institute. Toate drepturile aparțin proprietarului.',
+  'Outlined blocks': 'Blocuri cu contur subțire',
 };

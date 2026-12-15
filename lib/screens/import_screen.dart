@@ -7,6 +7,8 @@ import '../models/palette.dart';
 import '../services/archive_import.dart';
 import '../services/folder_store.dart';
 import '../services/garmin_client.dart';
+import '../services/settings_store.dart';
+import '../widgets/summary_view.dart' show blockMenuShape;
 import 'garmin_screen.dart';
 
 /// Bring a whole archive into the workouts folder: a Garmin data-export ZIP
@@ -136,7 +138,9 @@ class _ImportScreenState extends State<ImportScreen> {
 
   Widget _card(String title, String text, String button, IconData icon, VoidCallback? onTap) => Card(
         color: pal.surface,
-        margin: const EdgeInsets.only(bottom: 14),
+        shape: blockMenuShape(pal),
+        elevation: SettingsStore.apple.value ? 0 : null,
+        margin: EdgeInsets.only(bottom: SettingsStore.apple.value ? 2 : 14),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -161,7 +165,9 @@ class _ImportScreenState extends State<ImportScreen> {
         );
     return Card(
       color: pal.surface,
-      margin: const EdgeInsets.only(bottom: 14),
+      shape: blockMenuShape(pal),
+      elevation: SettingsStore.apple.value ? 0 : null,
+      margin: EdgeInsets.only(bottom: SettingsStore.apple.value ? 2 : 14),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
