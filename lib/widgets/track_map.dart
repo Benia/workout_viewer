@@ -160,6 +160,9 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     final zt = _camZoom ?? cam.zoom;
     final dLat = tgt.latitude - c.latitude, dLon = tgt.longitude - c.longitude;
     final dZ = zt - cam.zoom;
+    // zooming out (the stretch would leave the screen) goes briskly; zooming in eases in
+    // slowly, so bends of the route do not make the map breathe
+    final kz = 1 - math.exp(-dtMs.clamp(0.0, 100.0) / (dZ < 0 ? 90.0 : 300.0));
     // close enough (well under a pixel, a hair of a zoom level): snap and stop
     final degPerPx = 360 / (256 * math.pow(2, cam.zoom));
     if (dLat.abs() < degPerPx * 0.3 && dLon.abs() < degPerPx * 0.3 && dZ.abs() < 0.004) {
@@ -167,7 +170,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       _stopGlide();
       return;
     }
-    _ctrl.move(LatLng(c.latitude + dLat * k, c.longitude + dLon * k), cam.zoom + dZ * k);
+    _ctrl.move(LatLng(c.latitude + dLat * k, c.longitude + dLon * k), cam.zoom + dZ * kz);
   }
 
   // runner marker: follows the cursor every frame, closing ~1-e^(-dt/60ms) of the gap
@@ -574,7 +577,6 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     super.didUpdateWidget(old);
     if (old.series != widget.series) {
       _buildAll();
-      _zoomSpan = null;
       _userMoved = false; // a new workout: fit it again
       _openedAt = DateTime.now();
     }
@@ -631,7 +633,6 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   // bounds of the stretch, kept while the stretch list is the same instance
   LatLngBounds? _segBounds;
   Object? _segBoundsOf;
-  double? _zoomSpan; // chart span the zoom was last fitted to
   bool _syncQueued = false;
 
   void _scheduleSync() {
@@ -650,16 +651,9 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       final b = _segBounds!;
       final cam = CameraFit.bounds(bounds: b, padding: _fitPad, maxZoom: 19).fit(_ctrl.camera);
       final zNow = _camZoom ?? _ctrl.camera.zoom;
-      // the zoom follows only a change of the chart's span (a pinch on the chart); while the
-      // stretch just slides along (playback, scrolling) the zoom stays and the map only pans —
-      // re-fitting every bend of the route made it breathe and reload tiles
-      final span = widget.segT1 - widget.segT0;
-      final spanChanged = _zoomSpan == null || span <= 0 || (span / _zoomSpan! - 1).abs() > 0.03;
-      double? z;
-      if (spanChanged) {
-        _zoomSpan = span;
-        if ((cam.zoom - zNow).abs() > 0.05) z = cam.zoom;
-      }
+      // the stretch always fits the screen: the zoom follows the fitting zoom continuously
+      // (no 0.05 steps, they showed as small jumps); see _camStep for how fast it goes
+      final double? z = (cam.zoom - zNow).abs() > 0.002 ? cam.zoom : null;
       if (widget.followRunner) {
         final c = (widget.showRunner ? _cursor() : null) ?? b.center;
         _glideTo(c, zoom: z);
