@@ -53,7 +53,9 @@ class _LapsTableState extends State<LapsTable> {
   static const _rowH = 38.0;
   // lap (circle with its number), km, time, pace, GAP, HR start, HR avg, HR max, EF,
   // then (when the file has them) power, cadence, ascent
-  static const _flex = [5, 6, 8, 8, 8, 5, 5, 5, 5, 6, 6, 9];
+  // column widths, worked out in build from the widest text of each column (fonts are
+  // never shrunk: a table wider than the screen scrolls sideways)
+  List<double> _cw = List.filled(12, 40);
 
   final _scroll = ScrollController();
   int? _a, _b; // rows of the long press going on now (0-based)
@@ -196,15 +198,9 @@ class _LapsTableState extends State<LapsTable> {
     );
   }
 
-  Widget _cell(int col, Widget child, {Alignment align = Alignment.centerRight}) => Expanded(
-        flex: _flex[col],
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: Align(
-            alignment: align,
-            child: FittedBox(fit: BoxFit.scaleDown, child: child),
-          ),
-        ),
+  Widget _cell(int col, Widget child, {Alignment align = Alignment.center}) => SizedBox(
+        width: _cw[col],
+        child: Align(alignment: align, child: child),
       );
 
   Widget _pill(double? hr, TextStyle st) => Container(
@@ -307,6 +303,60 @@ class _LapsTableState extends State<LapsTable> {
     final hasPow = widget.series.hasPower;
     final hasCad = widget.series.hasCadence;
     bool shown(int k) => k < 9 || (k == 9 && hasPow) || (k == 10 && hasCad) || k == 11;
+    // widest text per column, at the phone's own font size
+    final scaler = MediaQuery.textScalerOf(context);
+    double tw(String t, TextStyle st) {
+      var w = 0.0;
+      for (final line in t.split('\n')) {
+        final tp = TextPainter(text: TextSpan(text: line, style: st), textDirection: TextDirection.ltr, textScaler: scaler)
+          ..layout();
+        w = math.max(w, tp.width);
+      }
+      return w;
+    }
+    final ps = cs.copyWith(fontWeight: FontWeight.w700); // text in the coloured pills
+    String num0(double? v) => v?.round().toString() ?? '–';
+    final cells = <List<(String, TextStyle, double)>>[
+      [],
+      [for (final l in laps) (_km(l.distanceM), cs, 0.0)],
+      [for (final l in laps) (fmtHms(l.timeSec), cs, 0.0)],
+      [for (final l in laps) (l.pace == null ? '–' : fmtPace(l.pace!), ps, 10.0)],
+      [for (final l in laps) (x[l.index]?.$1 == null ? '–' : fmtPace(x[l.index]!.$1!), ps, 10.0)],
+      [for (final l in laps) (num0(x[l.index]?.$2), ps, 10.0)],
+      [for (final l in laps) (num0(l.avgHr), ps, 10.0)],
+      [for (final l in laps) (num0(l.maxHr), ps, 10.0)],
+      [for (final _ in laps) ('0,00', cs, 0.0)],
+      [for (final l in laps) (num0(x[l.index]?.$4), cs, 0.0)],
+      [for (final l in laps) (num0(l.avgCad), cs, 0.0)],
+      [
+        for (final l in laps)
+          ('${l.ascentM == null ? '–' : '+${l.ascentM!.round()}'} / ${l.descentM == null ? '–' : '-${l.descentM!.round()}'}', cs, 0.0)
+      ],
+    ];
+    final cw = List<double>.filled(12, 0);
+    cw[0] = 36;
+    for (var k = 1; k < 12; k++) {
+      var w = tw(heads[k], hs);
+      for (final (t, st, extra) in cells[k]) {
+        w = math.max(w, tw(t, st) + extra);
+      }
+      cw[k] = (w + 10).ceilToDouble(); // 5 on each side
+    }
+    var total = 12.0; // row padding 6 + 6
+    for (var k = 0; k < 12; k++) {
+      if (!shown(k)) cw[k] = 0;
+      total += cw[k];
+    }
+    final avail = MediaQuery.of(context).size.width;
+    if (total < avail) {
+      // room to spare: widen every column alike (the text keeps its size)
+      final f = (avail - 12) / (total - 12);
+      for (var k = 0; k < 12; k++) {
+        cw[k] *= f;
+      }
+      total = avail;
+    }
+    _cw = cw;
     final picked = _all;
 
     return Column(
@@ -340,14 +390,23 @@ class _LapsTableState extends State<LapsTable> {
                   ),
                 ),
         ),
+        // header and rows scroll sideways together when the table is wider than the screen
+        Expanded(
+          child: LayoutBuilder(
+            builder: (_, box) => SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: math.max(total, box.maxWidth),
+                height: box.maxHeight,
+                child: Column(children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6),
           child: Row(children: [
             for (var k = 0; k < heads.length; k++)
               if (shown(k))
               k == 0
-                  ? Expanded(
-                      flex: _flex[0],
+                  ? SizedBox(
+                      width: _cw[0],
                       // select / clear all
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
@@ -362,8 +421,8 @@ class _LapsTableState extends State<LapsTable> {
                     )
                   : k == 4 || k == 8
                       // GAP and EF: what they mean, on a tap
-                      ? Expanded(
-                          flex: _flex[k],
+                      ? SizedBox(
+                          width: _cw[k],
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: () => k == 4
@@ -417,8 +476,8 @@ class _LapsTableState extends State<LapsTable> {
                 final e = x[l.index];
                 final row = Row(children: [
                   // the circle with the lap number is the working / non-working switch
-                  Expanded(
-                    flex: _flex[0],
+                  SizedBox(
+                    width: _cw[0],
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () => widget.onToggle(l),
@@ -484,6 +543,11 @@ class _LapsTableState extends State<LapsTable> {
                   ),
                 );
               },
+            ),
+          ),
+        ),
+                ]),
+              ),
             ),
           ),
         ),
