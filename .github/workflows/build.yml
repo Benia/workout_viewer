@@ -15,9 +15,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -70,17 +70,17 @@ jobs:
           flutter build apk --release --flavor play --dart-define=FLAVOR=play --dart-define=ARCGIS_KEY="$ARCGIS_API_KEY" --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols/play-apk
           cp build/app/outputs/flutter-apk/app-play-release.apk "runkee-play-test-${VNAME}.apk"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: runkee-lab-apk
           path: ${{ env.APK }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: runkee-play-aab
           path: ${{ env.AAB }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: runkee-play-test-apk
           path: runkee-play-test-*.apk
@@ -88,7 +88,7 @@ jobs:
       # De-obfuscation symbols: needed to read a crash stack trace from an obfuscated
       # build. Keep the one matching each release; Play Console also accepts the AAB's
       # own symbols on upload.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: runkee-debug-symbols
           path: build/symbols

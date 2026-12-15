@@ -313,7 +313,7 @@ async function tester(request, env) {
   if (!testers(env).has(email)) return err(403, 'not_listed');
   if ((await checkIntegrity(integrityToken, env)) === false) return err(403, 'integrity');
 
-  const days = parseInt(env.TESTER_DAYS || '365', 10);
+  const days = parseInt(env.TESTER_DAYS || '36500', 10);
   const maxDev = parseInt(env.MAX_DEVICES || '2', 10);
   const k = `t:${email}`;
   const rec = (await env.KV.get(k, 'json')) || { first: now(), devices: [] };
@@ -343,7 +343,7 @@ async function refresh(request, env) {
     const email = name.slice(2);
     if (!testers(env).has(email)) continue;
     const rec = await env.KV.get(name, 'json');
-    if (rec && rec.devices.includes(device) && rec.first + parseInt(env.TESTER_DAYS || '365', 10) * DAY === p.u) {
+    if (rec && rec.devices.includes(device) && rec.first + parseInt(env.TESTER_DAYS || '36500', 10) * DAY === p.u) {
       alive = true;
       break;
     }

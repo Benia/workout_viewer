@@ -14,7 +14,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../flavor.dart';
 
 /// What the person may use: Runkee Lab is open, Runkee for Google Play has a free part and a
-/// subscription ("Premium"); testers of the closed test get Premium for a year as a gift.
+/// subscription ("Premium"); testers of the closed test get Premium as a gift (TESTER_DAYS, now 100 years = no practical end).
 ///
 /// If buying is not possible (no store, no connection, any error) the app simply stays in its
 /// free part: nothing here shows a payment error on its own, the paywall only says so when the

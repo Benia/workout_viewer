@@ -1,8 +1,11 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../flavor.dart';
 import '../l10n.dart';
 import '../models/palette.dart';
 import '../services/folder_store.dart';
@@ -267,10 +270,9 @@ class _SegmentScreenState extends State<SegmentScreen> {
         padding: const EdgeInsets.all(10),
         decoration: _deco,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(
-            height: 170,
-            width: double.infinity,
-            child: CustomPaint(painter: _RoutePainter(r.tr, r.a0, r.a1, pal)),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: SizedBox(height: 200, width: double.infinity, child: _SegMap(r: r, pal: pal)),
           ),
           const SizedBox(height: 6),
           Text('${tr('Эталон — последняя тренировка', 'Reference — the latest workout')}: ${_dm(r.when)}',
@@ -285,24 +287,95 @@ class _SegmentScreenState extends State<SegmentScreen> {
           padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
           child: Text(s,
               textAlign: align,
+              maxLines: 1,
+              softWrap: false,
               style: TextStyle(fontSize: size, fontWeight: bold ? FontWeight.w800 : FontWeight.w400, color: color ?? pal.text)),
+        ),
+      );
+
+  /// Width of a column: its widest text (bold, as the reference row) plus the cell padding,
+  /// so no heading or value ever wraps or has to shrink.
+  static double _colW(Iterable<String> texts, {double size = 12.5}) {
+    var w = 0.0;
+    for (final t in texts) {
+      final tp = TextPainter(
+        text: TextSpan(text: t, style: TextStyle(fontSize: size, fontWeight: FontWeight.w800)),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      w = math.max(w, tp.width);
+    }
+    return w.ceilToDouble() + 10;
+  }
+
+  /// EF of a stretch: speed (m/min) per heart beat.
+  static double? _ef(SegStat s) => s.hr > 0 && s.time > 0 ? s.dist / (s.time / 60) / s.hr : null;
+
+  /// Red (the lowest EF in the table) through yellow to green (the highest).
+  static Color _efColor(double v, double lo, double hi) {
+    if (hi - lo < 1e-9) return const Color(0xFF9E9D24);
+    final k = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+    const red = Color(0xFFD32F2F), yellow = Color(0xFFE0A000), green = Color(0xFF2E7D32);
+    return k < 0.5 ? Color.lerp(red, yellow, k * 2)! : Color.lerp(yellow, green, (k - 0.5) * 2)!;
+  }
+
+  void _explainEf() => showDialog(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(tr('EF — фактор эффективности', 'EF — efficiency factor')),
+          content: Text(tr(
+              'Средняя скорость на участке (м/мин), делённая на средний пульс, — метры на один удар сердца. '
+                  'Чем выше, тем экономичнее бег. Цвет — от красного (ниже всех в таблице) через жёлтый к зелёному (выше всех).',
+              'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. '
+                  'Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).')),
+          actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
         ),
       );
 
   Widget _workoutsCard() {
     final refLen = widget.seg.refLen;
     var warn = false;
+    String dateOf(_Row r) => _dm(r.when).substring(0, 5) + '.${(r.when.year % 100).toString().padLeft(2, '0')}';
+    String lenOf(_Row r) => '${r.stat.dist.round()}${(r.stat.dist - refLen).abs() / refLen > 0.03 ? '⚠' : ''}';
+    String hrOf(_Row r) => r.stat.hr > 0 ? '${r.stat.hr.round()}' : '—';
+    String efOf(_Row r) => _ef(r.stat) != null ? Lang.num(_ef(r.stat)!.toStringAsFixed(2)) : '—';
+    final wDate = _colW([tr('Дата', 'Date'), for (final r in _rows) dateOf(r)]);
+    final wLen = _colW([tr('Длина', 'Len.'), for (final r in _rows) lenOf(r)]);
+    final wTime = _colW([tr('Время', 'Time'), for (final r in _rows) _hms(r.stat.time)]);
+    final wPace = _colW([tr('Темп', 'Pace'), for (final r in _rows) _hms(r.stat.pace)]);
+    final wHr = _colW([tr('Пульс', 'HR'), for (final r in _rows) hrOf(r)]);
+    final wEf = _colW(['EF', for (final r in _rows) efOf(r)]);
     final rows = <Widget>[
       Row(children: [
-        SizedBox(width: 36),
-        _cell(tr('Дата', 'Date'), w: 62, color: pal.muted, bold: true),
-        _cell(tr('Длина', 'Length'), w: 58, color: pal.muted, bold: true),
-        _cell(tr('Время', 'Time'), w: 52, color: pal.muted, bold: true),
-        _cell(tr('Темп', 'Pace'), w: 50, color: pal.muted, bold: true),
-        _cell(tr('Пульс', 'HR'), w: 46, color: pal.muted, bold: true),
-        _cell(tr('Стоянки', 'Stops'), w: 58, color: pal.muted, bold: true),
+        SizedBox(width: 32),
+        _cell(tr('Дата', 'Date'), w: wDate, color: pal.muted, bold: true),
+        _cell(tr('Длина', 'Len.'), w: wLen, color: pal.muted, bold: true),
+        _cell(tr('Время', 'Time'), w: wTime, color: pal.muted, bold: true),
+        _cell(tr('Темп', 'Pace'), w: wPace, color: pal.muted, bold: true),
+        _cell(tr('Пульс', 'HR'), w: wHr, color: pal.muted, bold: true),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _explainEf,
+          child: SizedBox(
+            width: wEf,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
+              child: Text('EF',
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: pal.muted,
+                      decoration: TextDecoration.underline,
+                      decorationStyle: TextDecorationStyle.dotted)),
+            ),
+          ),
+        ),
       ]),
     ];
+    final efs = [for (final r in _rows) if (_ef(r.stat) != null) _ef(r.stat)!];
+    final efLo = efs.isEmpty ? 0.0 : efs.reduce(math.min), efHi = efs.isEmpty ? 0.0 : efs.reduce(math.max);
     for (final r in _rows) {
       final on = !_off.contains(r.id);
       final diff = (r.stat.dist - refLen).abs() / refLen > 0.03;
@@ -312,16 +385,17 @@ class _SegmentScreenState extends State<SegmentScreen> {
         onTap: r.ref ? null : () => _toggle(r),
         child: Row(children: [
           SizedBox(
-            width: 36,
+            width: 32,
             child: Icon(r.ref || on ? Icons.check_circle : Icons.radio_button_unchecked,
                 size: 18, color: r.ref || on ? (pal.dark ? const Color(0xFF81C784) : const Color(0xFF2E7D32)) : pal.muted),
           ),
-          _cell(_dm(r.when).substring(0, 5) + '.${r.when.year % 100}', w: 62, bold: r.ref, color: c),
-          _cell('${r.stat.dist.round()}${diff ? ' ⚠' : ''}', w: 58, bold: r.ref, color: diff ? const Color(0xFFE08A00) : c),
-          _cell(_hms(r.stat.time), w: 52, bold: r.ref, color: c),
-          _cell(_hms(r.stat.pace), w: 50, bold: r.ref, color: c),
-          _cell(r.stat.hr > 0 ? '${r.stat.hr.round()}' : '—', w: 46, bold: r.ref, color: c),
-          _cell(r.stat.stops >= 5 ? '${r.stat.stops.round()} ${tr('с', 's')}' : '—', w: 58, bold: r.ref, color: c),
+          _cell(dateOf(r), w: wDate, bold: r.ref, color: c),
+          _cell(lenOf(r), w: wLen, bold: r.ref, color: diff ? const Color(0xFFE08A00) : c),
+          _cell(_hms(r.stat.time), w: wTime, bold: r.ref, color: c),
+          _cell(_hms(r.stat.pace), w: wPace, bold: r.ref, color: c),
+          _cell(hrOf(r), w: wHr, bold: r.ref, color: c),
+          _cell(efOf(r),
+              w: wEf, bold: true, color: _ef(r.stat) != null && on ? _efColor(_ef(r.stat)!, efLo, efHi) : pal.muted),
         ]),
       ));
     }
@@ -336,8 +410,8 @@ class _SegmentScreenState extends State<SegmentScreen> {
         SingleChildScrollView(scrollDirection: Axis.horizontal, child: Column(children: rows)),
         const SizedBox(height: 6),
         Text(
-            tr('● — в сравнении (нажми, чтобы убрать). Жирная строка — эталон. Стоянки — время на месте или шагом медленнее 2,5 км/ч.',
-                '● — in the comparison (tap to leave out). The bold row is the reference. Stops — time standing or slower than 2.5 km/h.'),
+            tr('● — в сравнении (нажми, чтобы убрать). Жирная строка — эталон. EF — нажми на заголовок.',
+                '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.'),
             style: TextStyle(fontSize: 11.5, color: pal.muted)),
         if (warn)
           Text(tr('⚠ — длина отличается от эталона больше чем на 3 %: маршрут шёл иначе.',
@@ -353,19 +427,21 @@ class _SegmentScreenState extends State<SegmentScreen> {
     final parts = [for (final r in on) segParts(r.tr, r.a0, r.a1, fr)];
     final len = widget.seg.refLen;
     String lab(int i) => '${(fr[i] * len).round()}–${(fr[i + 1] * len).round()}';
+    final wPart = _colW([tr('Часть, м', 'Part, m'), tr('Итого', 'Total'), for (var i = 0; i + 1 < fr.length; i++) lab(i)]);
+    final wCol = math.max(64.0, _colW([for (final r in on) _dmShort(r.when)]));
     final head = Row(children: [
-      _cell(tr('Часть, м', 'Part, m'), w: 86, color: pal.muted, bold: true, align: TextAlign.left),
-      for (final r in on) _cell(_dmShort(r.when), w: 64, color: pal.muted, bold: true),
+      _cell(tr('Часть, м', 'Part, m'), w: wPart, color: pal.muted, bold: true, align: TextAlign.left),
+      for (final r in on) _cell(_dmShort(r.when), w: wCol, color: pal.muted, bold: true),
     ]);
     final body = <Widget>[];
     for (var i = 0; i + 1 < fr.length; i++) {
       body.add(Container(
         decoration: BoxDecoration(border: Border(top: BorderSide(color: pal.muted.withOpacity(0.18), width: 0.5))),
         child: Row(children: [
-          _cell(lab(i), w: 86, align: TextAlign.left),
+          _cell(lab(i), w: wPart, align: TextAlign.left),
           for (var k = 0; k < on.length; k++)
             SizedBox(
-              width: 64,
+              width: wCol,
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(children: [
@@ -382,10 +458,10 @@ class _SegmentScreenState extends State<SegmentScreen> {
     body.add(Container(
       decoration: BoxDecoration(border: Border(top: BorderSide(color: pal.muted.withOpacity(0.5), width: 1))),
       child: Row(children: [
-        _cell(tr('Итого', 'Total'), w: 86, bold: true, align: TextAlign.left),
+        _cell(tr('Итого', 'Total'), w: wPart, bold: true, align: TextAlign.left),
         for (final r in on)
           SizedBox(
-            width: 64,
+            width: wCol,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Column(children: [
@@ -412,7 +488,72 @@ class _SegmentScreenState extends State<SegmentScreen> {
   }
 }
 
-/// The reference stretch on a plain canvas (no map tiles): the route, its start and its end.
+/// The reference stretch on a map (Lab: OpenStreetMap; Play: the licensed Esri map), fitted
+/// to the stretch, not movable: the route, its start and its end.
+class _SegMap extends StatelessWidget {
+  final _Row r;
+  final Palette pal;
+  const _SegMap({required this.r, required this.pal});
+
+  static const _key = String.fromEnvironment('ARCGIS_KEY');
+  static const bool _esri = !isLab && _key != '';
+  static const _esriBase =
+      'https://static-map-tiles-api.arcgis.com/arcgis/rest/services/static-basemap-tiles-service/v1';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = r.tr;
+    final pts = [for (var i = r.a0; i <= r.a1; i++) LatLng(t.lat[i], t.lon[i])];
+    if (pts.length < 2) return CustomPaint(painter: _RoutePainter(t, r.a0, r.a1, pal));
+    Widget dot(Color c) => Container(
+          decoration: BoxDecoration(color: c, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 2)),
+        );
+    return Stack(children: [
+      FlutterMap(
+        options: MapOptions(
+          initialCameraFit: CameraFit.bounds(bounds: LatLngBounds.fromPoints(pts), padding: const EdgeInsets.all(24)),
+          interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
+        ),
+        children: [
+          if (_esri)
+            TileLayer(
+              urlTemplate: '$_esriBase/${pal.dark ? 'arcgis/navigation-night' : 'arcgis/outdoor'}'
+                  '/static/tile/{z}/{y}/{x}?token=$_key',
+              userAgentPackageName: 'app.runkee',
+              tileSize: 512,
+              zoomOffset: -1,
+              maxNativeZoom: 19,
+            )
+          else
+            TileLayer(
+              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+              userAgentPackageName: 'com.workout.viewer',
+              maxNativeZoom: 19,
+              tileBuilder: pal.dark ? darkModeTileBuilder : null,
+            ),
+          PolylineLayer(polylines: [
+            Polyline(points: pts, strokeWidth: 6, color: Colors.white),
+            Polyline(points: pts, strokeWidth: 3.5, color: pal.pace),
+          ]),
+          MarkerLayer(markers: [
+            Marker(point: pts.first, width: 14, height: 14, child: dot(const Color(0xFF2E7D32))),
+            Marker(point: pts.last, width: 14, height: 14, child: dot(const Color(0xFFC62828))),
+          ]),
+        ],
+      ),
+      Positioned(
+        right: 4,
+        bottom: 2,
+        child: Text(
+          _esri ? 'Powered by Esri · Esri, TomTom, Garmin, © OpenStreetMap' : '© OpenStreetMap',
+          style: TextStyle(fontSize: 9, color: pal.dark ? Colors.white70 : Colors.black54),
+        ),
+      ),
+    ]);
+  }
+}
+
+/// The reference stretch on a plain canvas (fallback): the route, its start and its end.
 class _RoutePainter extends CustomPainter {
   final SegTrack t;
   final int a0, a1;

@@ -436,13 +436,19 @@ class _AnalysisViewState extends State<AnalysisView> {
                 Expanded(
                   child: Text(name, style: ts, maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
+                const SizedBox(width: 12),
                 if (_busy == f.uri)
                   const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
                 else if (_failed.contains(_key(f)))
                   Text('—', style: TextStyle(color: pal.muted))
                 else if (it?.drift != null)
-                  Text('${it!.drift! >= 0 ? '' : '−'}${Lang.num(it.drift!.abs().toStringAsFixed(1))} %',
-                      style: ts.copyWith(color: _driftColor(it.drift!, pal), fontWeight: FontWeight.w700)),
+                  SizedBox(
+                    width: 62,
+                    child: Text('${it!.drift! >= 0 ? '' : '−'}${Lang.num(it.drift!.abs().toStringAsFixed(1))} %',
+                        textAlign: TextAlign.right,
+                        maxLines: 1,
+                        style: ts.copyWith(color: _driftColor(it.drift!, pal), fontWeight: FontWeight.w700)),
+                  ),
               ]),
             ),
           );
@@ -558,6 +564,15 @@ class _DriftPainter extends _AnPainter {
 class _ZonesPainter extends _AnPainter {
   _ZonesPainter(super.items, super.pal);
 
+  // full colours (no pastel haze), the same by day and at night
+  static const _solidZones = [
+    Color(0xFF3D72C4),
+    Color(0xFF3E9E3A),
+    Color(0xFFC99A00),
+    Color(0xFFDB6A0C),
+    Color(0xFFDE3A3A),
+  ];
+
   @override
   void paint(Canvas c, Size size) {
     final r = plotOf(size);
@@ -575,7 +590,7 @@ class _ZonesPainter extends _AnPainter {
       for (var i = 0; i < z.length; i++) {
         final h = z[i] * r.height;
         if (h <= 0) continue;
-        c.drawRect(Rect.fromLTRB(x - w / 2, y - h, x + w / 2, y), Paint()..color = zoneColorOf(pal.pillZones, i, z.length));
+        c.drawRect(Rect.fromLTRB(x - w / 2, y - h, x + w / 2, y), Paint()..color = zoneColorOf(_solidZones, i, z.length));
         y -= h;
       }
     }

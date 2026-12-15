@@ -489,6 +489,9 @@ const _de = <String, String>{
   'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Untergrenze jeder Kategorie: ein VO₂max ab diesem Wert. Die Zahl unter dem Namen ist das Perzentil: der Anteil Gleichaltriger, vor dem du liegst, in %.',
   'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Quelle der Tabellen: The Cooper Institute® (www.CooperInstitute.org), wie von Garmin veröffentlicht. © The Cooper Institute. Alle Rechte liegen beim Inhaber.',
   'Outlined blocks': 'Blöcke mit dünnem Rahmen',
+  'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Durchschnittsgeschwindigkeit auf dem Abschnitt (m/min) geteilt durch die durchschnittliche Herzfrequenz — Meter pro Herzschlag. Höher bedeutet ökonomischeres Laufen. Farbe: von Rot (niedrigster Wert der Tabelle) über Gelb zu Grün (höchster).',
+  '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — im Vergleich (tippen zum Weglassen). Die fette Zeile ist die Referenz. EF — auf die Überschrift tippen.',
+  'Len.': 'Länge',
 };
 
 const _ro = <String, String>{
@@ -916,4 +919,7 @@ const _ro = <String, String>{
   'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Limita inferioară a fiecărei categorii: un VO₂max de la această valoare în sus. Numărul de sub nume este percentila: ce procent dintre persoanele de aceeași vârstă depășești.',
   'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Sursa tabelelor: The Cooper Institute® (www.CooperInstitute.org), așa cum sunt publicate de Garmin. © The Cooper Institute. Toate drepturile aparțin proprietarului.',
   'Outlined blocks': 'Blocuri cu contur subțire',
+  'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Viteza medie pe tronson (m/min) împărțită la pulsul mediu — metri pe bătaie de inimă. Mai mare înseamnă alergare mai economică. Culoare: de la roșu (cea mai mică din tabel) prin galben la verde (cea mai mare).',
+  '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — în comparație (atinge pentru a exclude). Rândul îngroșat este referința. EF — atinge titlul.',
+  'Len.': 'Lung.',
 };

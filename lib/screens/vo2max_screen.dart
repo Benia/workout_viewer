@@ -448,11 +448,24 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
               );
             }),
             const SizedBox(height: 4),
-            Text(
-              _sel != null && _sel! < pts.length
-                  ? '${_dmy(pts[_sel!].t)} · VO₂max ${_f1(pts[_sel!].v)} · ${tr('оценка', 'score')} ${pts[_sel!].s}'
-                  : tr('Нажми на точку: дата, значение, оценка.', 'Tap a point: date, value, score.'),
-              style: TextStyle(fontSize: 13, color: pal.muted),
+            SizedBox(
+              width: double.infinity,
+              child: _sel != null && _sel! < pts.length
+                  ? Text.rich(
+                      TextSpan(style: TextStyle(fontSize: 13, color: pal.muted), children: [
+                        TextSpan(text: '${_dmy(pts[_sel!].t)} · '),
+                        TextSpan(
+                            text: 'VO₂max ${_f1(pts[_sel!].v)}',
+                            style: TextStyle(color: cV, fontWeight: FontWeight.w800)),
+                        const TextSpan(text: ' · '),
+                        TextSpan(
+                            text: '${tr('оценка', 'score')} ${pts[_sel!].s}',
+                            style: TextStyle(color: cS, fontWeight: FontWeight.w800)),
+                      ]),
+                      textAlign: TextAlign.center,
+                    )
+                  : Text(tr('Нажми на точку: дата, значение, оценка.', 'Tap a point: date, value, score.'),
+                      textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: pal.muted)),
             ),
           ],
           if (_scanning)
@@ -516,11 +529,11 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
 
   Widget _scale(Palette pal, List<double> th) {
     final rows = <(Vo2Cat, String)>[
-      (Vo2Calc.cats[4], '${_f1(th[3])} +'),
-      (Vo2Calc.cats[3], '${_f1(th[2])} – ${_f1(th[3] - 0.1)}'),
-      (Vo2Calc.cats[2], '${_f1(th[1])} – ${_f1(th[2] - 0.1)}'),
-      (Vo2Calc.cats[1], '${_f1(th[0])} – ${_f1(th[1] - 0.1)}'),
-      (Vo2Calc.cats[0], '< ${_f1(th[0])}'),
+      (Vo2Calc.cats[4], '${_f1(th[3])}+'),
+      (Vo2Calc.cats[3], '${_f1(th[2])}-${_f1(th[3] - 0.1)}'),
+      (Vo2Calc.cats[2], '${_f1(th[1])}-${_f1(th[2] - 0.1)}'),
+      (Vo2Calc.cats[1], '${_f1(th[0])}-${_f1(th[1] - 0.1)}'),
+      (Vo2Calc.cats[0], '<${_f1(th[0])}'),
     ];
     return SummaryCard(pal: pal, icon: Icons.stacked_bar_chart, title: tr('Шкала оценок', 'Scale'), children: [
       Text(tr('VO₂max для твоего пола и возраста', 'VO₂max for your sex and age'),
@@ -533,8 +546,8 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
             Container(width: 12, height: 12, decoration: BoxDecoration(color: Color(r.$1.color), shape: BoxShape.circle)),
             const SizedBox(width: 8),
             Expanded(child: Text(tr(r.$1.ru, r.$1.en), style: TextStyle(color: pal.text, fontSize: 15, fontWeight: FontWeight.w800))),
-            SizedBox(width: 62, child: Text('${r.$1.from}–${r.$1.to}', style: TextStyle(color: pal.muted, fontSize: 15))),
-            SizedBox(width: 100, child: Text(r.$2, textAlign: TextAlign.right, style: TextStyle(color: pal.text, fontSize: 15))),
+            SizedBox(width: 72, child: Text('${r.$1.from}-${r.$1.to}', maxLines: 1, softWrap: false, style: TextStyle(color: pal.muted, fontSize: 15))),
+            SizedBox(width: 90, child: Text(r.$2, textAlign: TextAlign.right, maxLines: 1, softWrap: false, style: TextStyle(color: pal.text, fontSize: 15))),
           ]),
         ),
     ]);
@@ -673,18 +686,20 @@ class _HistPainter extends CustomPainter {
     tp.paint(c, at.translate(dx, -tp.height / 2));
   }
 
-  void _dashed(Canvas c, Path path, Paint paint) {
-    const pat = [8.0, 3.0, 2.0, 3.0];
-    for (final m in path.computeMetrics()) {
-      var d = 0.0;
-      var i = 0;
-      while (d < m.length) {
-        final len = pat[i % 4];
-        if (i % 2 == 0) c.drawPath(m.extractPath(d, math.min(d + len, m.length)), paint);
-        d += len;
-        i++;
-      }
+  /// A smooth curve through the points (Catmull-Rom as cubic Béziers).
+  static Path _smooth(List<Offset> p) {
+    final path = Path();
+    if (p.isEmpty) return path;
+    path.moveTo(p.first.dx, p.first.dy);
+    for (var i = 0; i + 1 < p.length; i++) {
+      final p0 = i > 0 ? p[i - 1] : p[i];
+      final p1 = p[i], p2 = p[i + 1];
+      final p3 = i + 2 < p.length ? p[i + 2] : p2;
+      final c1 = p1 + (p2 - p0) / 6;
+      final c2 = p2 - (p3 - p1) / 6;
+      path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, p2.dx, p2.dy);
     }
+    return path;
   }
 
   @override
@@ -742,17 +757,8 @@ class _HistPainter extends CustomPainter {
       final x = _x(r, sel!);
       c.drawLine(Offset(x, r.top), Offset(x, r.bottom), Paint()..color = pal.muted.withOpacity(0.6)..strokeWidth = 1);
     }
-    final pV = Path(), pS = Path();
-    for (var i = 0; i < pts.length; i++) {
-      final x = _x(r, i);
-      if (i == 0) {
-        pV.moveTo(x, yV(pts[i].v));
-        pS.moveTo(x, yS(pts[i].s.toDouble()));
-      } else {
-        pV.lineTo(x, yV(pts[i].v));
-        pS.lineTo(x, yS(pts[i].s.toDouble()));
-      }
-    }
+    final pV = _smooth([for (var i = 0; i < pts.length; i++) Offset(_x(r, i), yV(pts[i].v))]);
+    final pS = _smooth([for (var i = 0; i < pts.length; i++) Offset(_x(r, i), yS(pts[i].s.toDouble()))]);
     c.drawPath(
         pV,
         Paint()
@@ -760,16 +766,16 @@ class _HistPainter extends CustomPainter {
           ..strokeWidth = 1.5
           ..strokeJoin = StrokeJoin.round
           ..color = cV);
-    _dashed(
-        c,
+    c.drawPath(
         pS,
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.5
+          ..strokeJoin = StrokeJoin.round
           ..color = cS);
     for (var i = 0; i < pts.length; i++) {
       final x = _x(r, i);
-      final rad = i == sel ? 4.5 : 2.5;
+      final rad = i == sel ? 4.5 : 1.8;
       c.drawCircle(Offset(x, yV(pts[i].v)), rad, Paint()..color = cV);
       c.drawCircle(Offset(x, yS(pts[i].s.toDouble())), rad, Paint()..color = cS);
     }

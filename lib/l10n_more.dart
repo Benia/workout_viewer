@@ -383,6 +383,9 @@ const trEs = <String, String>{
   'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Límite inferior de cada categoría: un VO₂max de este valor o más. El número bajo el nombre es el percentil: el porcentaje de personas de tu edad al que superas.',
   'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Fuente de las tablas: The Cooper Institute® (www.CooperInstitute.org), tal como las publica Garmin. © The Cooper Institute. Todos los derechos pertenecen a su titular.',
   'Outlined blocks': 'Bloques con borde fino',
+  'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Velocidad media en el tramo (m/min) dividida por la frecuencia cardiaca media: metros por latido. Más alto significa carrera más económica. Color: de rojo (el más bajo de la tabla) pasando por amarillo a verde (el más alto).',
+  '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — en la comparación (toca para quitar). La fila en negrita es la referencia. EF: toca el encabezado.',
+  'Len.': 'Long.',
 };
 
 const trFr = <String, String>{
@@ -768,6 +771,9 @@ const trFr = <String, String>{
   'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Limite basse de chaque catégorie : une VO₂max à partir de cette valeur. Le nombre sous le nom est le percentile : la part des personnes de ton âge que tu devances, en %.',
   'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Source des tableaux : The Cooper Institute® (www.CooperInstitute.org), tels que publiés par Garmin. © The Cooper Institute. Tous droits réservés à son titulaire.',
   'Outlined blocks': 'Blocs avec contour fin',
+  'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Vitesse moyenne sur le tronçon (m/min) divisée par la fréquence cardiaque moyenne — mètres par battement. Plus c\'est haut, plus la course est économique. Couleur : du rouge (le plus bas du tableau) au vert (le plus haut) en passant par le jaune.',
+  '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — dans la comparaison (touche pour retirer). La ligne en gras est la référence. EF : touche l\'en-tête.',
+  'Len.': 'Long.',
 };
 
 const trIt = <String, String>{
@@ -1153,6 +1159,9 @@ const trIt = <String, String>{
   'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Limite inferiore di ogni categoria: un VO₂max da questo valore in su. Il numero sotto il nome è il percentile: la quota di coetanei che superi, in %.',
   'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Fonte delle tabelle: The Cooper Institute® (www.CooperInstitute.org), come pubblicate da Garmin. © The Cooper Institute. Tutti i diritti appartengono al titolare.',
   'Outlined blocks': 'Blocchi con bordo sottile',
+  'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Velocità media sul tratto (m/min) divisa per la frequenza cardiaca media: metri per battito. Più alto significa corsa più economica. Colore: dal rosso (il più basso della tabella) attraverso il giallo al verde (il più alto).',
+  '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — nel confronto (tocca per escludere). La riga in grassetto è il riferimento. EF: tocca l\'intestazione.',
+  'Len.': 'Lungh.',
 };
 
 const trPl = <String, String>{
@@ -1538,6 +1547,9 @@ const trPl = <String, String>{
   'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Dolna granica każdej kategorii: VO₂max od tej wartości wzwyż. Liczba pod nazwą to percentyl: jaki odsetek rówieśników wyprzedzasz, w %.',
   'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Źródło tabel: The Cooper Institute® (www.CooperInstitute.org), w postaci publikowanej przez Garmin. © The Cooper Institute. Wszelkie prawa należą do właściciela.',
   'Outlined blocks': 'Bloki w cienkiej ramce',
+  'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Średnia prędkość na odcinku (m/min) podzielona przez średnie tętno — metry na jedno uderzenie serca. Wyżej znaczy bardziej ekonomiczny bieg. Kolor: od czerwonego (najniższy w tabeli) przez żółty do zielonego (najwyższy).',
+  '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — w porównaniu (dotknij, aby wykluczyć). Pogrubiony wiersz to wzorzec. EF — dotknij nagłówka.',
+  'Len.': 'Dług.',
 };
 
 const trPt = <String, String>{
@@ -1923,6 +1935,9 @@ const trPt = <String, String>{
   'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Limite inferior de cada categoria: um VO₂max a partir deste valor. O número sob o nome é o percentil: a parcela de pessoas da sua idade que você supera, em %.',
   'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Fonte das tabelas: The Cooper Institute® (www.CooperInstitute.org), como publicadas pela Garmin. © The Cooper Institute. Todos os direitos pertencem ao titular.',
   'Outlined blocks': 'Blocos com borda fina',
+  'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Velocidade média no trecho (m/min) dividida pela frequência cardíaca média — metros por batimento. Mais alto significa corrida mais econômica. Cor: do vermelho (o mais baixo da tabela) passando pelo amarelo até o verde (o mais alto).',
+  '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — na comparação (toque para retirar). A linha em negrito é a referência. EF — toque no cabeçalho.',
+  'Len.': 'Compr.',
 };
 
 const trJa = <String, String>{
@@ -2308,6 +2323,9 @@ const trJa = <String, String>{
   'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': '各カテゴリーの下限:この値以上の VO₂max。名前の下の数字はパーセンタイルで、同年代のうち上回っている人の割合(%)です。',
   'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': '表の出典:The Cooper Institute®(www.CooperInstitute.org)。Garmin が公開している形式です。© The Cooper Institute. 全ての権利は所有者に帰属します。',
   'Outlined blocks': '細い枠線のブロック',
+  'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': '区間の平均速度(m/分)を平均心拍で割った値、つまり心拍1回あたりのメートル数。高いほど効率的な走りです。色:表の中で最も低い赤から黄色を経て最も高い緑。',
+  '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — 比較に含める(タップで除外)。太字の行が基準です。EF — 見出しをタップ。',
+  'Len.': '長さ',
 };
 
 const trUk = <String, String>{
@@ -2693,6 +2711,9 @@ const trUk = <String, String>{
   'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Нижня межа кожної категорії: VO₂max від цього значення й вище. Число під назвою — перцентиль: яку частку ровесників ти випереджаєш, у %.',
   'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Джерело таблиць: The Cooper Institute® (www.CooperInstitute.org), у вигляді, в якому їх публікує Garmin. © The Cooper Institute. Усі права належать власнику.',
   'Outlined blocks': 'Блоки в тонкій рамці',
+  'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Середня швидкість на ділянці (м/хв), поділена на середній пульс, — метри на один удар серця. Вище — економніший біг. Колір: від червоного (найнижче в таблиці) через жовтий до зеленого (найвище).',
+  '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — у порівнянні (торкнись, щоб прибрати). Жирний рядок — еталон. EF — торкнись заголовка.',
+  'Len.': 'Довж.',
 };
 
 const trNl = <String, String>{
@@ -3078,5 +3099,8 @@ const trNl = <String, String>{
   'The lower limit of each category: a VO₂max of this value or higher. The number under the name is the percentile: the share of your peers you are ahead of, %.': 'Ondergrens van elke categorie: een VO₂max vanaf deze waarde. Het getal onder de naam is het percentiel: het aandeel leeftijdsgenoten dat je voorbij bent, in %.',
   'Source of the tables: The Cooper Institute® (www.CooperInstitute.org), as published by Garmin. © The Cooper Institute. All rights belong to the owner.': 'Bron van de tabellen: The Cooper Institute® (www.CooperInstitute.org), zoals gepubliceerd door Garmin. © The Cooper Institute. Alle rechten berusten bij de eigenaar.',
   'Outlined blocks': 'Blokken met dunne rand',
+  'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Gemiddelde snelheid op het stuk (m/min) gedeeld door de gemiddelde hartslag — meters per hartslag. Hoger betekent zuiniger lopen. Kleur: van rood (laagste in de tabel) via geel naar groen (hoogste).',
+  '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — in de vergelijking (tik om weg te laten). De vette rij is de referentie. EF — tik op de kop.',
+  'Len.': 'Lengte',
 };
 
