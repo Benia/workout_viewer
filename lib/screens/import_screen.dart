@@ -210,9 +210,9 @@ class _ImportScreenState extends State<ImportScreen> {
         backgroundColor: pal.bg,
         appBar: AppBar(
           backgroundColor: pal.appBar,
-          iconTheme: IconThemeData(color: pal.title),
+          iconTheme: IconThemeData(color: pal.barText),
           title: Text(tr('Загрузить архив', 'Import archive'),
-              style: TextStyle(color: pal.title, fontWeight: FontWeight.w800)),
+              style: TextStyle(color: pal.barText, fontWeight: FontWeight.w800)),
         ),
         body: ListView(padding: const EdgeInsets.all(14), children: [
           if (_stats != null) _progress(),

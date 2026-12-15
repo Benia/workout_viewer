@@ -144,13 +144,13 @@ class _GarminScreenState extends State<GarminScreen> {
       backgroundColor: pal.bg,
       appBar: AppBar(
         backgroundColor: pal.appBar,
-        title: Text('Garmin Connect', style: TextStyle(color: pal.title, fontWeight: FontWeight.w800)),
-        iconTheme: IconThemeData(color: pal.title),
+        title: Text('Garmin Connect', style: TextStyle(color: pal.barText, fontWeight: FontWeight.w800)),
+        iconTheme: IconThemeData(color: pal.barText),
         actions: [
           if (_gc.loggedIn)
             IconButton(
               tooltip: tr('Выйти', 'Sign out'),
-              icon: Icon(Icons.logout, color: pal.title),
+              icon: Icon(Icons.logout, color: pal.barText),
               onPressed: _busy ? null : _logout,
             ),
         ],

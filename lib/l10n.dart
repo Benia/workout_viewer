@@ -412,6 +412,7 @@ const _de = <String, String>{
   'Orange': 'Orange',
   'Teal': 'Petrol',
   'Lime': 'Limette',
+  'Blue': 'Blau',
 };
 
 const _ro = <String, String>{
@@ -762,4 +763,5 @@ const _ro = <String, String>{
   'Orange': 'Portocaliu',
   'Teal': 'Turcoaz',
   'Lime': 'Lime',
+  'Blue': 'Albastră',
 };

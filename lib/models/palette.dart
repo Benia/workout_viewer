@@ -34,6 +34,10 @@ class Palette {
   final Color pillText;
   final Color? _panel;
   final Color? _gap;
+  final Color? _barText;
+
+  /// Text and icons on the top bar ([appBar]); the classic theme uses [title] there.
+  Color get barText => _barText ?? title;
 
   /// The 2 px gaps between the panels of the main screen: a tone darker than
   /// the chart's background, so every panel stands apart.
@@ -76,8 +80,10 @@ class Palette {
     required this.pillText,
     Color? panel,
     Color? gap,
+    Color? barText,
   })  : _panel = panel,
-        _gap = gap;
+        _gap = gap,
+        _barText = barText;
 
   static const light = Palette(
     dark: false,
@@ -181,15 +187,14 @@ class Palette {
   }
 
   static Palette _styled(Palette b, AppStyle st, bool dark) {
-    if (st.accent == null) return b;
-    final a = st.accent!;
-    Color mix(Color x, Color y, double t) => Color.lerp(x, y, t)!;
-    final deep = st.deep && dark;
+    if (st.day == null) return b;
+    // a clean solid top bar with white text; light grey panels by day, dark grey at night;
+    // everything else (chart, lines, icons) as in the classic theme
+    final bar = dark ? st.night! : st.day!;
     return Palette(
       dark: b.dark,
-      // true black for the gaps; the chart a hair lighter so they still show
-      bg: deep ? const Color(0xFF0A0A0A) : b.bg,
-      surface: deep ? const Color(0xFF121212) : b.surface,
+      bg: b.bg,
+      surface: b.surface,
       text: b.text,
       muted: b.muted,
       grid10: b.grid10,
@@ -197,20 +202,19 @@ class Palette {
       zoneLine: b.zoneLine,
       zoneDigit: b.zoneDigit,
       lap: b.lap,
-      tagBg: deep ? const Color(0xFF121212) : b.tagBg,
-      overviewBg: deep ? const Color(0xFF0C0C0C) : b.overviewBg,
+      tagBg: b.tagBg,
+      overviewBg: b.overviewBg,
       cursor: b.cursor,
       hr: b.hr,
       pace: b.pace,
       cad: b.cad,
       ele: b.ele,
       hrGap: b.hrGap,
-      selection: a.withOpacity(0.2),
+      selection: b.selection,
       excluded: b.excluded,
-      // bars: a tint of the accent; titles: the accent made readable on them
-      // by day a little denser than at night
-      appBar: dark ? mix(deep ? const Color(0xFF0A0A0A) : const Color(0xFF1A1A1A), a, 0.22) : mix(Colors.white, a, 0.26),
-      title: dark ? mix(a, Colors.white, 0.35) : mix(a, Colors.black, 0.50),
+      appBar: bar,
+      // headings elsewhere (cards, dialogs): the theme's colour, readable on the surface
+      title: dark ? st.light! : st.day!,
       zones: b.zones,
       eleText: b.eleText,
       up: b.up,
@@ -219,30 +223,28 @@ class Palette {
       distAxis: b.distAxis,
       pillZones: b.pillZones,
       pillText: b.pillText,
-      panel: dark
-          ? mix(deep ? const Color(0xFF121212) : b.surface, a, 0.20)
-          : mix(Colors.white, a, 0.20),
-      gap: deep ? const Color(0xFF000000) : null,
+      panel: dark ? const Color(0xFF242424) : const Color(0xFFF2F2F2),
+      barText: Colors.white,
     );
   }
 
   /// Themes in the colours of popular sports watches, under plain names
   /// (no brand names: they are other companies' trademarks).
   static const styles = [
-    AppStyle('classic', 'Классика', 'Classic', null, Color(0xFF1565C0)),
-    AppStyle('graphite', 'Графит', 'Graphite', Color(0xFF007CC3), Color(0xFF007CC3), deep: true),
-    AppStyle('scarlet', 'Алая', 'Scarlet', Color(0xFFD1001C), Color(0xFFD1001C)),
-    AppStyle('orange', 'Оранжевая', 'Orange', Color(0xFFFF5A1F), Color(0xFFFF5A1F)),
-    AppStyle('teal', 'Бирюзовая', 'Teal', Color(0xFF00A3AD), Color(0xFF00A3AD)),
-    AppStyle('lime', 'Лайм', 'Lime', Color(0xFF7CC600), Color(0xFF6BAA00), deep: true),
+    AppStyle('classic', 'Классика', 'Classic', null, null, null, Color(0xFF1565C0)),
+    AppStyle('graphite', 'Графит', 'Graphite', Color(0xFF263238), Color(0xFF1A2226), Color(0xFF90A4AE), Color(0xFF263238)),
+    AppStyle('scarlet', 'Алая', 'Scarlet', Color(0xFFB71C1C), Color(0xFF8E1414), Color(0xFFEF9A9A), Color(0xFFB71C1C)),
+    AppStyle('orange', 'Оранжевая', 'Orange', Color(0xFFE65100), Color(0xFFA53A00), Color(0xFFFFB74D), Color(0xFFE65100)),
+    AppStyle('blue', 'Голубая', 'Blue', Color(0xFF01579B), Color(0xFF01579B), Color(0xFF4FC3F7), Color(0xFF01579B)),
+    AppStyle('lime', 'Лайм', 'Lime', Color(0xFF558B2F), Color(0xFF33691E), Color(0xFFAED581), Color(0xFF558B2F)),
   ];
 }
 
 class AppStyle {
   final String id;
   final String ru, en;
-  final Color? accent; // null: the classic colours as they were
+  final Color? day, night; // top bar by day / at night; null: the classic colours as they were
+  final Color? light; // headings at night (a light tone of the theme)
   final Color seed; // buttons, switches, chips
-  final bool deep; // true black at night, like a watch face
-  const AppStyle(this.id, this.ru, this.en, this.accent, this.seed, {this.deep = false});
+  const AppStyle(this.id, this.ru, this.en, this.day, this.night, this.light, this.seed);
 }

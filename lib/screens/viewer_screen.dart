@@ -1284,7 +1284,7 @@ class _ViewerScreenState extends State<ViewerScreen>
                   padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Text(_dateOf(_data!),
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: pal.title)),
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: pal.barText)),
                     Icon(Icons.expand_more, size: 20, color: pal.pace),
                   ]),
                 ),
@@ -1298,8 +1298,8 @@ class _ViewerScreenState extends State<ViewerScreen>
                 softWrap: false,
                 overflow: TextOverflow.ellipsis,
                 style: _data == null
-                    ? TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.title)
-                    : TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pal.title)),
+                    ? TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.barText)
+                    : TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pal.barText)),
             if (_data != null && s != null)
               // a long workout name is cut with "…"; nothing runs under the icons
               ClipRect(child: Row(children: [
@@ -1309,12 +1309,12 @@ class _ViewerScreenState extends State<ViewerScreen>
                         maxLines: 1,
                         softWrap: false,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pal.title)),
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pal.barText)),
                   ),
                 Text(_totals(_data!, s),
                     maxLines: 1,
                     softWrap: false,
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pal.title)),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pal.barText)),
               ])),
           ],
         )),
@@ -1962,87 +1962,99 @@ class _Controls extends StatelessWidget {
         top: false,
         child: SizedBox(
           height: 44,
-          child: Row(children: [
-            Expanded(
-              child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
+          // the cadence button keeps its place (as with even spacing before the zoom button
+          // was set apart); the zoom button (or full screen, the last one) stands as far from
+          // the right edge as the cadence button from the left; the rest share the space evenly
+          child: LayoutBuilder(builder: (_, box) {
+            final left = <Widget>[
               if (cadenceAvailable)
-                IconButton(
-                  tooltip: tr('Каденс', 'Cadence'),
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(Icons.directions_run, size: 22, color: showCadence ? pal.cad : pal.muted),
-                  onPressed: () => onCadence(!showCadence),
-                ),
-              IconButton(
-                tooltip: tr('Линия эффективности', 'Efficiency line'),
-                visualDensity: VisualDensity.compact,
-                icon: Icon(Icons.trending_up,
-                    size: 22,
-                    color: showEff
-                        ? (pal.dark ? const Color(0xFFFFA726) : const Color(0xFFE0A800))
-                        : pal.muted),
-                onPressed: onEff,
-              ),
-              if (hasPower)
-                IconButton(
-                  tooltip: tr('Мощность', 'Power'),
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(Icons.bolt,
-                      size: 22,
-                      color: showPower
-                          ? (pal.dark ? const Color(0xFF66BB6A) : const Color(0xFF2E7D32))
-                          : pal.muted),
-                  onPressed: onPower,
-                ),
-              // play / pause and the speed (tap the ×N to change it)
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                IconButton(
-                  tooltip: playing ? tr('Пауза', 'Pause') : tr('Воспроизвести', 'Play'),
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  icon: Icon(playing ? Icons.pause_circle_outline : Icons.play_circle_outline,
-                      size: 29, color: _Ic.coral),
-                  onPressed: onPlay,
-                ),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: onSpeed,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-                    child: Text('×$speed',
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: _Ic.coral)),
+                  IconButton(
+                    tooltip: tr('Каденс', 'Cadence'),
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.directions_run, size: 22, color: showCadence ? pal.cad : pal.muted),
+                    onPressed: () => onCadence(!showCadence),
                   ),
+                IconButton(
+                  tooltip: tr('Линия эффективности', 'Efficiency line'),
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.trending_up,
+                      size: 22,
+                      color: showEff
+                          ? (pal.dark ? const Color(0xFFFFA726) : const Color(0xFFE0A800))
+                          : pal.muted),
+                  onPressed: onEff,
                 ),
-              ]),
-              b(Icons.map_outlined, tr('Карта', 'Map'), onMap, _Ic.green),
-              IconButton(
-                tooltip: tr('Бегун по центру', 'Runner in the middle'),
-                visualDensity: VisualDensity.compact,
-                icon: Icon(lock ? Icons.my_location : Icons.location_searching,
-                    size: 22, color: lock ? pal.pace : pal.muted),
-                onPressed: onLock,
-              ),
-            ],
-          ),
-            ),
+                if (hasPower)
+                  IconButton(
+                    tooltip: tr('Мощность', 'Power'),
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.bolt,
+                        size: 22,
+                        color: showPower
+                            ? (pal.dark ? const Color(0xFF66BB6A) : const Color(0xFF2E7D32))
+                            : pal.muted),
+                    onPressed: onPower,
+                  ),
+                // play / pause and the speed (tap the ×N to change it)
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  IconButton(
+                    tooltip: playing ? tr('Пауза', 'Pause') : tr('Воспроизвести', 'Play'),
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    icon: Icon(playing ? Icons.pause_circle_outline : Icons.play_circle_outline,
+                        size: 29, color: _Ic.coral),
+                    onPressed: onPlay,
+                  ),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onSpeed,
+                    child: SizedBox(
+                      // fixed width, so the buttons do not shift when the speed changes
+                      width: 40,
+                      height: 40,
+                      child: Center(
+                        child: Text('×$speed',
+                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: _Ic.coral)),
+                      ),
+                    ),
+                  ),
+                ]),
+                b(Icons.map_outlined, tr('Карта', 'Map'), onMap, _Ic.green),
+                IconButton(
+                  tooltip: tr('Бегун по центру', 'Runner in the middle'),
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(lock ? Icons.my_location : Icons.location_searching,
+                      size: 22, color: lock ? pal.pace : pal.muted),
+                  onPressed: onLock,
+                ),
+            ];
+            final right = <Widget>[
             ValueListenableBuilder<ViewRange>(
-                valueListenable: viewport,
-                builder: (_, vr, __) {
-                  final total = series.dMax - series.dMin;
-                  final all = vr.d0 != null && vr.d1 != null
-                      ? vr.d1! - vr.d0! >= total * 0.98
-                      : vr.t0 <= series.tMin + 1 && vr.t1 >= series.tMax - 1;
-                  return b(all ? Icons.zoom_in_map : Icons.zoom_out_map,
-                      all ? tr('Обычный масштаб', 'Normal scale') : tr('Вся тренировка', 'Whole workout'),
-                      all ? onReset : onFitAll,
-                      _Ic.teal);
-                },
-              ),
-            if (onFull != null)
-              b(Icons.fullscreen, tr('График на весь экран', 'Chart full screen'), onFull, _Ic.indigo),
-          ]),
+                  valueListenable: viewport,
+                  builder: (_, vr, __) {
+                    final total = series.dMax - series.dMin;
+                    final all = vr.d0 != null && vr.d1 != null
+                        ? vr.d1! - vr.d0! >= total * 0.98
+                        : vr.t0 <= series.tMin + 1 && vr.t1 >= series.tMax - 1;
+                    return b(all ? Icons.zoom_in_map : Icons.zoom_out_map,
+                        all ? tr('Обычный масштаб', 'Normal scale') : tr('Вся тренировка', 'Whole workout'),
+                        all ? onReset : onFitAll,
+                        _Ic.teal);
+                  },
+                ),
+              if (onFull != null)
+                b(Icons.fullscreen, tr('График на весь экран', 'Chart full screen'), onFull, _Ic.indigo),
+            ];
+            // widths: icon buttons 40, play 36 + speed 40
+            final leftW = 40.0 * (left.length - 1) + 76;
+            final rightW = 40.0 * right.length;
+            final edge = math.max(0.0, (box.maxWidth - rightW - leftW) / (left.length + 1));
+            return Padding(
+              padding: EdgeInsets.symmetric(horizontal: edge),
+              child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [...left, ...right]),
+            );
+          }),
         ),
       ),
     );

@@ -306,6 +306,7 @@ const trEs = <String, String>{
   'Orange': 'Naranja',
   'Teal': 'Turquesa',
   'Lime': 'Lima',
+  'Blue': 'Azul',
 };
 
 const trFr = <String, String>{
@@ -614,6 +615,7 @@ const trFr = <String, String>{
   'Orange': 'Orange',
   'Teal': 'Turquoise',
   'Lime': 'Citron vert',
+  'Blue': 'Bleu',
 };
 
 const trIt = <String, String>{
@@ -922,6 +924,7 @@ const trIt = <String, String>{
   'Orange': 'Arancione',
   'Teal': 'Turchese',
   'Lime': 'Lime',
+  'Blue': 'Blu',
 };
 
 const trPl = <String, String>{
@@ -1230,6 +1233,7 @@ const trPl = <String, String>{
   'Orange': 'Pomarańczowy',
   'Teal': 'Turkusowy',
   'Lime': 'Limonkowy',
+  'Blue': 'Niebieski',
 };
 
 const trPt = <String, String>{
@@ -1538,6 +1542,7 @@ const trPt = <String, String>{
   'Orange': 'Laranja',
   'Teal': 'Turquesa',
   'Lime': 'Lima',
+  'Blue': 'Azul',
 };
 
 const trJa = <String, String>{
@@ -1846,6 +1851,7 @@ const trJa = <String, String>{
   'Orange': 'オレンジ',
   'Teal': 'ティール',
   'Lime': 'ライム',
+  'Blue': 'ブルー',
 };
 
 const trUk = <String, String>{
@@ -2154,6 +2160,7 @@ const trUk = <String, String>{
   'Orange': 'Помаранчева',
   'Teal': 'Бірюзова',
   'Lime': 'Лайм',
+  'Blue': 'Блакитна',
 };
 
 const trNl = <String, String>{
@@ -2462,5 +2469,6 @@ const trNl = <String, String>{
   'Orange': 'Oranje',
   'Teal': 'Petrol',
   'Lime': 'Limoen',
+  'Blue': 'Blauw',
 };
 

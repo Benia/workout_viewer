@@ -238,9 +238,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       backgroundColor: pal.bg,
       appBar: AppBar(
         backgroundColor: pal.appBar,
-        iconTheme: IconThemeData(color: pal.title),
+        iconTheme: IconThemeData(color: pal.barText),
         title: Text(tr('Настройки', 'Settings'),
-            style: TextStyle(color: pal.title, fontWeight: FontWeight.w800)),
+            style: TextStyle(color: pal.barText, fontWeight: FontWeight.w800)),
       ),
       body: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 12), children: [
         SummaryCard(pal: pal, icon: Icons.palette_outlined, title: tr('Внешний вид', 'Appearance'), children: [
