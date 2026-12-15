@@ -224,7 +224,10 @@ class FitParser {
     put('anaerobicTe', ses[137], 10, 0, 5);
     put('load', ses[168], 65536, 0, 2000);
     final pm = extra[140] ?? const {};
-    final vo2 = pm[7];
+    // field 27: the VO2max the watch shows for running (checked against the watch's own
+    // chart: 45.11 in the file of 28 Jul 2026 = 45.1 on the chart); field 7 is a second
+    // estimate, always lower, and the only one in cycling files
+    final vo2 = pm[27] ?? pm[7];
     if (vo2 != null) put('vo2max', vo2 * 3.5, 65536, 15, 95);
     put('recoveryMin', pm[9], 1, 1, 6000);
     return out;

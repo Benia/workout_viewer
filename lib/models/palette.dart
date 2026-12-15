@@ -106,8 +106,8 @@ class Palette {
     hrGap: Color(0xFFFFC400),
     selection: Color(0x331E88E5),
     excluded: Color(0xA6FFFFFF), // haze over non-working laps
-    appBar: Color(0xFFDCE9F8),
-    title: Color(0xFF0D2A5C),
+    appBar: Color(0xFFD3D7DC), // classic: metallic grey
+    title: Color(0xFF2B3036),
     zones: [
       Color(0xFFC5D5ED),
       Color(0xFFC5E2C4),
@@ -128,6 +128,8 @@ class Palette {
       Color(0xFFEF9A9A),
     ],
     pillText: Color(0xFF8E0000),
+    panel: Color(0xFFE6E8EB),
+    gap: Color(0xFFCBCED3),
   );
 
   // close to the Claude app dark look
@@ -152,8 +154,8 @@ class Palette {
     hrGap: Color(0xFFFFD54F),
     selection: Color(0x3364B5F6),
     excluded: Color(0x8C50555C), // haze over non-working laps
-    appBar: Color(0xFF1C2330),
-    title: Color(0xFFA9C8F0),
+    appBar: Color(0xFF272B31), // classic: metallic grey
+    title: Color(0xFFC9D0D8),
     zones: [
       Color(0xFF22334D),
       Color(0xFF224121),

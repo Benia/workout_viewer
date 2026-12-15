@@ -15,6 +15,7 @@ import '../services/series_processor.dart';
 import '../services/workout_loader.dart';
 import '../services/workout_naming.dart';
 import '../services/workout_stats.dart';
+import 'segments_block.dart';
 
 /// Figures of one workout for the comparison.
 class AnItem {
@@ -311,6 +312,11 @@ class _AnalysisViewState extends State<AnalysisView> {
     final unknown = _files.where(_todo).length;
     final allOn = shown.isNotEmpty && shown.every((f) => _sel.contains(f.uri));
     final ts = TextStyle(fontSize: 12.5, color: pal.text);
+    // common stretches: workouts of one kind with a track (all kinds: runs, else the first with GPS)
+    final segCat = _sport != 'all'
+        ? _sport
+        : (present.contains('run') ? 'run' : _cats.firstWhere((c) => present.contains(c) && c != 'swim', orElse: () => 'other'));
+    final segFiles = segCat == 'swim' || segCat == 'other' ? <FolderFile>[] : _files.where((f) => _catOf(f) == segCat).toList();
 
     return CustomScrollView(slivers: [
       SliverToBoxAdapter(
@@ -376,6 +382,8 @@ class _AnalysisViewState extends State<AnalysisView> {
                 'Metres per heart beat while running. Higher is more economical.')),
         SliverToBoxAdapter(child: _chart(_EffPainter(items, pal))),
       ],
+      if (segFiles.isNotEmpty)
+        SliverToBoxAdapter(child: SegmentsBlock(files: segFiles, label: _catName(segCat), pal: pal)),
       SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(6, 10, 10, 0),

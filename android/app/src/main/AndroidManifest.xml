@@ -66,6 +66,15 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2"/>
-        <!-- hands downloaded updates to the system installer -->
+        <!-- hands a picture made by the app (the VO2max card) to the system share sheet -->
+        <provider
+            android:name=".ShareProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/share_paths" />
+        </provider>
     </application>
 </manifest>

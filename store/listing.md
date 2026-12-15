@@ -13,7 +13,7 @@ Garmin/Strava line with the trademark note was agreed on 14.12.2026.
 
 **Название (25):** Runkee: анализ тренировок
 
-**Краткое описание (77):** Пульс, темп и карта тренировки на одном графике. Файлы FIT, GPX и TCX с часов
+**Краткое описание (68):** Пульс, темп, карта и оценка VO₂max по вашему возрасту. FIT, GPX, TCX
 
 **Полное описание:**
 
@@ -27,10 +27,12 @@ Runkee показывает тренировку целиком на одном 
 • сводка тренировки: время в зонах, длина шага, дрейф пульса с поправкой на уклон, эффективность по кругам
 • карта трека с раскраской по пульсу или темпу
 • папка тренировок с понятными именами: дата, время, тип, дистанция (видны 25 последних)
+• оценка уровня VO₂max по вашему точному возрасту (значение берётся из файлов пробежек или вводится вручную), с историей и картинкой «Поделиться»
 • темы оформления и ночная тема
 
 Runkee Premium:
 • Анализ: тренировки рядом — дрейф пульса, время в зонах и темп на пульсе по датам, с фильтром по виду спорта
+• общие участки маршрута: сравнение тренировок по частям (время и пульс)
 • выделение любого участка — время, дистанция, темп, пульс и набор сразу, участок подсвечен на карте
 • рабочие круги: разминка, заминка и отдых не портят статистику
 • каденс, эффективность, мощность и профиль высоты на графике
@@ -43,6 +45,8 @@ Runkee Premium:
 
 Первые 7 дней все функции Premium бесплатны. Потом — $2,99 в месяц или $29,99 в год (в вашей валюте по ценам Google Play). Подписку можно отменить в любой момент в Google Play; если отменить в течение 7 дней, оплаты не будет.
 
+Автоматическая история VO₂max проверена на файлах Garmin; для часов других марок значение можно ввести вручную.
+
 Garmin и Strava — товарные знаки их владельцев; приложение с ними не связано.
 
 Вопросы и предложения: runkee.app@gmail.com
@@ -53,7 +57,7 @@ Garmin и Strava — товарные знаки их владельцев; пр
 
 **Title (28):** Runkee: Run Workout Analyzer
 
-**Short description (80):** Heart rate, pace and map of your workout on one chart. FIT, GPX and TCX files
+**Short description (73):** Heart rate, pace, map and VO₂max rating for your exact age. FIT, GPX, TCX
 
 **Full description:**
 
@@ -67,10 +71,12 @@ Free:
 • workout summary: time in zones, stride length, grade-adjusted heart rate drift, efficiency by lap
 • route map coloured by heart rate or pace
 • workouts folder with clear file names: date, time, type, distance (the latest 25 are shown)
+• VO₂max level estimate for your exact age (the value comes from your run files or is typed in), with history and a Share picture
 • colour themes and a dark theme
 
 Runkee Premium:
 • Analysis: workouts side by side — heart rate drift, time in zones and pace on the pulse over time, filtered by sport
+• common route stretches: compare workouts part by part (time and heart rate)
 • select any segment — time, distance, pace, heart rate and climb at once, highlighted on the map
 • working laps: warm-up, cool-down and rest don't spoil your stats
 • cadence, efficiency, power and elevation on the chart
@@ -82,6 +88,8 @@ Runkee Premium:
 • the whole folder history, recent workouts, settings backup
 
 All Premium features are free for the first 7 days. After that — $2.99 per month or $29.99 per year (in your local currency at Google Play prices). Cancel anytime in Google Play; cancel within 7 days and you won't be charged.
+
+The automatic VO₂max history is verified on Garmin files; for other watches the value can be typed in.
 
 Garmin and Strava are trademarks of their owners; this app is not affiliated with them.
 

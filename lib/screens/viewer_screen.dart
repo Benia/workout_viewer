@@ -37,6 +37,7 @@ import 'garmin_screen.dart';
 import 'image_screen.dart';
 import 'import_screen.dart';
 import 'settings_screen.dart';
+import 'vo2max_screen.dart';
 import 'zones_screen.dart';
 
 class _Loaded {
@@ -524,6 +525,10 @@ class _ViewerScreenState extends State<ViewerScreen>
         },
       ),
     );
+  }
+
+  void _openVo2() {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => const Vo2maxScreen()));
   }
 
   Future<void> _openSettings() async {
@@ -1371,9 +1376,15 @@ class _ViewerScreenState extends State<ViewerScreen>
               if (v == 6) _showFolder();
               if (v == 7) _openSettings();
               if (v == 8) SettingsStore.setDark(!SettingsStore.darkMode.value);
+              if (v == 10) _openVo2();
               if (isLab && v == 9) _openImport();
             },
             itemBuilder: (_) => [
+              PopupMenuItem(
+                  value: 10,
+                  child: ListTile(
+                      leading: const Icon(Icons.speed, color: _Ic.green),
+                      title: Text(tr('Оценка уровня VO₂max', 'VO₂max level estimate')))),
               if (isLab)
                 const PopupMenuItem(
                   value: 5,
@@ -1422,6 +1433,7 @@ class _ViewerScreenState extends State<ViewerScreen>
                   folder: _folder,
                   folderName: FolderStore.name,
                   onFolderFile: _openFolderFile,
+                  onVo2: _openVo2,
                 )
               : _body(context, s, pal),
     );
@@ -1549,7 +1561,14 @@ class _ViewerScreenState extends State<ViewerScreen>
           ? Row(children: [
               Expanded(flex: 3, child: chartW),
               const SizedBox(width: 2),
-              Expanded(flex: 2, child: map),
+              // the chart carries its own 2 px at the top; the map gets the same
+              Expanded(
+                flex: 2,
+                child: Column(children: [
+                  const SizedBox(height: 2),
+                  Expanded(child: map),
+                ]),
+              ),
             ])
           : Column(children: [
               Expanded(flex: 3, child: chartW),
@@ -2102,8 +2121,10 @@ class _Empty extends StatelessWidget {
   final List<FolderFile> folder;
   final String? folderName;
   final ValueChanged<FolderFile> onFolderFile;
+  final VoidCallback onVo2;
   const _Empty({
     required this.onOpen,
+    required this.onVo2,
     required this.recent,
     required this.pal,
     required this.onRecent,
@@ -2141,6 +2162,12 @@ class _Empty extends StatelessWidget {
           onPressed: onOpen,
           icon: const Icon(Icons.folder_open),
           label: Text(tr('Открыть файл', 'Open file')),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: onVo2,
+          icon: const Icon(Icons.speed),
+          label: Text(tr('Оценка уровня VO₂max', 'VO₂max level estimate')),
         ),
         const SizedBox(height: 16),
         if (recent.isNotEmpty)

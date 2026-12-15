@@ -281,6 +281,29 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        // share a picture made by the app (the VO2max card) through the system share sheet
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/share")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "image") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                try {
+                    val f = File(call.argument<String>("path")!!)
+                    val uri = FileProvider.getUriForFile(this, "$packageName.share", f)
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        clipData = android.content.ClipData.newRawUri("", uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(send, null))
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("share", e.message, null)
+                }
+            }
+
         // install a downloaded update over the current app
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/install")
             .setMethodCallHandler { call, result ->
