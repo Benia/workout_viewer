@@ -1547,6 +1547,7 @@ class _ChartPainter extends CustomPainter {
         invert: true, skip: (v) => v >= paceHi);
     bool near(List<double> xs, double x) => xs.any((e) => (e - x).abs() < 40);
 
+    var eleRight = -1e9; // right edge of the last elevation digits drawn
     for (var t = (t0 / step).ceil() * step; t <= t1; t += step) {
       final i = series.indexNearTime(t);
       if ((series.t[i] - t).abs() > 5) continue;
@@ -1574,10 +1575,14 @@ class _ChartPainter extends CustomPainter {
         final dig = _tp('${e.round()}', pal.eleText, 10, false);
         final arr = arrow.isEmpty ? null : _tp(arrow, de > 0 ? pal.up : pal.down, 11, true);
         final w = dig.width + (arr?.width ?? 0);
-        // just under the elevation line, kept inside the plot
-        final y0 = math.min(_eleY(e) + 2, plot.bottom - dig.height);
-        dig.paint(c, Offset(x - w / 2, y0));
-        arr?.paint(c, Offset(x - w / 2 + dig.width, y0 - 1));
+        // a stop (distance axis) or tight zoom: skip digits that would cover the previous ones
+        if (x - w / 2 >= eleRight + 4) {
+          eleRight = x + w / 2;
+          // just under the elevation line, kept inside the plot
+          final y0 = math.min(_eleY(e) + 2, plot.bottom - dig.height);
+          dig.paint(c, Offset(x - w / 2, y0));
+          arr?.paint(c, Offset(x - w / 2 + dig.width, y0 - 1));
+        }
       }
     }
   }
@@ -1683,7 +1688,7 @@ class _ChartPainter extends CustomPainter {
           center: true, bold: true);
     }
     // short ticks in the gaps between the time digits; their step follows the zoom like the digits:
-    // the finest even part of the digit step that stays at least 30 px apart
+    // the finest even part of the digit step that stays at least 12 px apart
     {
       const tTicks = [5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0];
       double? tk;
@@ -1691,7 +1696,7 @@ class _ChartPainter extends CustomPainter {
         if (s0 >= ts) break;
         final n = ts / s0;
         if ((n - n.round()).abs() > 1e-6) continue;
-        if (s0 * pps >= 30) {
+        if (s0 * pps >= 12) {
           tk = s0;
           break;
         }
@@ -1762,7 +1767,7 @@ class _ChartPainter extends CustomPainter {
         if (m >= dsM - 1e-6) break;
         final n = dsM / m;
         if ((n - n.round()).abs() > 1e-6) continue;
-        if (kmPerPx > 0 && m / 1000 / kmPerPx >= 30) {
+        if (kmPerPx > 0 && m / 1000 / kmPerPx >= 12) {
           mk = m;
           break;
         }

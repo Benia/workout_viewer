@@ -276,7 +276,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
 
     // what the runner is doing
     var mode = RunnerMode.run;
-    if (ct <= s.tMin + 3) {
+    if (ct <= s.tMin + 1) {
+      // standing at the start: the warm-up loop (the runner sets off once the cursor moves)
       mode = RunnerMode.warmup;
     } else if (ct >= s.tMax - 3) {
       mode = RunnerMode.cooldown;
@@ -887,7 +888,15 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     while (e < _all.length && s.t[_idx[e]] <= widget.segT1) {
       e++;
     }
-    final out = a < e ? _all.sublist(a, e) : <LatLng>[];
+    // the ends at the exact moments, between two GPS points (as the runner): the stretch
+    // and its end ticks glide instead of jumping from point to point
+    final p0 = _pointAt(widget.segT0), p1 = _pointAt(widget.segT1);
+    final out = <LatLng>[
+      if (p0 != null) p0,
+      if (a < e) ..._all.sublist(a, e),
+      if (p1 != null) p1,
+    ];
+    if (out.length < 2) out.clear();
     _segSeries = s;
     _segC0 = widget.segT0;
     _segC1 = widget.segT1;
@@ -967,6 +976,11 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   LatLng? _cursor() {
     final ct = widget.cursorT;
     if (ct == null) return null;
+    return _pointAt(ct);
+  }
+
+  /// Position at time [ct]: on the line between the two recorded points around it.
+  LatLng? _pointAt(double ct) {
     final s = widget.series;
     if (s.t.isEmpty) return null;
     // between two recorded points: a point on the line between them by time (snapping to the
@@ -1637,7 +1651,11 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
     final want = widget.moving &&
         (widget.mode == RunnerMode.run ||
             widget.mode == RunnerMode.walk ||
-            (widget.bike && widget.mode != RunnerMode.rest && widget.mode != RunnerMode.lounge));
+            (widget.bike &&
+                widget.mode != RunnerMode.rest &&
+                widget.mode != RunnerMode.lounge &&
+                widget.mode != RunnerMode.warmup &&
+                widget.mode != RunnerMode.cooldown));
     if (want && !_stride.isActive) {
       _lastTick = Duration.zero;
       _stride.start();
@@ -1645,6 +1663,79 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
       _stride.stop();
     }
   }
+  // ---- warm-up at the start: 7 exercises, 3 s each, in a loop, smooth hand-over ----
+  double _wT = 0; // seconds into the present exercise
+  int _wK = 0; // present exercise
+  Map<String, double> _wFrom = _Warm.zero, _wPose = _Warm.zero;
+  // braid of the warm-up figure: a pendulum hanging from the back of the head
+  double _bA = 0, _bV = 0;
+  Offset? _bPrev;
+  Offset _bVel = Offset.zero;
+  Duration _wLast = Duration.zero;
+  late final Ticker _warm = createTicker((el) {
+    final dt = ((el - _wLast).inMicroseconds / 1e6).clamp(0.0, 0.05);
+    _wLast = el;
+    _wT += dt;
+    if (_wT >= 3) {
+      _wFrom = _wPose;
+      _wK = (_wK + 1) % _Warm.all.length;
+      _wT = 0;
+    }
+    final ex = _Warm.all[_wK];
+    final cur = _Warm.full(ex.$1(_wT / ex.$2));
+    final m = (_wT / 0.8).clamp(0.0, 1.0), e = m * m * (3 - 2 * m);
+    _wPose = {for (final k in _Warm.keys) k: _wFrom[k]! + (cur[k]! - _wFrom[k]!) * e};
+    if (widget.female && dt > 0) {
+      final an = _Warm.anchor(_wPose);
+      final prev = _bPrev;
+      if (prev != null) {
+        final v = (an - prev) / dt;
+        final acc = (v - _bVel) / dt;
+        _bVel = v;
+        const g = 300.0, len = 9.0, maxA = 0.8;
+        final aa = (-(g + acc.dy * 0.3) * math.sin(_bA) - acc.dx * 2.5 * math.cos(_bA)) / len;
+        _bV = (_bV + aa * dt) * math.pow(0.985, dt / 0.016).toDouble();
+        _bA += _bV * dt;
+        if (_bA > maxA) {
+          _bA = maxA;
+          _bV *= -0.5;
+        } else if (_bA < -maxA) {
+          _bA = -maxA;
+          _bV *= -0.5;
+        }
+      }
+      _bPrev = an;
+    }
+    setState(() {});
+  });
+
+  // finish: a gold badge with a cup, glowing
+  late final AnimationController _glow =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 1400))
+        ..addListener(() => setState(() {}));
+
+  void _syncWarm() {
+    final warm = widget.mode == RunnerMode.warmup && !widget.bike;
+    if (warm && !_warm.isActive) {
+      _wLast = Duration.zero;
+      _warm.start();
+    } else if (!warm && _warm.isActive) {
+      _warm.stop();
+      _wT = 0;
+      _wK = 0;
+      _wFrom = _wPose = _Warm.zero;
+      _bPrev = null;
+      _bA = _bV = 0;
+    }
+    final fin = widget.mode == RunnerMode.cooldown;
+    if (fin && !_glow.isAnimating) {
+      _glow.repeat();
+    } else if (!fin && _glow.isAnimating) {
+      _glow.stop();
+      _glow.value = 0;
+    }
+  }
+
   late final AnimationController _flip =
       AnimationController(vsync: this, duration: const Duration(milliseconds: 550))
         ..addListener(() => setState(() {}));
@@ -1677,10 +1768,6 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
 
   Duration? get _period {
     switch (widget.mode) {
-      case RunnerMode.warmup:
-        return const Duration(milliseconds: 550);
-      case RunnerMode.cooldown:
-        return const Duration(milliseconds: 1100);
       default:
         return null;
     }
@@ -1704,6 +1791,7 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
     super.initState();
     _restart();
     _syncStride();
+    _syncWarm();
   }
 
   @override
@@ -1711,6 +1799,7 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
     super.didUpdateWidget(old);
     if (old.flipToken != widget.flipToken) _flip.forward(from: 0);
     _syncStride();
+    _syncWarm();
     if (old.mode != widget.mode || old.moving != widget.moving ||
         (old.cadence - widget.cadence).abs() > 8) {
       _restart();
@@ -1723,6 +1812,8 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
     _waveTimer?.cancel();
     _flip.dispose();
     _stride.dispose();
+    _warm.dispose();
+    _glow.dispose();
     super.dispose();
   }
 
@@ -1801,7 +1892,30 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
   }
 
   Widget _body(IconData icon, bool directional, bool west) {
+    final finish = widget.mode == RunnerMode.cooldown;
+    if (finish) directional = false;
+    const gold = Color(0xFFEF9F27);
+    final glow = 0.5 - 0.5 * math.cos(2 * math.pi * _glow.value);
+    final badge = finish ? Color.lerp(widget.color, gold, glow)! : widget.color;
     return Stack(alignment: Alignment.center, clipBehavior: Clip.none, children: [
+      if (finish)
+        // a gold ring spreading out from the badge
+        IgnorePointer(
+          child: Opacity(
+            opacity: (0.9 * (1 - _glow.value)).clamp(0.0, 1.0),
+            child: Transform.scale(
+              scale: 1 + _glow.value,
+              child: Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: gold, width: 2),
+                ),
+              ),
+            ),
+          ),
+        ),
       if (widget.lamp && directional)
         // head torch: a soft beam ahead (does not change the badge size)
         Positioned(
@@ -1818,12 +1932,14 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
         width: 30,
         height: 30,
         decoration: BoxDecoration(
-          color: widget.color,
+          color: badge,
           shape: BoxShape.circle,
           border: Border.all(color: Colors.white, width: 2),
           boxShadow: const [BoxShadow(blurRadius: 3, color: Colors.black45)],
         ),
-        child: Transform(
+        child: finish
+            ? const Center(child: Icon(Icons.emoji_events, size: 18, color: Colors.black87))
+            : Transform(
           alignment: Alignment.center,
           transform: Matrix4.diagonal3Values(directional && west ? -1 : 1, 1, 1),
           child: widget.bike
@@ -1836,10 +1952,12 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
                               _phase,
                               switch (widget.mode) {
                                 RunnerMode.lounge => 2, // off the bike, standing next to it
-                                RunnerMode.rest => 1, // short stop: on the saddle, pedals still
+                                // short stop and at the start: on the saddle, still
+                                RunnerMode.rest || RunnerMode.warmup => 1,
                                 _ => 0,
                               },
-                              widget.female))))
+                              widget.female,
+                              widget.color))))
               : switch (widget.mode) {
             // same height as the running icon
             // Center: without it the 30 px badge stretched the drawing to its
@@ -1848,6 +1966,11 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
                 child: SizedBox(width: 18, height: 18, child: CustomPaint(painter: _FigurePainter(_Fig.hips, widget.female)))),
             RunnerMode.lounge => Center(
                 child: SizedBox(width: 18, height: 18, child: CustomPaint(painter: _FigurePainter(_Fig.lounge, widget.female)))),
+            RunnerMode.warmup => Center(
+                child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CustomPaint(painter: _WarmPainter(_wPose, widget.female, _bA, _bV * 0.06)))),
             RunnerMode.run || RunnerMode.walk => _pose(
                 Center(
                   child: SizedBox(
@@ -2093,19 +2216,24 @@ class _StridePainter extends CustomPainter {
     final head = Offset(sh.dx + math.sin(lean) * 5.8, sh.dy - 5.8);
     c.drawCircle(head, 4.3, Paint()..color = Colors.black87);
     if (female) {
-      // braid from the back of the head, swinging with the stride
-      final sway = math.sin(phase * 2) * 2.2;
-      final bp = Paint()
-        ..color = Colors.black87
-        ..strokeWidth = 4.4
-        ..strokeCap = StrokeCap.round
-        ..style = PaintingStyle.stroke;
+      // thin braid hanging from the back of the head, ~9 deg back, swinging +-25 deg with the stride
+      const rest = -0.15, amp = 0.43, half = 4.5;
+      final a = rest + amp * math.sin(phase - 0.6), mid = rest + amp * math.sin(phase - 0.3);
+      final an = head + const Offset(-3.4, 0);
+      final p1 = an + Offset(math.sin(mid), math.cos(mid)) * half;
+      final tip = p1 + Offset(math.sin(a), math.cos(a)) * half;
       c.drawPath(
           ui.Path()
-            ..moveTo(head.dx - 3.2, head.dy - 0.5)
-            ..quadraticBezierTo(head.dx - 9, head.dy + 0.5 + sway * 0.4, head.dx - 12, head.dy + 5 + sway),
-          bp);
+            ..moveTo(an.dx, an.dy)
+            ..quadraticBezierTo(p1.dx, p1.dy, tip.dx, tip.dy),
+          Paint()
+            ..color = Colors.black87
+            ..strokeWidth = 2
+            ..strokeCap = StrokeCap.round
+            ..style = PaintingStyle.stroke);
     }
+    // head over the braid's root
+    c.drawCircle(head, 4.3, Paint()..color = Colors.black87);
     c.restore();
   }
 
@@ -2159,37 +2287,29 @@ class _SpeedoPainter extends CustomPainter {
 
 
 /// Cyclist turning the pedals ([pose] 0), sitting still (1) or standing next to the bike
-/// after a long stop (2). Facing right, drawn in a 44-unit box like the runner.
+/// after a long stop (2). Facing right, drawn in a 44-unit box like the runner. Pictogram style:
+/// a saddle, bars on a stem, and a 1 px gap of the badge colour [bg] where the rider crosses the bike.
 class _BikePainter extends CustomPainter {
   final double phase;
   final int pose;
   final bool female;
-  const _BikePainter(this.phase, this.pose, [this.female = false]);
+  final Color bg;
+  const _BikePainter(this.phase, this.pose, [this.female = false, this.bg = Colors.transparent]);
 
-  @override
-  void paint(Canvas c, Size sz) {
-    final k = sz.height / 44;
-    c.save();
-    c.translate(sz.width / 2, sz.height / 2);
-    c.scale(k);
-    final ink = Colors.black87;
-    final frame = Paint()
-      ..color = ink
-      ..strokeWidth = 2.6
+  static const _ink = Colors.black87;
+  static const _gap = 2.2; // 1 px at 22 px for 44 units
+
+  void _bike(Canvas c, double dx, double crank, double extra, Color col) {
+    Paint pen(double w) => Paint()
+      ..color = col
+      ..strokeWidth = w + extra
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.stroke;
-    final body = Paint()
-      ..color = ink
-      ..strokeWidth = 4
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..style = PaintingStyle.stroke;
-    final dx = pose == 2 ? 6.0 : 0.0; // the bike stands aside when the rider is off
     final rear = Offset(-11 + dx, 11), front = Offset(11 + dx, 11), bb = Offset(-1 + dx, 11);
-    final seat = Offset(-4 + dx, -1), bar = Offset(8 + dx, -2);
-    c.drawCircle(rear, 8, frame);
-    c.drawCircle(front, 8, frame);
+    final seat = Offset(-4 + dx, -1), head = Offset(7 + dx, -1);
+    c.drawCircle(rear, 8, pen(2.6));
+    c.drawCircle(front, 8, pen(2.6));
     c.drawPath(
         ui.Path()
           ..moveTo(rear.dx, rear.dy)
@@ -2197,75 +2317,241 @@ class _BikePainter extends CustomPainter {
           ..lineTo(seat.dx, seat.dy)
           ..lineTo(rear.dx, rear.dy)
           ..moveTo(bb.dx, bb.dy)
-          ..lineTo(bar.dx - 1, bar.dy + 3)
-          ..lineTo(seat.dx, seat.dy)
-          ..moveTo(bar.dx - 1, bar.dy + 3)
-          ..lineTo(front.dx, front.dy)
-          ..moveTo(bar.dx - 1, bar.dy + 3)
-          ..lineTo(bar.dx, bar.dy),
-        frame);
-    // cranks: one turn every two steps of the phase
-    final a = pose == 0 ? phase : 0.6;
-    final p1 = bb + Offset(math.cos(a), math.sin(a)) * 4.5;
-    final p2 = bb - Offset(math.cos(a), math.sin(a)) * 4.5;
-    c.drawLine(p1, p2, frame);
+          ..lineTo(head.dx, head.dy)
+          ..moveTo(seat.dx + 0.5, seat.dy + 1)
+          ..lineTo(head.dx, head.dy)
+          ..moveTo(head.dx, head.dy)
+          ..lineTo(front.dx, front.dy),
+        pen(2.6));
+    // saddle
+    c.drawLine(seat + const Offset(-3.5, -1.6), seat + const Offset(2, -1.6), pen(3.2));
+    // stem and bars
+    c.drawPath(
+        ui.Path()
+          ..moveTo(head.dx, head.dy)
+          ..lineTo(head.dx - 0.5, head.dy - 3.5)
+          ..lineTo(head.dx + 3.5, head.dy - 2.5),
+        pen(2.6));
+    final r = Offset(math.cos(crank), math.sin(crank)) * 4.5;
+    c.drawLine(bb + r, bb - r, pen(2.6));
+  }
 
-    Offset head;
+  void _braid(Canvas c, Offset head, double ang) {
+    final an = head + const Offset(-3.4, 0);
+    final p = an + Offset(math.sin(ang), math.cos(ang)) * 4.5;
+    final tip = p + Offset(math.sin(ang), math.cos(ang)) * 4.5;
+    c.drawPath(
+        ui.Path()
+          ..moveTo(an.dx, an.dy)
+          ..quadraticBezierTo(p.dx, p.dy, tip.dx, tip.dy),
+        Paint()
+          ..color = _ink
+          ..strokeWidth = 2
+          ..strokeCap = StrokeCap.round
+          ..style = PaintingStyle.stroke);
+  }
+
+  @override
+  void paint(Canvas c, Size sz) {
+    final k = sz.height / 44;
+    c.save();
+    c.translate(sz.width / 2, sz.height / 2);
+    c.scale(k);
+    final body = Paint()
+      ..color = _ink
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+
     if (pose == 2) {
       // standing on the left of the bike, a hand on the saddle
+      const dx = 6.0;
+      _bike(c, dx, 0.6, 0, _ink);
       const hip = Offset(-15, 3), sh = Offset(-15, -9);
       c.drawLine(hip, const Offset(-18, 19), body);
       c.drawLine(hip, const Offset(-12, 19), body);
       c.drawLine(hip, sh, body);
       c.drawLine(sh, const Offset(-10, -3), body);
-      c.drawLine(const Offset(-10, -3), seat + const Offset(-1, 0), body);
+      c.drawLine(const Offset(-10, -3), const Offset(-4 + dx - 1, -2.6), body);
       c.drawLine(sh, const Offset(-19, 1), body);
-      head = const Offset(-15, -14.5);
-    } else {
-      final hip = seat + const Offset(0, -2);
-      const lean = 0.95; // bent over the bars
-      final sh = hip + Offset(math.sin(lean) * 12, -math.cos(lean) * 12);
-      Offset knee(Offset ft) {
-        final d = (ft - hip).distance.clamp(1.0, 17.5);
-        final mid = (hip + ft) / 2;
-        final h = math.sqrt(math.max(0.0, 9 * 9 - (d / 2) * (d / 2)));
-        final dir = (ft - hip) / (ft - hip).distance;
-        var n = Offset(-dir.dy, dir.dx);
-        if (n.dx < 0) n = -n; // knee forward
-        return mid + n * h;
-      }
-
-      for (final ft in [p2, p1]) {
-        final kn = knee(ft);
-        c.drawLine(hip, kn, body);
-        c.drawLine(kn, ft, body);
-      }
-      c.drawLine(hip, sh, body);
-      final elbow = sh + const Offset(3.5, 4);
-      c.drawLine(sh, elbow, body);
-      c.drawLine(elbow, bar, body);
-      head = sh + const Offset(3.5, -4.5);
+      const head = Offset(-15, -14.5);
+      if (female) _braid(c, head, 0);
+      c.drawCircle(head, 4.3, Paint()..color = _ink);
+      c.restore();
+      return;
     }
-    c.drawCircle(head, 4.3, Paint()..color = ink);
-    if (female) {
-      final bp = Paint()
-        ..color = ink
-        ..strokeWidth = 4.0
+
+    final crank = pose == 0 ? phase : 0.6;
+    final r = Offset(math.cos(crank), math.sin(crank)) * 4.5;
+    const bb = Offset(-1, 11), seat = Offset(-4, -1), headTube = Offset(7, -1);
+    final p1 = bb + r, p2 = bb - r;
+    final hip = seat + const Offset(-0.5, -3.6);
+    const lean = 0.55; // upright
+    final sh = hip + Offset(math.sin(lean) * 11, -math.cos(lean) * 11);
+    final grip = headTube + const Offset(3.5, -2.5);
+    final elbow = sh + const Offset(3, 4.5);
+    final head = sh + const Offset(2, -5.2);
+    Offset knee(Offset ft) {
+      final v = ft - hip;
+      final d = v.distance.clamp(1.0, 17.5);
+      final mid = (hip + ft) / 2;
+      final h = math.sqrt(math.max(0.0, 9 * 9 - (d / 2) * (d / 2)));
+      var n = Offset(-v.dy, v.dx) / v.distance;
+      if (n.dx < 0) n = -n; // knee forward
+      return mid + n * h;
+    }
+
+    // far leg under the bike
+    _bike(c, 0, crank, 0, _ink);
+    final k2 = knee(p2);
+    c.drawLine(hip, k2, body);
+    c.drawLine(k2, p2, body);
+    // the rider in front: first a gap of the badge colour, then the bike again, then the rider
+    void rider(double extra, Color col) {
+      final pen = Paint()
+        ..color = col
+        ..strokeWidth = 4 + extra
         ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
         ..style = PaintingStyle.stroke;
-      final sway = pose == 0 ? math.sin(phase * 2) * 1.5 : 0.0;
-      c.drawPath(
-          ui.Path()
-            ..moveTo(head.dx - 3.2, head.dy - 0.5)
-            ..quadraticBezierTo(head.dx - 8, head.dy + 0.5 + sway * 0.4, head.dx - 10, head.dy + 4 + sway),
-          bp);
+      final k1 = knee(p1);
+      c.drawLine(hip, k1, pen);
+      c.drawLine(k1, p1, pen);
+      c.drawLine(hip, sh, pen);
+      c.drawLine(sh, elbow, pen);
+      c.drawLine(elbow, grip, pen);
+      c.drawCircle(head, 4.3 + extra / 2, Paint()..color = col);
+    }
+
+    rider(2 * _gap, bg);
+    _bike(c, 0, crank, 0, _ink);
+    rider(0, _ink);
+    if (female) {
+      _braid(c, head, pose == 0 ? -0.15 + 0.43 * math.sin(phase) : -0.15);
+      c.drawCircle(head, 4.3, Paint()..color = _ink);
     }
     c.restore();
   }
 
   @override
   bool shouldRepaint(covariant _BikePainter old) =>
-      old.phase != phase || old.pose != pose || old.female != female;
+      old.phase != phase || old.pose != pose || old.female != female || old.bg != bg;
+}
+
+/// Warm-up at the start: the exercises as joint angles (degrees), and the figure drawn with the
+/// runner's proportions (44-unit box, lines 4.8, head 4.3).
+class _Warm {
+  static const keys = ['dy', 'up', 'aL', 'aR', 'tL', 'tR', 'sL', 'sR'];
+  static const zero = {'dy': 0.0, 'up': 0.0, 'aL': 0.0, 'aR': 0.0, 'tL': 0.0, 'tR': 0.0, 'sL': 0.0, 'sR': 0.0};
+  static Map<String, double> full(Map<String, double> o) => {for (final k in keys) k: o[k] ?? 0};
+  static double _w(double x) => (1 - math.cos(2 * math.pi * x)) / 2;
+
+  /// (pose at a share of its period, period in seconds)
+  static final all = <(Map<String, double> Function(double), double)>[
+    // squats
+    ((p) {
+      final w = _w(p);
+      return {'dy': 5.5 * w, 'up': 20 * w, 'aL': -90 * w, 'aR': -90 * w, 'tL': -70 * w, 'tR': -70 * w, 'sL': 95 * w, 'sR': 95 * w};
+    }, 1.0),
+    // jumping jacks
+    ((p) {
+      final w = _w(p);
+      return {'dy': -3.7 * w, 'aL': 150 * w, 'aR': -150 * w, 'tL': 22 * w, 'tR': -22 * w};
+    }, 0.75),
+    // high knees
+    ((p) {
+      final l = _w(p), r = _w(p + 0.5);
+      return {'dy': -1.8 * _w(2 * p), 'tL': -90 * l, 'sL': 95 * l, 'tR': -90 * r, 'sR': 95 * r, 'aL': 35 - 80 * r, 'aR': 35 - 80 * l};
+    }, 0.6),
+    // touching the toes
+    ((p) {
+      final w = _w(p);
+      return {'up': 100 * w, 'aL': -100 * w, 'aR': -100 * w};
+    }, 1.5),
+    // lunge
+    ((p) {
+      final w = _w(p);
+      return {'dy': 4.6 * w, 'tL': -65 * w, 'sL': 65 * w, 'tR': 40 * w, 'sR': 55 * w};
+    }, 1.5),
+    // side bends
+    ((p) {
+      final s = math.sin(2 * math.pi * p), l = math.max(0.0, s), r = math.max(0.0, -s);
+      return {'up': -25 * l + 25 * r, 'aR': -170 * l, 'aL': 170 * r};
+    }, 3.0),
+    // leg swings
+    ((p) => {
+          'aL': -80.0,
+          'aR': -80.0,
+          'tR': 30 * math.sin(2 * math.pi * p) - 17.5 * (1 - math.cos(2 * math.pi * p)),
+        }, 1.0),
+  ];
+
+  static const hip = Offset(22, 25.5);
+  static Offset rot(Offset p, Offset c, double deg) {
+    final a = deg * math.pi / 180, s = math.sin(a), co = math.cos(a);
+    final d = p - c;
+    return c + Offset(d.dx * co - d.dy * s, d.dx * s + d.dy * co);
+  }
+
+  /// Where the braid hangs from (back of the head), in box units.
+  static Offset anchor(Map<String, double> o) => rot(const Offset(18.6, 7.7), hip, o['up']!) + Offset(0, o['dy']!);
+}
+
+class _WarmPainter extends CustomPainter {
+  final Map<String, double> o;
+  final bool female;
+  final double braid, lag;
+  const _WarmPainter(this.o, this.female, this.braid, this.lag);
+
+  @override
+  void paint(Canvas c, Size sz) {
+    final k = sz.height / 44;
+    c.save();
+    c.scale(k);
+    c.translate(0, o['dy']!);
+    final p = Paint()
+      ..color = Colors.black87
+      ..strokeWidth = 4.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    const hip = _Warm.hip;
+    for (final sd in ['L', 'R']) {
+      final kn = _Warm.rot(const Offset(22, 34.5), hip, o['t$sd']!);
+      final ft = _Warm.rot(_Warm.rot(const Offset(22, 43.5), hip, o['t$sd']!), kn, o['s$sd']!);
+      c.drawLine(hip, kn, p);
+      c.drawLine(kn, ft, p);
+    }
+    Offset up(Offset q) => _Warm.rot(q, hip, o['up']!);
+    final sh = up(const Offset(22, 13.5));
+    c.drawLine(hip, sh, p);
+    for (final sd in ['L', 'R']) {
+      c.drawLine(sh, _Warm.rot(up(const Offset(22, 25)), sh, o['a$sd']!), p);
+    }
+    final head = up(const Offset(22, 7.7));
+    if (female) {
+      final an = up(const Offset(18.6, 7.7));
+      const half = 4.5;
+      final mid = braid - lag;
+      final p1 = an + Offset(math.sin(mid), math.cos(mid)) * half;
+      final tip = p1 + Offset(math.sin(braid), math.cos(braid)) * half;
+      c.drawPath(
+          ui.Path()
+            ..moveTo(an.dx, an.dy)
+            ..quadraticBezierTo(p1.dx, p1.dy, tip.dx, tip.dy),
+          Paint()
+            ..color = Colors.black87
+            ..strokeWidth = 2
+            ..strokeCap = StrokeCap.round
+            ..style = PaintingStyle.stroke);
+    }
+    c.drawCircle(head, 4.3, Paint()..color = Colors.black87);
+    c.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _WarmPainter old) => true;
 }
 
 /// Braid for the front-facing icon figures (24-unit icon grid, head at 12,4).
