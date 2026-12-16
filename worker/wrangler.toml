@@ -12,3 +12,6 @@ id = "KV_NAMESPACE_ID"
 WEB_CLIENT_ID = "700733560861-l5aelchureck58lil8imcbqcqj0se13e.apps.googleusercontent.com"
 TESTER_DAYS = "36500"
 MAX_DEVICES = "2"
+# TEMPORARY: "off" skips the Play Integrity check of the tester gift (hand-installed APKs fail it).
+# Delete this line before the public launch.
+INTEGRITY = "off"

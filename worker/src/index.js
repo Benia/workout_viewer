@@ -232,6 +232,7 @@ async function nonce(env) {
 /// true/false/null (null: not configured, or the check itself failed -- treated as "skip",
 /// never as "fail", so a Google outage cannot lock testers out of their own gift).
 async function checkIntegrity(integrityToken, env) {
+  if (env.INTEGRITY === 'off') return null; // TEMPORARY, for testing a hand-installed APK: turn back on before the public launch
   if (!env.PLAY_INTEGRITY_SA) return null;
   const token = await saAccessToken(env, 'https://www.googleapis.com/auth/playintegrity');
   if (!token) return null;
