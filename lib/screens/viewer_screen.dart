@@ -323,6 +323,19 @@ class _ViewerScreenState extends State<ViewerScreen>
     if (path != null) _openPath(path);
   }
 
+  // the built-in sample run (assets/sample_run.fit): something to look at before the user has files
+  Future<void> _openSample() async {
+    try {
+      final bytes = await rootBundle.load('assets/sample_run.fit');
+      final dir = await getTemporaryDirectory();
+      final f = File(p.join(dir.path, 'sample_run.fit'));
+      await f.writeAsBytes(bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes), flush: true);
+      await _openPath(f.path, remember: false, name: tr('Пример тренировки', 'Sample workout'));
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    }
+  }
+
   Future<void> _openPath(String path,
       {bool remember = true, String? name, bool fromFolder = false}) async {
     if (!mounted) return;
@@ -1387,6 +1400,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             icon: const Icon(Icons.more_vert, color: _Ic.violet),
             onSelected: (v) {
               if (v == 1) _showRecent();
+              if (v == 11) _openSample();
               if (isLab && v == 5) _openGarmin();
               if (v == 6) _showFolder();
               if (v == 7) _openSettings();
@@ -1410,10 +1424,18 @@ class _ViewerScreenState extends State<ViewerScreen>
                   child: ListTile(
                       leading: const Icon(Icons.history), title: Text(tr('Последние', 'Recent')))),
               PopupMenuItem(
+                  value: 11,
+                  child: ListTile(
+                      leading: const Icon(Icons.play_circle_outline),
+                      title: Text(tr('Пример тренировки', 'Sample workout')))),
+              PopupMenuItem(
                   value: 6,
                   child: ListTile(
                       leading: const Icon(Icons.folder_special_outlined),
-                      title: Text(tr('Папка', 'Folder')))),
+                      title: Text(tr('Тренировки из папки', 'Workouts from folder')),
+                      subtitle: FolderStore.uri == null
+                          ? Text(tr('Выберите папку в Настройках', 'Choose the folder in Settings'))
+                          : null)),
               if (isLab)
                 PopupMenuItem(
                   value: 9,
@@ -1449,6 +1471,7 @@ class _ViewerScreenState extends State<ViewerScreen>
                   folderName: FolderStore.name,
                   onFolderFile: _openFolderFile,
                   onVo2: _openVo2,
+                  onSample: _openSample,
                 )
               : _body(context, s, pal),
     );
@@ -2158,8 +2181,10 @@ class _Empty extends StatelessWidget {
   final String? folderName;
   final ValueChanged<FolderFile> onFolderFile;
   final VoidCallback onVo2;
+  final VoidCallback onSample;
   const _Empty({
     required this.onOpen,
+    required this.onSample,
     required this.onVo2,
     required this.recent,
     required this.pal,
@@ -2204,6 +2229,12 @@ class _Empty extends StatelessWidget {
           onPressed: onVo2,
           icon: const Icon(Icons.speed),
           label: Text(tr('Оценка уровня VO₂max', 'VO₂max level estimate')),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: onSample,
+          icon: const Icon(Icons.play_circle_outline),
+          label: Text(tr('Пример тренировки', 'Sample workout')),
         ),
         const SizedBox(height: 16),
         if (recent.isNotEmpty)

@@ -386,6 +386,9 @@ const trEs = <String, String>{
   'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Velocidad media en el tramo (m/min) dividida por la frecuencia cardiaca media: metros por latido. Más alto significa carrera más económica. Color: de rojo (el más bajo de la tabla) pasando por amarillo a verde (el más alto).',
   '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — en la comparación (toca para quitar). La fila en negrita es la referencia. EF: toca el encabezado.',
   'Len.': 'Long.',
+  'Workouts from folder': 'Entrenamientos de la carpeta',
+  'Choose the folder in Settings': 'Elige la carpeta en Ajustes',
+  'Sample workout': 'Entrenamiento de ejemplo',
 };
 
 const trFr = <String, String>{
@@ -774,6 +777,9 @@ const trFr = <String, String>{
   'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Vitesse moyenne sur le tronçon (m/min) divisée par la fréquence cardiaque moyenne — mètres par battement. Plus c\'est haut, plus la course est économique. Couleur : du rouge (le plus bas du tableau) au vert (le plus haut) en passant par le jaune.',
   '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — dans la comparaison (touche pour retirer). La ligne en gras est la référence. EF : touche l\'en-tête.',
   'Len.': 'Long.',
+  'Workouts from folder': 'Entraînements du dossier',
+  'Choose the folder in Settings': 'Choisissez le dossier dans les réglages',
+  'Sample workout': 'Entraînement d\'exemple',
 };
 
 const trIt = <String, String>{
@@ -1162,6 +1168,9 @@ const trIt = <String, String>{
   'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Velocità media sul tratto (m/min) divisa per la frequenza cardiaca media: metri per battito. Più alto significa corsa più economica. Colore: dal rosso (il più basso della tabella) attraverso il giallo al verde (il più alto).',
   '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — nel confronto (tocca per escludere). La riga in grassetto è il riferimento. EF: tocca l\'intestazione.',
   'Len.': 'Lungh.',
+  'Workouts from folder': 'Allenamenti dalla cartella',
+  'Choose the folder in Settings': 'Scegli la cartella nelle Impostazioni',
+  'Sample workout': 'Allenamento di esempio',
 };
 
 const trPl = <String, String>{
@@ -1550,6 +1559,9 @@ const trPl = <String, String>{
   'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Średnia prędkość na odcinku (m/min) podzielona przez średnie tętno — metry na jedno uderzenie serca. Wyżej znaczy bardziej ekonomiczny bieg. Kolor: od czerwonego (najniższy w tabeli) przez żółty do zielonego (najwyższy).',
   '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — w porównaniu (dotknij, aby wykluczyć). Pogrubiony wiersz to wzorzec. EF — dotknij nagłówka.',
   'Len.': 'Dług.',
+  'Workouts from folder': 'Treningi z folderu',
+  'Choose the folder in Settings': 'Wybierz folder w Ustawieniach',
+  'Sample workout': 'Przykładowy trening',
 };
 
 const trPt = <String, String>{
@@ -1938,6 +1950,9 @@ const trPt = <String, String>{
   'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Velocidade média no trecho (m/min) dividida pela frequência cardíaca média — metros por batimento. Mais alto significa corrida mais econômica. Cor: do vermelho (o mais baixo da tabela) passando pelo amarelo até o verde (o mais alto).',
   '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — na comparação (toque para retirar). A linha em negrito é a referência. EF — toque no cabeçalho.',
   'Len.': 'Compr.',
+  'Workouts from folder': 'Treinos da pasta',
+  'Choose the folder in Settings': 'Escolha a pasta nas Configurações',
+  'Sample workout': 'Treino de exemplo',
 };
 
 const trJa = <String, String>{
@@ -2326,6 +2341,9 @@ const trJa = <String, String>{
   'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': '区間の平均速度(m/分)を平均心拍で割った値、つまり心拍1回あたりのメートル数。高いほど効率的な走りです。色:表の中で最も低い赤から黄色を経て最も高い緑。',
   '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — 比較に含める(タップで除外)。太字の行が基準です。EF — 見出しをタップ。',
   'Len.': '長さ',
+  'Workouts from folder': 'フォルダのワークアウト',
+  'Choose the folder in Settings': '設定でフォルダを選択',
+  'Sample workout': 'サンプルのワークアウト',
 };
 
 const trUk = <String, String>{
@@ -2714,6 +2732,9 @@ const trUk = <String, String>{
   'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Середня швидкість на ділянці (м/хв), поділена на середній пульс, — метри на один удар серця. Вище — економніший біг. Колір: від червоного (найнижче в таблиці) через жовтий до зеленого (найвище).',
   '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — у порівнянні (торкнись, щоб прибрати). Жирний рядок — еталон. EF — торкнись заголовка.',
   'Len.': 'Довж.',
+  'Workouts from folder': 'Тренування з теки',
+  'Choose the folder in Settings': 'Виберіть теку в Налаштуваннях',
+  'Sample workout': 'Приклад тренування',
 };
 
 const trNl = <String, String>{
@@ -3102,5 +3123,8 @@ const trNl = <String, String>{
   'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Gemiddelde snelheid op het stuk (m/min) gedeeld door de gemiddelde hartslag — meters per hartslag. Hoger betekent zuiniger lopen. Kleur: van rood (laagste in de tabel) via geel naar groen (hoogste).',
   '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — in de vergelijking (tik om weg te laten). De vette rij is de referentie. EF — tik op de kop.',
   'Len.': 'Lengte',
+  'Workouts from folder': 'Trainingen uit map',
+  'Choose the folder in Settings': 'Kies de map in Instellingen',
+  'Sample workout': 'Voorbeeldtraining',
 };
 

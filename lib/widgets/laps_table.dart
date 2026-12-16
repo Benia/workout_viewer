@@ -58,6 +58,7 @@ class _LapsTableState extends State<LapsTable> {
   List<double> _cw = List.filled(12, 40);
 
   final _scroll = ScrollController();
+  bool _tabSwipe = false;
   int? _a, _b; // rows of the long press going on now (0-based)
   late Set<int> _picked = {...widget.picked}; // lap numbers picked so far
   Set<int> _base = {}; // picked before the long press going on now
@@ -393,7 +394,21 @@ class _LapsTableState extends State<LapsTable> {
         // header and rows scroll sideways together when the table is wider than the screen
         Expanded(
           child: LayoutBuilder(
-            builder: (_, box) => SingleChildScrollView(
+            builder: (ctx, box) => NotificationListener<ScrollNotification>(
+              // dragging past the right end of the table moves on to the next tab (Summary):
+              // the sideways scroll of the table would otherwise swallow the swipe
+              onNotification: (n) {
+                if (n.metrics.axis != Axis.horizontal) return false;
+                if (n is ScrollStartNotification) {
+                  _tabSwipe = false;
+                } else if (n is OverscrollNotification && n.overscroll > 0 && n.dragDetails != null && !_tabSwipe) {
+                  _tabSwipe = true;
+                  final tc = DefaultTabController.maybeOf(ctx);
+                  if (tc != null && tc.index == 0) tc.animateTo(1);
+                }
+                return false;
+              },
+              child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: SizedBox(
                 width: math.max(total, box.maxWidth),
@@ -548,7 +563,7 @@ class _LapsTableState extends State<LapsTable> {
         ),
                 ]),
               ),
-            ),
+            )),
           ),
         ),
         if (_picked.isNotEmpty) _summary(),

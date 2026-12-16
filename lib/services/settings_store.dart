@@ -52,11 +52,11 @@ class SettingsStore {
   }
 
   // ---- night theme ------------------------------------------------------
-  static final darkMode = ValueNotifier<bool>(false);
+  static final darkMode = ValueNotifier<bool>(true);
 
   static Future<void> loadDark() async {
     final p = await SharedPreferences.getInstance();
-    darkMode.value = p.getBool('dark') ?? false;
+    darkMode.value = p.getBool('dark') ?? true;
   }
 
   static Future<void> setDark(bool v) async {
@@ -147,7 +147,7 @@ class SettingsStore {
     'rename_files': true,
     'sync_zoom': true, // chart and map scale follow each other
     'hide_status': false, // saved files get "date time type km · title" names
-    'apple_style': true, // blocks with a thin outline and small rounded corners
+    'apple_style': false, // blocks with a thin outline and small rounded corners
   };
   /// «Apple style» on / off; the main screen listens to it.
   static final ValueNotifier<bool> apple = ValueNotifier<bool>(true);

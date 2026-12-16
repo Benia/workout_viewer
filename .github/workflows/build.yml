@@ -14,6 +14,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      PLAY_SA: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
     steps:
       - uses: actions/checkout@v5
 
@@ -48,6 +50,7 @@ jobs:
           BUILD=${VER#*+}
           echo "TAG=v${NAME}-b${BUILD}" >> "$GITHUB_ENV"
           echo "VNAME=${NAME}" >> "$GITHUB_ENV"
+          echo "BUILD_NO=${BUILD}" >> "$GITHUB_ENV"
           echo "APK=runkee-lab-${NAME}.apk" >> "$GITHUB_ENV"
           echo "AAB=runkee-play-${NAME}.aab" >> "$GITHUB_ENV"
 
@@ -110,3 +113,19 @@ jobs:
           fi
           gh release delete "$TAG" -R "$REPO" --yes --cleanup-tag || true
           gh release create "$TAG" "$APK" "runkee-play-test-${VNAME}.apk" -R "$REPO" --title "Runkee Lab $VNAME" --notes-file notes.txt --latest
+
+      # Runkee for Play: the AAB goes to the closed-testing track ("Alpha") as a DRAFT,
+      # so nothing reaches testers until it is sent for review in Play Console.
+      # Skipped without the PLAY_SERVICE_ACCOUNT_JSON secret; a failure here never
+      # fails the build (the AAB is still in the run's artifacts).
+      - name: Upload AAB to Google Play (closed testing, draft)
+        if: env.PLAY_SA != '' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: app.runkee
+          releaseFiles: ${{ env.AAB }}
+          track: alpha
+          status: draft
+          releaseName: Build ${{ env.BUILD_NO }}

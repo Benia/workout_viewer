@@ -294,13 +294,15 @@ class _SegmentScreenState extends State<SegmentScreen> {
       );
 
   /// Width of a column: its widest text (bold, as the reference row) plus the cell padding,
-  /// so no heading or value ever wraps or has to shrink.
-  static double _colW(Iterable<String> texts, {double size = 12.5}) {
+  /// so no heading or value ever wraps or has to shrink (also with a large system font).
+  double _colW(Iterable<String> texts, {double size = 12.5}) {
+    final scaler = MediaQuery.textScalerOf(context); // the phone's font size setting
     var w = 0.0;
     for (final t in texts) {
       final tp = TextPainter(
         text: TextSpan(text: t, style: TextStyle(fontSize: size, fontWeight: FontWeight.w800)),
         textDirection: TextDirection.ltr,
+        textScaler: scaler,
         maxLines: 1,
       )..layout();
       w = math.max(w, tp.width);

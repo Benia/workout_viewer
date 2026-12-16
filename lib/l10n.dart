@@ -492,6 +492,9 @@ const _de = <String, String>{
   'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Durchschnittsgeschwindigkeit auf dem Abschnitt (m/min) geteilt durch die durchschnittliche Herzfrequenz — Meter pro Herzschlag. Höher bedeutet ökonomischeres Laufen. Farbe: von Rot (niedrigster Wert der Tabelle) über Gelb zu Grün (höchster).',
   '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — im Vergleich (tippen zum Weglassen). Die fette Zeile ist die Referenz. EF — auf die Überschrift tippen.',
   'Len.': 'Länge',
+  'Workouts from folder': 'Workouts aus Ordner',
+  'Choose the folder in Settings': 'Ordner in den Einstellungen wählen',
+  'Sample workout': 'Beispieltraining',
 };
 
 const _ro = <String, String>{
@@ -922,4 +925,7 @@ const _ro = <String, String>{
   'The average speed on the stretch (m/min) divided by the average heart rate — metres per heart beat. Higher means more economical running. Colour: from red (the lowest in the table) through yellow to green (the highest).': 'Viteza medie pe tronson (m/min) împărțită la pulsul mediu — metri pe bătaie de inimă. Mai mare înseamnă alergare mai economică. Culoare: de la roșu (cea mai mică din tabel) prin galben la verde (cea mai mare).',
   '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.': '● — în comparație (atinge pentru a exclude). Rândul îngroșat este referința. EF — atinge titlul.',
   'Len.': 'Lung.',
+  'Workouts from folder': 'Antrenamente din dosar',
+  'Choose the folder in Settings': 'Alege dosarul în Setări',
+  'Sample workout': 'Antrenament exemplu',
 };
