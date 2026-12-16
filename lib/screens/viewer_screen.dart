@@ -1651,7 +1651,9 @@ class _ViewerScreenState extends State<ViewerScreen>
             onTap: _toggleAxis,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(6, 4, 0, 0),
-              child: _AxisSwitch(byDistance: _byDistance, pal: pal),
+              // exactly 26 x 26: same centre as the old 30 x 30 button, 2 px to the right
+              child: Align(
+                  alignment: Alignment.topLeft, child: _AxisSwitch(byDistance: _byDistance, pal: pal)),
             ),
           ),
         ),
@@ -2047,6 +2049,9 @@ class _Readout extends StatelessWidget {
   }
 }
 
+/// Same layout with every digit as 0: the outline follows the value and only grows with a new digit.
+String _zeros(String v) => v.replaceAll(RegExp(r'\d'), '0');
+
 /// A tappable figure: the dashed outline says it can be edited.
 Widget _editable(VoidCallback onTap, Palette pal, Widget child, {Color? active}) => Padding(
       padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
@@ -2055,7 +2060,7 @@ Widget _editable(VoidCallback onTap, Palette pal, Widget child, {Color? active})
         borderRadius: BorderRadius.circular(6),
         child: CustomPaint(
           painter: _DashedBox(active ?? pal.muted, bold: active != null),
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 11), child: child),
+          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 1), child: child),
         ),
       ),
     );
@@ -2341,10 +2346,10 @@ class _SelectionBar extends StatelessWidget {
               child: Row(children: [
                 const SizedBox(width: 5),
                 _editable(onEditTime, pal,
-                    _item(fmtHms(l.timeSec), byDistance ? pal.text : pal.timeAxis, pal, null, '00:00', true),
+                    _item(fmtHms(l.timeSec), byDistance ? pal.text : pal.timeAxis, pal, null, _zeros(fmtHms(l.timeSec)), true),
                     active: byDistance ? null : pal.timeAxis),
                 _editable(onEditDist, pal,
-                    _item(fmtKm(l.distanceM), byDistance ? pal.distAxis : pal.text, pal, tr('км', 'km'), '00,00', true),
+                    _item(fmtKm(l.distanceM), byDistance ? pal.distAxis : pal.text, pal, tr('км', 'km'), _zeros(fmtKm(l.distanceM)), true),
                     active: byDistance ? pal.distAxis : null),
                 _item(l.pace == null ? '–' : fmtPace(l.pace!), pal.pace, pal, paceUnit(), '0:00'),
                 _item(l.avgHr?.round().toString() ?? '–', pal.hr, pal, tr('ср', 'avg'), '000'),

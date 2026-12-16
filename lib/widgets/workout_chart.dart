@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -851,8 +852,13 @@ class _OverviewPainter extends CustomPainter {
         x(t0).clamp(r.left, r.right).toDouble(), r.top, x(t1).clamp(r.left, r.right).toDouble(), r.bottom);
     final winColor = pace ? pal.hr : pal.pace; // stands out against the line drawn
     canvas.drawRect(win, Paint()..color = winColor.withOpacity(0.2));
+    // the whole 1.5 px line inside the window, edges on whole pixels: same thickness on every side
+    final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
+    double snap(double v) => (v * dpr).roundToDouble() / dpr;
+    final frame = Rect.fromLTRB(snap(win.left), snap(win.top), snap(win.right), snap(win.bottom))
+        .deflate(0.75);
     canvas.drawRect(
-        win,
+        frame,
         Paint()
           ..color = winColor
           ..style = PaintingStyle.stroke
@@ -1530,8 +1536,8 @@ class _ChartPainter extends CustomPainter {
         break;
       }
     }
-    // zoomed in to three minutes or less: a tag every 5 s (elevation too)
-    if (t1 - t0 <= 180) step = 5.0;
+    // zoomed in to 30 s or less: a tag every 5 s (elevation too)
+    if (t1 - t0 <= 30) step = 5.0;
 
     // peaks and troughs first; grid labels avoid them
     final hrX = _extremaLabels(c, series.hrExt, series.hr,
@@ -1677,7 +1683,7 @@ class _ChartPainter extends CustomPainter {
           center: true, bold: true);
     }
     // short ticks in the gaps between the time digits; their step follows the zoom like the digits:
-    // the finest even part of the digit step that stays at least 6 px apart
+    // the finest even part of the digit step that stays at least 30 px apart
     {
       const tTicks = [5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0];
       double? tk;
@@ -1685,7 +1691,7 @@ class _ChartPainter extends CustomPainter {
         if (s0 >= ts) break;
         final n = ts / s0;
         if ((n - n.round()).abs() > 1e-6) continue;
-        if (s0 * pps >= 6) {
+        if (s0 * pps >= 30) {
           tk = s0;
           break;
         }
@@ -1756,7 +1762,7 @@ class _ChartPainter extends CustomPainter {
         if (m >= dsM - 1e-6) break;
         final n = dsM / m;
         if ((n - n.round()).abs() > 1e-6) continue;
-        if (kmPerPx > 0 && m / 1000 / kmPerPx >= 6) {
+        if (kmPerPx > 0 && m / 1000 / kmPerPx >= 30) {
           mk = m;
           break;
         }
