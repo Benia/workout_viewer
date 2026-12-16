@@ -368,10 +368,14 @@ class WorkoutChartState extends State<WorkoutChart>
     }
     final t = s.fromD(_vl + (x - _lw) / _pps).clamp(s.tMin, s.tMax).toDouble();
     if (widget.selectionSlide) {
-      // sliding window: both edges move together around the middle line
-      final mid = s.fromD(_tLeft + _span / 2);
-      final half = math.max(1.5, (t - mid).abs());
-      widget.onSelect?.call(ViewRange(mid - half, mid + half));
+      // sliding window: both edges move together around the middle line, symmetric on the
+      // axis shown (seconds or metres), so the edge stays under the finger on both axes
+      final dm = _tLeft + _span / 2;
+      final dx = _vl + (x - _lw) / _pps;
+      final minHalf = s.byDistance ? 5 / ProcessedSeries.metresPerUnit : 1.5;
+      final half = math.max(minHalf, (dx - dm).abs());
+      widget.onSelect?.call(ViewRange(s.fromD(dm - half).clamp(s.tMin, s.tMax).toDouble(),
+          s.fromD(dm + half).clamp(s.tMin, s.tMax).toDouble()));
       return;
     }
     var a = _drag == 1 ? t : st.t0;
@@ -1630,7 +1634,17 @@ class _ChartPainter extends CustomPainter {
     const dSteps = [0.05, 0.1, 0.2, 0.5, 1.0, 2.0];
     final d0 = series.dist[series.indexNearTime(t0)] / 1000;
     final d1 = series.dist[series.indexNearTime(t1)] / 1000;
-    final kmPerPx = (d1 - d0) / math.max(1.0, plot.width);
+    // Label step must not depend on where the window is (pace changes would
+    // make it flip between 0.1/0.2/0.5 km while the runner moves): use a
+    // fixed scale - exact on the distance axis, whole-workout average on time.
+    final double kmPerPx;
+    if (series.byDistance) {
+      kmPerPx = ProcessedSeries.metresPerUnit / 1000 / math.max(1e-6, pps);
+    } else {
+      final totalKm = series.dist.isEmpty ? 0.0 : series.dist.last / 1000;
+      final totalSec = math.max(1.0, series.tMax - series.tMin);
+      kmPerPx = totalKm / totalSec / math.max(1e-6, pps);
+    }
     var ds = dSteps.last;
     for (final s in dSteps) {
       if (kmPerPx <= 0 || s / kmPerPx >= 44) {
@@ -1638,12 +1652,15 @@ class _ChartPainter extends CustomPainter {
         break;
       }
     }
+    var lastKx = -1e9;
     for (var k = (d0 / ds).ceil(); k * ds <= d1 + 1e-9; k++) {
       final km = k * ds;
       final t = series.timeAtDist(km * 1000);
       if (t == null || t < t0 || t > t1) continue;
       final x = xT(t);
       if (x < _L.axisBtn + 14) continue; // under the axis buttons
+      if (x - lastKx < 34) continue; // fast stretch: never overlap
+      lastKx = x;
       final whole = (km - km.round()).abs() < 1e-6;
       _text(c,
           Lang.num(km.toStringAsFixed(ds < 0.1 ? 2 : (whole ? 0 : 1))),
@@ -1739,6 +1756,7 @@ class _ChartPainter extends CustomPainter {
       old.d0 != d0 ||
       old.pps != pps ||
       old.cursorT != cursorT ||
+      old.slide != slide ||
       old.zones != zones ||
       old.showCadence != showCadence ||
       old.pal != pal ||

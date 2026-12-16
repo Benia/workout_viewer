@@ -128,6 +128,9 @@ class ProcessedSeries {
     return da + (db - da) * u;
   }
 
+  /// Distance in metres at the real elapsed time [t], whatever the chart axis is.
+  double distAt(double t) => _distAtTime(t);
+
   double toD(double t) {
     if (byDistance) return _distAtTime(t) / metresPerUnit;
     var off = 0.0;

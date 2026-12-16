@@ -139,7 +139,8 @@ class _ViewerScreenState extends State<ViewerScreen>
   bool _hideStatus = false; // setting: no phone status bar, the app takes its place
   Timer? _reHide; // puts the status bar away again after a touch at the top edge
   bool _slide = false; // selection slides with the chart
-  double _slideW = 60;
+  double _slideW = 60; // width of the sliding selection in seconds (time axis)
+  double _slideD = 100; // ... and in metres (distance axis)
   List<FolderFile> _folder = [];
 
   Palette get _pal => Palette.of(Theme.of(context).brightness == Brightness.dark);
@@ -647,8 +648,24 @@ class _ViewerScreenState extends State<ViewerScreen>
 
   /// Sliding selection: fixed duration around [mid], shortened at the ends.
   ViewRange _slideWindow(ProcessedSeries s, double mid) {
+    if (_byDistance) {
+      // distance axis: the window keeps its length in metres, whatever the pace
+      final h = _slideD / 2;
+      final d = s.distAt(mid);
+      final a = d - h, b = d + h;
+      final t0 = a <= s.distAt(s.tMin) + 0.5 ? s.tMin : (s.timeAtDist(a) ?? s.tMin);
+      final t1 = b >= s.distAt(s.tMax) - 0.5 ? s.tMax : (s.timeAtDist(b) ?? s.tMax);
+      return ViewRange(t0.clamp(s.tMin, s.tMax).toDouble(), t1.clamp(s.tMin, s.tMax).toDouble());
+    }
     final h = _slideW / 2;
     return ViewRange(math.max(s.tMin, mid - h), math.min(s.tMax, mid + h));
+  }
+
+  /// Remembers the length of a selection both in seconds and in metres, so the sliding
+  /// window can keep whichever the chart axis is in (and switch between them).
+  void _rememberSlideSize(ProcessedSeries s, ViewRange r) {
+    _slideW = r.t1 - r.t0;
+    _slideD = (s.distAt(r.t1) - s.distAt(r.t0)).abs();
   }
 
   void _toggleSlide() {
@@ -659,7 +676,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     setState(() {
       _slide = !_slide;
       if (_slide) {
-        _slideW = sel.t1 - sel.t0;
+        _rememberSlideSize(s, sel);
         if (!_lock) {
           _lock = true;
           SettingsStore.saveLock(true);
@@ -677,6 +694,10 @@ class _ViewerScreenState extends State<ViewerScreen>
     if (!_gate()) return;
     final vr = _viewport.value;
     final mid = _cursorT ?? s.fromD((s.toD(vr.t0) + s.toD(vr.t1)) / 2);
+    // a sliding selection: take its present length on the old axis; clipped at the start / end it
+    // is shorter than the real one, so then the remembered length stays
+    final sel = _sel;
+    if (_slide && sel != null && sel.t0 > s.tMin + 0.5 && sel.t1 < s.tMax - 0.5) _rememberSlideSize(s, sel);
     setState(() {
       _byDistance = !_byDistance;
       s.byDistance = _byDistance;
@@ -744,7 +765,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       _sel = r;
       if (r != null) _marks = [];
       if (r == null) _slide = false;
-      if (r != null && _slide) _slideW = r.t1 - r.t0;
+      if (r != null && _slide && _series != null) _rememberSlideSize(_series!, r);
       if (refit && (r == null || wasNull)) _fitToken++;
     });
   }
