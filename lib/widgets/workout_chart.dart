@@ -1530,8 +1530,8 @@ class _ChartPainter extends CustomPainter {
         break;
       }
     }
-    // zoomed in to under three minutes: a tag every 5 s
-    if (t1 - t0 < 180) step = 5.0;
+    // zoomed in to three minutes or less: a tag every 5 s (elevation too)
+    if (t1 - t0 <= 180) step = 5.0;
 
     // peaks and troughs first; grid labels avoid them
     final hrX = _extremaLabels(c, series.hrExt, series.hr,
@@ -1649,28 +1649,6 @@ class _ChartPainter extends CustomPainter {
           Paint()..color = paceColor.withOpacity(0.45));
     }
 
-    // zoomed in to under three minutes: a small mark every 5 s and every 10 m
-    if (t1 - t0 < 180) {
-      final tick = Paint()
-        ..color = pal.timeAxis.withOpacity(0.75)
-        ..strokeWidth = 1;
-      for (var t = (t0 / 5).ceil() * 5.0; t <= t1; t += 5) {
-        if (series.pauseAt(t) != null) continue;
-        final x = xT(t);
-        c.drawLine(Offset(x, plot.bottom), Offset(x, plot.bottom + 3), tick);
-      }
-      final dtick = Paint()
-        ..color = pal.distAxis.withOpacity(0.75)
-        ..strokeWidth = 1;
-      final m0 = series.distAt(t0), m1 = series.distAt(t1);
-      for (var m = (m0 / 10).ceil() * 10.0; m <= m1; m += 10) {
-        final tt = series.timeAtDist(m);
-        if (tt == null || tt < t0 || tt > t1) continue;
-        final x = xT(tt);
-        c.drawLine(Offset(x, plot.bottom + 14), Offset(x, plot.bottom + 17), dtick);
-      }
-    }
-
     // time row
     const tSteps = [10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0];
     var ts = tSteps.last;
@@ -1680,6 +1658,10 @@ class _ChartPainter extends CustomPainter {
         break;
       }
     }
+    const timeRowY = 4.0; // top of the time digits under the plot
+    const distRowY = 17.0; // top of the distance digits
+    final digitH = _tp('0', pal.timeAxis, 10, true).height;
+    final tLabels = <List<double>>[]; // [left, right] of every time label drawn
     var lastTx = -1e9;
     for (var t = (t0 / ts).ceil() * ts; t <= t1; t += ts) {
       if (series.pauseAt(t) != null) continue;
@@ -1687,9 +1669,43 @@ class _ChartPainter extends CustomPainter {
       if (x - lastTx < 40) continue;
       if (x < _L.axisBtn + 14) continue; // under the axis buttons
       lastTx = x;
-      _text(c, _fmtHms(t), Offset(x, plot.bottom + 2),
+      final label = _fmtHms(t);
+      final w = _tp(label, pal.timeAxis, 10, true).width;
+      tLabels.add([x - w / 2, x + w / 2]);
+      _text(c, label, Offset(x, plot.bottom + timeRowY),
           pal.timeAxis, 10,
           center: true, bold: true);
+    }
+    // short ticks in the gaps between the time digits; their step follows the zoom like the digits:
+    // the finest even part of the digit step that stays at least 6 px apart
+    {
+      const tTicks = [5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0];
+      double? tk;
+      for (final s0 in tTicks) {
+        if (s0 >= ts) break;
+        final n = ts / s0;
+        if ((n - n.round()).abs() > 1e-6) continue;
+        if (s0 * pps >= 6) {
+          tk = s0;
+          break;
+        }
+      }
+      if (tk != null) {
+        final paint = Paint()
+          ..color = pal.timeAxis
+          ..strokeWidth = 1;
+        final cy = plot.bottom + timeRowY + digitH / 2;
+        var lastX = -1e9;
+        for (var t = (t0 / tk).ceil() * tk; t <= t1; t += tk) {
+          if (series.pauseAt(t) != null) continue;
+          final x = xT(t);
+          if (x < _L.axisBtn + 14) continue;
+          if (x - lastX < 3) continue; // stops on the distance axis squeeze them together
+          if (tLabels.any((r) => x >= r[0] - 3 && x <= r[1] + 3)) continue;
+          lastX = x;
+          c.drawLine(Offset(x, cy - 2), Offset(x, cy + 2), paint);
+        }
+      }
     }
 
     // distance row
@@ -1714,6 +1730,7 @@ class _ChartPainter extends CustomPainter {
         break;
       }
     }
+    final dLabels = <List<double>>[];
     var lastKx = -1e9;
     for (var k = (d0 / ds).ceil(); k * ds <= d1 + 1e-9; k++) {
       final km = k * ds;
@@ -1724,10 +1741,44 @@ class _ChartPainter extends CustomPainter {
       if (x - lastKx < 34) continue; // fast stretch: never overlap
       lastKx = x;
       final whole = (km - km.round()).abs() < 1e-6;
-      _text(c,
-          Lang.num(km.toStringAsFixed(ds < 0.1 ? 2 : (whole ? 0 : 1))),
-          Offset(x, plot.bottom + 17), pal.distAxis, 10,
+      final label = Lang.num(km.toStringAsFixed(ds < 0.1 ? 2 : (whole ? 0 : 1)));
+      final w = _tp(label, pal.distAxis, 10, true).width;
+      dLabels.add([x - w / 2, x + w / 2]);
+      _text(c, label, Offset(x, plot.bottom + distRowY), pal.distAxis, 10,
           center: true, bold: true);
+    }
+    // short ticks in the gaps between the distance digits, step by zoom (10, 20, 50 m …)
+    {
+      const dTicks = [10.0, 20.0, 50.0, 100.0, 200.0, 500.0];
+      final dsM = ds * 1000;
+      double? mk;
+      for (final m in dTicks) {
+        if (m >= dsM - 1e-6) break;
+        final n = dsM / m;
+        if ((n - n.round()).abs() > 1e-6) continue;
+        if (kmPerPx > 0 && m / 1000 / kmPerPx >= 6) {
+          mk = m;
+          break;
+        }
+      }
+      if (mk != null) {
+        final paint = Paint()
+          ..color = pal.distAxis
+          ..strokeWidth = 1;
+        final cy = plot.bottom + distRowY + digitH / 2;
+        final m0 = series.distAt(t0), m1 = series.distAt(t1);
+        var lastX = -1e9;
+        for (var m = (m0 / mk).ceil() * mk; m <= m1; m += mk) {
+          final tt = series.timeAtDist(m);
+          if (tt == null || tt < t0 || tt > t1) continue;
+          final x = xT(tt);
+          if (x < _L.axisBtn + 14) continue;
+          if (x - lastX < 3) continue;
+          if (dLabels.any((r) => x >= r[0] - 3 && x <= r[1] + 3)) continue;
+          lastX = x;
+          c.drawLine(Offset(x, cy - 2), Offset(x, cy + 2), paint);
+        }
+      }
     }
   }
 

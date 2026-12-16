@@ -1650,7 +1650,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             behavior: HitTestBehavior.opaque,
             onTap: _toggleAxis,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(2, 2, 2, 0),
+              padding: const EdgeInsets.fromLTRB(6, 4, 0, 0),
               child: _AxisSwitch(byDistance: _byDistance, pal: pal),
             ),
           ),
@@ -1869,7 +1869,7 @@ class _ViewerScreenState extends State<ViewerScreen>
 /// One figure with its unit. Digits are tabular (all the same width) and, when
 /// [sample] is given, the cell is never narrower than that sample, so the row
 /// does not shake while the numbers change (playback, dragging a selection).
-Widget _item(String v, Color c, Palette pal, [String? unit, String? sample]) {
+Widget _item(String v, Color c, Palette pal, [String? unit, String? sample, bool center = false]) {
   InlineSpan span(String s) => TextSpan(children: [
         TextSpan(
             text: s,
@@ -1883,7 +1883,7 @@ Widget _item(String v, Color c, Palette pal, [String? unit, String? sample]) {
     padding: const EdgeInsets.symmetric(horizontal: 5),
     child: sample == null
         ? Text.rich(span(v))
-        : Stack(children: [
+        : Stack(alignment: center ? Alignment.center : AlignmentDirectional.topStart, children: [
             Opacity(opacity: 0, child: Text.rich(span(sample))),
             Text.rich(span(v)),
           ]),
@@ -1945,9 +1945,6 @@ class _Readout extends StatelessWidget {
     // two rows in four fixed columns: each value keeps its place, the upper one stands over the lower
     // time      distance   elevation  efficiency
     // pace      heart rate cadence    power
-    Widget cell(Widget? w) => Expanded(
-          child: Align(alignment: Alignment.centerLeft, child: w == null ? null : FittedBox(fit: BoxFit.scaleDown, child: w)),
-        );
     final top = <Widget?>[
       _item(fmtHms(tt), pal.text, pal),
       _item(fmtKm(series.dist[i]), pal.text, pal, tr('км', 'km')),
@@ -2001,6 +1998,34 @@ class _Readout extends StatelessWidget {
         ]),
       );
     }
+    // every column is as wide as its widest reading in this workout (hidden samples),
+    // so columns never shift; the free space is shared equally between them; no shrinking
+    var eleMax = 0.0;
+    for (final e in series.ele) {
+      if (!e.isNaN && e.abs() > eleMax) eleMax = e.abs();
+    }
+    String digits(double v) => '0' * math.max(1, v.round().toString().length);
+    Widget slot(String tmpl, Color c, String? unit, Widget? value) => Stack(children: [
+          Opacity(opacity: 0, child: _item(tmpl, c, pal, unit)),
+          if (value != null) value,
+        ]);
+    Widget column(Widget up, Widget down) => Column(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [up, down],
+        );
+    final cols = <Widget>[
+      column(slot(fmtHms(series.tMax - series.tMin).replaceAll(RegExp(r'\d'), '0'), pal.text, null, top[0]),
+          slot(speedMode ? '00,0' : '00:00', pal.pace, paceUnit(), bottom[0])),
+      column(slot(fmtKm(series.dist.isEmpty ? 0 : series.dist.last).replaceAll(RegExp(r'\d'), '0'), pal.text, tr('км', 'km'), top[1]),
+          slot('000', pal.hr, tr('уд', 'bpm'), bottom[1])),
+      if (pro)
+        column(slot(digits(eleMax), pal.eleText, tr('м', 'm'), top[2]),
+            series.hasCadence ? slot('000', pal.cad, cadUnit(), bottom[2]) : const SizedBox()),
+      if (pro && (series.hasEffAny || series.hasPower))
+        column(series.hasEffAny ? slot('0,00', amber, tr('м/уд', 'm/beat'), top[3]) : const SizedBox(),
+            series.hasPower ? slot('000', green, tr('Вт', 'W'), bottom[3]) : const SizedBox()),
+    ];
     return Container(
       height: rowH,
       color: pal.panel,
@@ -2012,12 +2037,7 @@ class _Readout extends StatelessWidget {
             // the figures keep to the left 87% of the panel; the rest on the right is reserved
             SizedBox(
               width: math.max(0.0, box.maxWidth * 0.87 - 30),
-              child: Column(
-                children: [
-                  Expanded(child: Row(children: [for (final w in top) cell(w)])),
-                  Expanded(child: Row(children: [for (final w in bottom) cell(w)])),
-                ],
-              ),
+              child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: cols),
             ),
             const Spacer(),
           ],
@@ -2029,13 +2049,13 @@ class _Readout extends StatelessWidget {
 
 /// A tappable figure: the dashed outline says it can be edited.
 Widget _editable(VoidCallback onTap, Palette pal, Widget child, {Color? active}) => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(6),
         child: CustomPaint(
           painter: _DashedBox(active ?? pal.muted, bold: active != null),
-          child: child,
+          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 11), child: child),
         ),
       ),
     );
@@ -2319,11 +2339,12 @@ class _SelectionBar extends StatelessWidget {
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(children: [
+                const SizedBox(width: 5),
                 _editable(onEditTime, pal,
-                    _item(fmtHms(l.timeSec), byDistance ? pal.text : pal.timeAxis, pal, null, '00:00'),
+                    _item(fmtHms(l.timeSec), byDistance ? pal.text : pal.timeAxis, pal, null, '00:00', true),
                     active: byDistance ? null : pal.timeAxis),
                 _editable(onEditDist, pal,
-                    _item(fmtKm(l.distanceM), byDistance ? pal.distAxis : pal.text, pal, tr('км', 'km'), '00,00'),
+                    _item(fmtKm(l.distanceM), byDistance ? pal.distAxis : pal.text, pal, tr('км', 'km'), '00,00', true),
                     active: byDistance ? pal.distAxis : null),
                 _item(l.pace == null ? '–' : fmtPace(l.pace!), pal.pace, pal, paceUnit(), '0:00'),
                 _item(l.avgHr?.round().toString() ?? '–', pal.hr, pal, tr('ср', 'avg'), '000'),
@@ -2759,21 +2780,21 @@ class _AxisSwitch extends StatelessWidget {
     final onInk = pal.dark ? const Color(0xFF1C1C1C) : Colors.white;
     final offInk = pal.text.withOpacity(0.42);
     return SizedBox(
-      width: 30,
-      height: 30,
+      width: 26,
+      height: 26,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(6),
         child: CustomPaint(
           painter: _AxisSwitchPainter(byDistance, pal.timeAxis, pal.distAxis, pal.text.withOpacity(0.28)),
           child: Stack(children: [
             Positioned(
-                left: 3,
-                top: 3,
-                child: Icon(Icons.schedule, size: 13, color: byDistance ? offInk : onInk)),
+                left: 2,
+                top: 2,
+                child: Icon(Icons.schedule, size: 12, color: byDistance ? offInk : onInk)),
             Positioned(
-                right: 3,
-                bottom: 3,
-                child: Icon(Icons.straighten, size: 13, color: byDistance ? onInk : offInk)),
+                right: 2,
+                bottom: 2,
+                child: Icon(Icons.straighten, size: 12, color: byDistance ? onInk : offInk)),
           ]),
         ),
       ),
