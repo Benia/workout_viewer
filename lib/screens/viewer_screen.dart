@@ -113,6 +113,32 @@ class _ViewerScreenState extends State<ViewerScreen>
   bool _mapOpen = false;
   int _fitToken = 0;
   double? _cursorT;
+  final _Lag _lagSel = _Lag(20);
+  LapStats? _selCache;
+  ProcessedSeries? _selCacheSeries;
+  double _selCacheW = -1;
+
+  void _refreshShown() {
+    if (mounted) setState(() {});
+  }
+
+  /// Figures of the selection, refreshed at most 20 times a real second while it runs fast.
+  LapStats _selStats(ProcessedSeries s) {
+    final sel = _sel!;
+    final before = _lagSel.shown;
+    final shown = _lagSel.feed(
+        (sel.t0 + sel.t1) / 2, _playing ? _speeds[_speedIdx].toDouble() : 0, _refreshShown);
+    final w = sel.t1 - sel.t0;
+    if (_selCache == null ||
+        !identical(_selCacheSeries, s) ||
+        shown != before ||
+        (w - _selCacheW).abs() > 0.5) {
+      _selCache = s.rangeStats(sel.t0, sel.t1);
+      _selCacheSeries = s;
+      _selCacheW = w;
+    }
+    return _selCache!;
+  }
   int? _selLap;
   Set<int> _pick = {}; // laps picked in the lap table (numbers), kept until its cross
   final _lapHelp = ValueNotifier<bool>(false); // the lap table's how-to text unfolded
@@ -186,6 +212,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     Premium.pro.removeListener(_onPro);
     WidgetsBinding.instance.removeObserver(this);
     _playTicker.dispose();
+    _lagSel.dispose();
     _shakeSub?.cancel();
     _viewport.dispose();
     _lapHelp.dispose();
@@ -755,6 +782,59 @@ class _ViewerScreenState extends State<ViewerScreen>
     }
   }
 
+  /// Set the length of the selection by hand (wheel picker), around its centre.
+  Future<void> _editLength({required bool dist}) async {
+    final s = _series, sel = _sel;
+    if (s == null || sel == null) return;
+    final curSec = sel.t1 - sel.t0;
+    final curM = (s.distAt(sel.t1) - s.distAt(sel.t0)).abs();
+    final res = await showDialog<_LenResult>(
+      context: context,
+      builder: (_) => _LengthPicker(
+        pal: _pal,
+        startDist: dist,
+        sec: curSec,
+        meters: curM,
+        maxSec: s.tMax - s.tMin,
+        maxM: s.dist.isEmpty ? 0 : s.dist.last - s.dist.first,
+      ),
+    );
+    if (res == null || !mounted || _sel == null) return;
+    final cur = _sel!;
+    final mid = (cur.t0 + cur.t1) / 2;
+    double t0, t1;
+    if (res.dist) {
+      final first = s.dist.first, last = s.dist.last;
+      final len = res.value.clamp(10.0, math.max(10.0, last - first)).toDouble();
+      var m0 = s.distAt(mid) - len / 2;
+      var m1 = m0 + len;
+      if (m0 < first) {
+        m0 = first;
+        m1 = first + len;
+      }
+      if (m1 > last) {
+        m1 = last;
+        m0 = last - len;
+      }
+      t0 = s.timeAtDist(m0) ?? s.tMin;
+      t1 = s.timeAtDist(m1) ?? s.tMax;
+    } else {
+      final len = res.value.clamp(3.0, math.max(3.0, s.tMax - s.tMin)).toDouble();
+      t0 = mid - len / 2;
+      t1 = t0 + len;
+      if (t0 < s.tMin) {
+        t0 = s.tMin;
+        t1 = s.tMin + len;
+      }
+      if (t1 > s.tMax) {
+        t1 = s.tMax;
+        t0 = s.tMax - len;
+      }
+    }
+    if (t1 - t0 < 3) return;
+    _onSelect(ViewRange(t0, t1), refit: false);
+  }
+
   void _onSelect(ViewRange? r, {bool refit = true}) {
     if (r != null && !Premium.pro.value) {
       _gate();
@@ -763,6 +843,10 @@ class _ViewerScreenState extends State<ViewerScreen>
     final wasNull = _sel == null;
     setState(() {
       _sel = r;
+      if (wasNull || r == null) {
+        _lagSel.reset(); // a new selection starts fresh
+        _selCache = null;
+      }
       if (r != null) _marks = [];
       if (r == null) _slide = false;
       if (r != null && _slide && _series != null) _rememberSlideSize(_series!, r);
@@ -1656,13 +1740,15 @@ class _ViewerScreenState extends State<ViewerScreen>
                   _frame(
                     pal,
                     _SelectionBar(
-                      stats: s.rangeStats(_sel!.t0, _sel!.t1),
+                      stats: _selStats(s),
                       pal: pal,
                       onClose: () => _onSelect(null),
                       slide: _slide,
                       onSlide: _toggleSlide,
                       byDistance: _byDistance,
                       onAxis: _toggleAxis,
+                      onEditTime: () => _editLength(dist: false),
+                      onEditDist: () => _editLength(dist: true),
                     ),
                   ),
                 Expanded(child: main),
@@ -1709,13 +1795,15 @@ class _ViewerScreenState extends State<ViewerScreen>
         if (_sel != null) const SizedBox(height: 2),
         if (_sel != null)
           _frame(pal, _SelectionBar(
-            stats: s.rangeStats(_sel!.t0, _sel!.t1),
+            stats: _selStats(s),
             pal: pal,
             onClose: () => _onSelect(null),
             slide: _slide,
             onSlide: _toggleSlide,
             byDistance: _byDistance,
             onAxis: _toggleAxis,
+            onEditTime: () => _editLength(dist: false),
+            onEditDist: () => _editLength(dist: true),
           )),
         Expanded(child: main),
         const SizedBox(height: 2),
@@ -1767,14 +1855,29 @@ class _ViewerScreenState extends State<ViewerScreen>
 
 // ---------------------------------------------------------------------------
 
-Widget _item(String v, Color c, Palette pal, [String? unit]) => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 5),
-      child: Text.rich(TextSpan(children: [
-        TextSpan(text: v, style: TextStyle(color: c, fontWeight: FontWeight.w800)),
-        if (unit != null)
-          TextSpan(text: ' $unit', style: TextStyle(color: pal.muted, fontSize: 10)),
-      ])),
-    );
+/// One figure with its unit. Digits are tabular (all the same width) and, when
+/// [sample] is given, the cell is never narrower than that sample, so the row
+/// does not shake while the numbers change (playback, dragging a selection).
+Widget _item(String v, Color c, Palette pal, [String? unit, String? sample]) {
+  InlineSpan span(String s) => TextSpan(children: [
+        TextSpan(
+            text: s,
+            style: TextStyle(
+                color: c,
+                fontWeight: FontWeight.w800,
+                fontFeatures: sample == null ? null : const [FontFeature.tabularFigures()])),
+        if (unit != null) TextSpan(text: ' $unit', style: TextStyle(color: pal.muted, fontSize: 10)),
+      ]);
+  return Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 5),
+    child: sample == null
+        ? Text.rich(span(v))
+        : Stack(children: [
+            Opacity(opacity: 0, child: Text.rich(span(sample))),
+            Text.rich(span(v)),
+          ]),
+  );
+}
 
 /// Values under the cursor.
 class _Readout extends StatelessWidget {
@@ -1908,6 +2011,274 @@ class _Readout extends StatelessWidget {
   }
 }
 
+/// A tappable figure: dashed outline and a small pencil say it can be edited.
+Widget _editable(VoidCallback onTap, Palette pal, Widget child) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(6),
+        child: CustomPaint(
+          painter: _DashedBox(pal.muted),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            child,
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Icon(Icons.edit, size: 11, color: pal.muted),
+            ),
+          ]),
+        ),
+      ),
+    );
+
+class _DashedBox extends CustomPainter {
+  final Color color;
+  _DashedBox(this.color);
+  @override
+  void paint(Canvas c, Size size) {
+    final p = Paint()
+      ..color = color.withOpacity(0.8)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    final path = Path()
+      ..addRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(6)));
+    for (final m in path.computeMetrics()) {
+      for (var d = 0.0; d < m.length; d += 6) {
+        c.drawPath(m.extractPath(d, math.min(d + 3, m.length)), p);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedBox o) => o.color != color;
+}
+
+class _LenResult {
+  final bool dist;
+  final double value; // seconds or metres
+  const _LenResult(this.dist, this.value);
+}
+
+/// Wheel picker for the selection length: minutes : seconds, or km , metres.
+class _LengthPicker extends StatefulWidget {
+  final Palette pal;
+  final bool startDist;
+  final double sec, meters, maxSec, maxM;
+  const _LengthPicker(
+      {required this.pal,
+      required this.startDist,
+      required this.sec,
+      required this.meters,
+      required this.maxSec,
+      required this.maxM});
+  @override
+  State<_LengthPicker> createState() => _LengthPickerState();
+}
+
+class _LengthPickerState extends State<_LengthPicker> {
+  static const _step = 50; // metres per wheel notch
+  late bool _dist = widget.startDist;
+  late FixedExtentScrollController _a, _b;
+  int _ia = 0, _ib = 0;
+  late final double _pace = widget.meters > 20 ? widget.sec / widget.meters : 0.35; // s per metre
+
+  int get _maxA => _dist ? (widget.maxM / 1000).floor() : math.min(999, (widget.maxSec / 60).floor());
+  int get _countB => _dist ? 1000 ~/ _step : 60;
+
+  @override
+  void initState() {
+    super.initState();
+    _setFrom(_dist, _dist ? widget.meters : widget.sec);
+  }
+
+  void _setFrom(bool dist, double value) {
+    _dist = dist;
+    if (dist) {
+      var k = (value / 1000).floor();
+      var n = ((value - k * 1000) / _step).round();
+      if (n >= _countB) {
+        k++;
+        n = 0;
+      }
+      _ia = k.clamp(0, _maxA).toInt();
+      _ib = n;
+    } else {
+      final v = value.round();
+      _ia = (v ~/ 60).clamp(0, _maxA).toInt();
+      _ib = v % 60;
+    }
+    _a = FixedExtentScrollController(initialItem: _ia);
+    _b = FixedExtentScrollController(initialItem: _ib);
+  }
+
+  double get _value => _dist ? _ia * 1000.0 + _ib * _step : _ia * 60.0 + _ib;
+
+  void _switch(bool dist) {
+    if (dist == _dist) return;
+    final other = _dist ? _value * _pace : _value / _pace; // via the pace of the stretch
+    _a.dispose();
+    _b.dispose();
+    setState(() => _setFrom(dist, other));
+  }
+
+  @override
+  void dispose() {
+    _a.dispose();
+    _b.dispose();
+    super.dispose();
+  }
+
+  Widget _wheel(FixedExtentScrollController c, int n, String Function(int) label, ValueChanged<int> on) {
+    final pal = widget.pal;
+    return SizedBox(
+      width: 84,
+      height: 132,
+      child: ListWheelScrollView.useDelegate(
+        controller: c,
+        itemExtent: 44,
+        diameterRatio: 3,
+        perspective: 0.002,
+        physics: const FixedExtentScrollPhysics(),
+        onSelectedItemChanged: (i) => setState(() => on(i)),
+        childDelegate: ListWheelChildBuilderDelegate(
+          childCount: n,
+          builder: (_, i) => Center(
+            child: Text(label(i),
+                style: TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.w400,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: pal.text.withOpacity(0.9))),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = widget.pal;
+    final other = _dist ? _value * _pace : _value / _pace;
+    final hint = _dist
+        ? '≈ ${fmtHms(other)} ${tr('по темпу участка', 'at the stretch pace')}'
+        : '≈ ${fmtKm(other)} ${tr('км по темпу участка', 'km at the stretch pace')}';
+    Widget tab(String t, bool d) => Expanded(
+          child: OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: _dist == d ? pal.text : pal.muted,
+              side: BorderSide(color: _dist == d ? pal.text : pal.muted.withOpacity(0.5)),
+            ),
+            onPressed: () => _switch(d),
+            child: Text(t),
+          ),
+        );
+    return Dialog(
+      backgroundColor: pal.surface,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(tr('Длина участка', 'Stretch length'),
+              style: TextStyle(color: pal.text, fontSize: 16, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 10),
+          Row(children: [
+            tab(tr('Время', 'Time'), false),
+            const SizedBox(width: 8),
+            tab(tr('Расстояние', 'Distance'), true),
+          ]),
+          const SizedBox(height: 6),
+          Text(_dist ? tr('километры , метры', 'kilometres , metres') : tr('минуты : секунды', 'minutes : seconds'),
+              style: TextStyle(color: pal.muted, fontSize: 12)),
+          Stack(alignment: Alignment.center, children: [
+            Container(
+              height: 44,
+              width: 210,
+              decoration: BoxDecoration(
+                border: Border.symmetric(
+                    horizontal: BorderSide(color: pal.muted.withOpacity(0.5), width: 1.5)),
+              ),
+            ),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              _wheel(_a, _maxA + 1, (i) => '$i', (i) => _ia = i),
+              Text(_dist ? ',' : ':', style: TextStyle(color: pal.muted, fontSize: 24)),
+              _wheel(_b, _countB, (i) => _dist ? (i * _step).toString().padLeft(3, '0') : i.toString().padLeft(2, '0'),
+                  (i) => _ib = i),
+            ]),
+          ]),
+          Text(hint, style: TextStyle(color: pal.muted, fontSize: 13)),
+          const SizedBox(height: 4),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Отмена', 'Cancel'))),
+            TextButton(
+                onPressed: () => Navigator.pop(context, _LenResult(_dist, _value)),
+                child: Text(tr('Применить', 'Apply'))),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Shows a fast-changing value no more often than [rate] times per real second
+/// at any speed (playback x3..x60 or a quick drag); slow changes pass through
+/// at once. When the value stops, it catches up after a moment.
+class _Lag {
+  final double rate; // updates per real second
+  _Lag(this.rate);
+  double? shown;
+  double? _latest, _lastT;
+  DateTime? _lastAt;
+  double _vel = 0; // data seconds per real second
+  Timer? _timer;
+
+  void reset() {
+    shown = _latest = _lastT = null;
+    _lastAt = null;
+    _vel = 0;
+    _timer?.cancel();
+  }
+
+  void dispose() => _timer?.cancel();
+
+  /// [t]: the live value (data seconds). [speed]: known playback speed, or 0.
+  /// [refresh] is called once to show the final value after the motion stops.
+  double? feed(double? t, double speed, VoidCallback refresh) {
+    if (t == null) {
+      reset();
+      return null;
+    }
+    _latest = t;
+    final now = DateTime.now();
+    final at = _lastAt;
+    if (at == null || _lastT == null) {
+      _lastT = t;
+      _lastAt = now;
+    } else {
+      final dt = now.difference(at).inMicroseconds / 1e6;
+      if (dt > 0.5) {
+        _vel = 0; // a new gesture
+        _lastT = t;
+        _lastAt = now;
+      } else if (dt > 0.012) {
+        _vel = _vel * 0.7 + ((t - _lastT!).abs() / dt) * 0.3;
+        _lastT = t;
+        _lastAt = now;
+      }
+    }
+    // at most [rate] updates per real second; never finer than one data second
+    final step = math.max(1.0, (speed > 0 ? speed : _vel) / rate);
+    if (shown == null || (t - shown!).abs() >= step) {
+      shown = t;
+    } else if (t != shown) {
+      _timer?.cancel();
+      _timer = Timer(const Duration(milliseconds: 400), () {
+        shown = _latest;
+        _vel = 0;
+        refresh();
+      });
+    }
+    return shown;
+  }
+}
+
 /// Figures of the long-press selection.
 class _SelectionBar extends StatelessWidget {
   final LapStats stats;
@@ -1917,8 +2288,11 @@ class _SelectionBar extends StatelessWidget {
   final VoidCallback onSlide;
   final bool byDistance;
   final VoidCallback onAxis;
+  final VoidCallback onEditTime, onEditDist;
   const _SelectionBar(
       {required this.stats,
+      required this.onEditTime,
+      required this.onEditDist,
       required this.pal,
       required this.onClose,
       required this.slide,
@@ -1948,14 +2322,14 @@ class _SelectionBar extends StatelessWidget {
                         size: 18, color: byDistance ? pal.distAxis : pal.timeAxis),
                   ),
                 ),
-                _item(fmtHms(l.timeSec), pal.text, pal),
-                _item(fmtKm(l.distanceM), pal.text, pal, tr('км', 'km')),
-                _item(l.pace == null ? '–' : fmtPace(l.pace!), pal.pace, pal, paceUnit()),
-                _item(l.avgHr?.round().toString() ?? '–', pal.hr, pal, tr('ср', 'avg')),
-                _item(l.maxHr?.round().toString() ?? '–', pal.hr, pal, tr('макс', 'max')),
-                if (l.avgCad != null) _item('${l.avgCad!.round()}', pal.cad, pal, cadUnit()),
+                _editable(onEditTime, pal, _item(fmtHms(l.timeSec), pal.text, pal, null, '00:00')),
+                _editable(onEditDist, pal, _item(fmtKm(l.distanceM), pal.text, pal, tr('км', 'km'), '00,00')),
+                _item(l.pace == null ? '–' : fmtPace(l.pace!), pal.pace, pal, paceUnit(), '0:00'),
+                _item(l.avgHr?.round().toString() ?? '–', pal.hr, pal, tr('ср', 'avg'), '000'),
+                _item(l.maxHr?.round().toString() ?? '–', pal.hr, pal, tr('макс', 'max'), '000'),
+                if (l.avgCad != null) _item('${l.avgCad!.round()}', pal.cad, pal, cadUnit(), '000'),
                 _item('↑${l.ascentM?.round() ?? 0} ↓${l.descentM?.round() ?? 0}', pal.eleText, pal,
-                    tr('м', 'm')),
+                    tr('м', 'm'), '↑000 ↓000'),
               ]),
             ),
           ),
