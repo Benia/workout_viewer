@@ -89,6 +89,7 @@ class WorkoutChart extends StatefulWidget {
 
   /// Pin (false) / slide (true) buttons drawn on top of the selection.
   final ValueChanged<bool>? onSetSlide;
+  final VoidCallback? onCloseSelection;
 
   /// The user touched the chart (stops playback).
   final VoidCallback? onUserGesture;
@@ -123,6 +124,7 @@ class WorkoutChart extends StatefulWidget {
     this.excluded = const {},
     this.selectionSlide = false,
     this.onSetSlide,
+    this.onCloseSelection,
     this.onUserGesture,
     this.leftOff = false,
     this.rightOff = false,
@@ -214,10 +216,11 @@ class WorkoutChartState extends State<WorkoutChart>
   // ---- public API --------------------------------------------------------
 
   /// Fit [t0, t1] into the screen (with a small margin).
-  void showRange(double t0, double t1, {bool glide = false}) {
+  void showRange(double t0, double t1, {bool glide = false, double? share}) {
     _fling.stop();
     final a = s.toD(t0), b = s.toD(t1);
-    final span = math.max(20.0, (b - a) * 1.06);
+    // [share]: the range takes this part of the plot width, centred
+    final span = share != null ? math.max(5.0, (b - a) / share) : math.max(20.0, (b - a) * 1.06);
     final pps = (_plotW / span).clamp(_minPps, maxPps).toDouble();
     if (glide) {
       // the map asked: slide and zoom there smoothly instead of jumping
@@ -603,6 +606,7 @@ class WorkoutChartState extends State<WorkoutChart>
               ),
               if (_selButtons() case final x?)
                 Positioned(left: x, top: _chartH - _L.bottom - _gripDy - 54, child: _modeButtons()),
+              if (_closeX() case final x?) Positioned(left: x, top: 5, child: _closeButton()),
             ]),
           ),
         ],
@@ -622,6 +626,40 @@ class WorkoutChartState extends State<WorkoutChart>
     final lo = _lw + 2, hi = _lw + _plotW - _btnW - 2;
     if (hi < lo) return null;
     return ((xa + xb) / 2 - _btnW / 2).clamp(lo, hi).toDouble();
+  }
+
+  static const _closeW = 26.0;
+
+  /// Left x of the ✕ in the top right corner of the selected stretch (of the last one when
+  /// several are picked); null when nothing is selected or it is off-screen.
+  double? _closeX() {
+    if (widget.onCloseSelection == null) return null;
+    final ViewRange? r = widget.marks.isNotEmpty ? widget.marks.last : widget.selection;
+    if (r == null) return null;
+    final xa = _xOf(widget.marks.isNotEmpty ? widget.marks.first.t0 : r.t0), xb = _xOf(r.t1);
+    if (xb < _lw || xa > _lw + _plotW) return null;
+    final lo = _lw + 2, hi = _lw + _plotW - _closeW - 2;
+    if (hi < lo) return null;
+    return (xb - _closeW - 3).clamp(lo, hi).toDouble();
+  }
+
+  Widget _closeButton() {
+    final pal = widget.palette;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: widget.onCloseSelection,
+      child: Container(
+        width: _closeW,
+        height: _closeW,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: pal.bg.withOpacity(0.55),
+          shape: BoxShape.circle,
+          border: Border.all(color: pal.pace.withOpacity(0.45), width: 1),
+        ),
+        child: Icon(Icons.close, size: 16, color: pal.pace.withOpacity(0.85)),
+      ),
+    );
   }
 
   Widget _modeButtons() {
@@ -1492,6 +1530,8 @@ class _ChartPainter extends CustomPainter {
         break;
       }
     }
+    // zoomed in to under three minutes: a tag every 5 s
+    if (t1 - t0 < 180) step = 5.0;
 
     // peaks and troughs first; grid labels avoid them
     final hrX = _extremaLabels(c, series.hrExt, series.hr,
@@ -1607,6 +1647,28 @@ class _ChartPainter extends CustomPainter {
     } else {
       c.drawRect(Rect.fromLTRB(plot.right + 2, plot.top, size.width - 1, plot.bottom),
           Paint()..color = paceColor.withOpacity(0.45));
+    }
+
+    // zoomed in to under three minutes: a small mark every 5 s and every 10 m
+    if (t1 - t0 < 180) {
+      final tick = Paint()
+        ..color = pal.timeAxis.withOpacity(0.75)
+        ..strokeWidth = 1;
+      for (var t = (t0 / 5).ceil() * 5.0; t <= t1; t += 5) {
+        if (series.pauseAt(t) != null) continue;
+        final x = xT(t);
+        c.drawLine(Offset(x, plot.bottom), Offset(x, plot.bottom + 3), tick);
+      }
+      final dtick = Paint()
+        ..color = pal.distAxis.withOpacity(0.75)
+        ..strokeWidth = 1;
+      final m0 = series.distAt(t0), m1 = series.distAt(t1);
+      for (var m = (m0 / 10).ceil() * 10.0; m <= m1; m += 10) {
+        final tt = series.timeAtDist(m);
+        if (tt == null || tt < t0 || tt > t1) continue;
+        final x = xT(tt);
+        c.drawLine(Offset(x, plot.bottom + 14), Offset(x, plot.bottom + 17), dtick);
+      }
     }
 
     // time row

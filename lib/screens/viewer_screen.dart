@@ -833,6 +833,20 @@ class _ViewerScreenState extends State<ViewerScreen>
     }
     if (t1 - t0 < 3) return;
     _onSelect(ViewRange(t0, t1), refit: false);
+    // edited by distance while the chart runs by time (or the reverse): follow the choice
+    if (res.dist != _byDistance) _toggleAxis();
+    // the stretch takes half of the chart, in the middle; the map follows the chart
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _chartKey.currentState?.showRange(t0, t1, share: 0.5);
+      if (_mapOpen) setState(() => _fitToken++);
+    });
+  }
+
+  /// ✕ on the chart: drops the selection (and picked stretches).
+  void _clearSelection() {
+    setState(() => _marks = []);
+    _onSelect(null);
   }
 
   void _onSelect(ViewRange? r, {bool refit = true}) {
@@ -1604,6 +1618,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       excluded: _excluded,
       lapFlags: _lapFlags,
       selectionSlide: _slide,
+      onCloseSelection: (_sel != null || _marks.isNotEmpty) ? _clearSelection : null,
       onSetSlide: (v) {
         if (v != _slide) _toggleSlide();
       },
@@ -1742,11 +1757,9 @@ class _ViewerScreenState extends State<ViewerScreen>
                     _SelectionBar(
                       stats: _selStats(s),
                       pal: pal,
-                      onClose: () => _onSelect(null),
                       slide: _slide,
                       onSlide: _toggleSlide,
                       byDistance: _byDistance,
-                      onAxis: _toggleAxis,
                       onEditTime: () => _editLength(dist: false),
                       onEditDist: () => _editLength(dist: true),
                     ),
@@ -1797,11 +1810,9 @@ class _ViewerScreenState extends State<ViewerScreen>
           _frame(pal, _SelectionBar(
             stats: _selStats(s),
             pal: pal,
-            onClose: () => _onSelect(null),
             slide: _slide,
             onSlide: _toggleSlide,
             byDistance: _byDistance,
-            onAxis: _toggleAxis,
             onEditTime: () => _editLength(dist: false),
             onEditDist: () => _editLength(dist: true),
           )),
@@ -1993,52 +2004,52 @@ class _Readout extends StatelessWidget {
     return Container(
       height: rowH,
       color: pal.panel,
-      child: Row(
-        children: [
-          // tap: lap flags on the map on / off (faded while off)
-          flag,
-          Expanded(
-            child: Column(
-              children: [
-                Expanded(child: Row(children: [for (final w in top) cell(w)])),
-                Expanded(child: Row(children: [for (final w in bottom) cell(w)])),
-              ],
+      child: LayoutBuilder(
+        builder: (_, box) => Row(
+          children: [
+            // tap: lap flags on the map on / off (faded while off)
+            flag,
+            // the figures keep to the left 87% of the panel; the rest on the right is reserved
+            SizedBox(
+              width: math.max(0.0, box.maxWidth * 0.87 - 30),
+              child: Column(
+                children: [
+                  Expanded(child: Row(children: [for (final w in top) cell(w)])),
+                  Expanded(child: Row(children: [for (final w in bottom) cell(w)])),
+                ],
+              ),
             ),
-          ),
-        ],
+            const Spacer(),
+          ],
+        ),
       ),
     );
   }
 }
 
-/// A tappable figure: dashed outline and a small pencil say it can be edited.
-Widget _editable(VoidCallback onTap, Palette pal, Widget child) => Padding(
+/// A tappable figure: the dashed outline says it can be edited.
+Widget _editable(VoidCallback onTap, Palette pal, Widget child, {Color? active}) => Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(6),
         child: CustomPaint(
-          painter: _DashedBox(pal.muted),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            child,
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: Icon(Icons.edit, size: 11, color: pal.muted),
-            ),
-          ]),
+          painter: _DashedBox(active ?? pal.muted, bold: active != null),
+          child: child,
         ),
       ),
     );
 
 class _DashedBox extends CustomPainter {
   final Color color;
-  _DashedBox(this.color);
+  final bool bold;
+  _DashedBox(this.color, {this.bold = false});
   @override
   void paint(Canvas c, Size size) {
     final p = Paint()
-      ..color = color.withOpacity(0.8)
+      ..color = bold ? color : color.withOpacity(0.8)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
+      ..strokeWidth = bold ? 1.6 : 1;
     final path = Path()
       ..addRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(6)));
     for (final m in path.computeMetrics()) {
@@ -2049,7 +2060,7 @@ class _DashedBox extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_DashedBox o) => o.color != color;
+  bool shouldRepaint(_DashedBox o) => o.color != color || o.bold != bold;
 }
 
 class _LenResult {
@@ -2283,22 +2294,18 @@ class _Lag {
 class _SelectionBar extends StatelessWidget {
   final LapStats stats;
   final Palette pal;
-  final VoidCallback onClose;
   final bool slide;
   final VoidCallback onSlide;
   final bool byDistance;
-  final VoidCallback onAxis;
   final VoidCallback onEditTime, onEditDist;
   const _SelectionBar(
       {required this.stats,
       required this.onEditTime,
       required this.onEditDist,
       required this.pal,
-      required this.onClose,
       required this.slide,
       required this.onSlide,
-      required this.byDistance,
-      required this.onAxis});
+      required this.byDistance});
 
   @override
   Widget build(BuildContext context) {
@@ -2312,18 +2319,12 @@ class _SelectionBar extends StatelessWidget {
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(children: [
-                // axis mode; tap switches time ⇄ distance
-                InkWell(
-                  onTap: onAxis,
-                  borderRadius: BorderRadius.circular(14),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                    child: Icon(byDistance ? Icons.straighten : Icons.schedule,
-                        size: 18, color: byDistance ? pal.distAxis : pal.timeAxis),
-                  ),
-                ),
-                _editable(onEditTime, pal, _item(fmtHms(l.timeSec), pal.text, pal, null, '00:00')),
-                _editable(onEditDist, pal, _item(fmtKm(l.distanceM), pal.text, pal, tr('км', 'km'), '00,00')),
+                _editable(onEditTime, pal,
+                    _item(fmtHms(l.timeSec), byDistance ? pal.text : pal.timeAxis, pal, null, '00:00'),
+                    active: byDistance ? null : pal.timeAxis),
+                _editable(onEditDist, pal,
+                    _item(fmtKm(l.distanceM), byDistance ? pal.distAxis : pal.text, pal, tr('км', 'km'), '00,00'),
+                    active: byDistance ? pal.distAxis : null),
                 _item(l.pace == null ? '–' : fmtPace(l.pace!), pal.pace, pal, paceUnit(), '0:00'),
                 _item(l.avgHr?.round().toString() ?? '–', pal.hr, pal, tr('ср', 'avg'), '000'),
                 _item(l.maxHr?.round().toString() ?? '–', pal.hr, pal, tr('макс', 'max'), '000'),
@@ -2332,11 +2333,6 @@ class _SelectionBar extends StatelessWidget {
                     tr('м', 'm'), '↑000 ↓000'),
               ]),
             ),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            icon: Icon(Icons.close, size: 20, color: pal.text),
-            onPressed: onClose,
           ),
         ],
       ),
