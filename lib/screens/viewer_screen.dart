@@ -151,8 +151,8 @@ class _ViewerScreenState extends State<ViewerScreen>
   bool _loading = false;
   bool _leftOff = false;
   bool _rightOff = false;
-  bool _leftAuto = false; // heart-rate scale fitted to the workout
-  bool _rightAuto = false; // speed scale of a ride fitted to the workout
+  // scales fitted to the workout: heart rate, speed of a ride, pace of a run
+  bool _hrAuto = false, _speedAuto = false, _paceAuto = false;
   bool _full = false; // chart over the whole screen (landscape)
   bool _lock = true; // runner/cursor pinned to the middle of the chart
   int _smoothing = 1;
@@ -332,7 +332,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     _bubble = await SettingsStore.flag('bubble');
     _syncZoom = await SettingsStore.flag('sync_zoom');
     _byDistance = await SettingsStore.flag('axis_distance');
-    final (la, ra) = await SettingsStore.loadAutoScales();
+    final (ha, sa, pa) = await SettingsStore.loadAutoScales();
     await FolderStore.load();
     if (!mounted) return;
     _loadFolder();
@@ -340,8 +340,9 @@ class _ViewerScreenState extends State<ViewerScreen>
       _lock = lock;
       _leftOff = lo;
       _rightOff = ro;
-      _leftAuto = la;
-      _rightAuto = ra;
+      _hrAuto = ha;
+      _speedAuto = sa;
+      _paceAuto = pa;
       _zones = z;
       _satellite = sat;
       _recent = rec.where((r) => File(r.path).existsSync()).toList();
@@ -892,26 +893,33 @@ class _ViewerScreenState extends State<ViewerScreen>
     _chartKey.currentState?.showRange(sel.t0, sel.t1);
   }
 
-  /// A tap on a scale goes round: constant -> fitted to the workout -> folded.
-  /// The pace scale of a run has no fitted form of its own: shown / folded.
+  /// A tap on a scale folds / unfolds it; what the scale is fitted to stays.
   void _toggleScale(bool left) {
-    (bool, bool) next(bool off, bool auto) =>
-        off ? (false, false) : (auto ? (true, false) : (false, true));
     setState(() {
       if (left) {
-        final n = next(_leftOff, _leftAuto);
-        _leftOff = n.$1;
-        _leftAuto = n.$2;
-      } else if (speedMode) {
-        final n = next(_rightOff, _rightAuto);
-        _rightOff = n.$1;
-        _rightAuto = n.$2;
+        _leftOff = !_leftOff;
       } else {
         _rightOff = !_rightOff;
       }
     });
-    SettingsStore.saveScales(_leftOff, _rightOff, _leftAuto, _rightAuto);
+    _saveScales();
   }
+
+  /// A long press: constant <-> fitted to the workout, folded or not.
+  void _autoScale(bool left) {
+    setState(() {
+      if (left) {
+        _hrAuto = !_hrAuto;
+      } else if (speedMode) {
+        _speedAuto = !_speedAuto;
+      } else {
+        _paceAuto = !_paceAuto;
+      }
+    });
+    _saveScales();
+  }
+
+  void _saveScales() => SettingsStore.saveScales(_leftOff, _rightOff, _hrAuto, _speedAuto, _paceAuto);
 
   /// Total distance, total time and (time of the working laps).
   String _totals(WorkoutData d, ProcessedSeries s) {
@@ -1701,8 +1709,9 @@ class _ViewerScreenState extends State<ViewerScreen>
       onUserGesture: _stopPlay,
       leftOff: _leftOff,
       rightOff: _rightOff,
-      leftAuto: _leftAuto,
-      rightAuto: _rightAuto,
+      leftAuto: _hrAuto,
+      rightAuto: speedMode ? _speedAuto : _paceAuto,
+      onAutoScale: _autoScale,
       onToggleScale: _toggleScale,
       overscroll: _lock,
       showEff: _showEff,

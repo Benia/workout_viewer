@@ -246,18 +246,32 @@ class SettingsStore {
     return (p.getBool('scale_l_off') ?? false, p.getBool('scale_r_off') ?? false);
   }
 
-  /// Scales fitted to the workout: heart rate (left), speed of a ride (right).
-  static Future<(bool, bool)> loadAutoScales() async {
+  /// Scales fitted to the workout: heart rate (left), speed of a ride, pace of a run (right).
+  static Future<(bool, bool, bool)> loadAutoScales() async {
     final p = await SharedPreferences.getInstance();
-    return (p.getBool('scale_l_auto') ?? false, p.getBool('scale_r_auto') ?? false);
+    return (
+      p.getBool('scale_l_auto') ?? false,
+      p.getBool('scale_r_auto') ?? false,
+      p.getBool('scale_p_auto') ?? false,
+    );
   }
 
-  static Future<void> saveScales(bool leftOff, bool rightOff, bool leftAuto, bool rightAuto) async {
+  /// True the first three times: tells of the long press on a scale.
+  static Future<bool> takeScaleHint() async {
+    final p = await SharedPreferences.getInstance();
+    final n = p.getInt('scale_hints') ?? 0;
+    if (n >= 3) return false;
+    await p.setInt('scale_hints', n + 1);
+    return true;
+  }
+
+  static Future<void> saveScales(bool leftOff, bool rightOff, bool hrAuto, bool speedAuto, bool paceAuto) async {
     final p = await SharedPreferences.getInstance();
     await p.setBool('scale_l_off', leftOff);
     await p.setBool('scale_r_off', rightOff);
-    await p.setBool('scale_l_auto', leftAuto);
-    await p.setBool('scale_r_auto', rightAuto);
+    await p.setBool('scale_l_auto', hrAuto);
+    await p.setBool('scale_r_auto', speedAuto);
+    await p.setBool('scale_p_auto', paceAuto);
   }
 
   // ---- non-working laps per workout -------------------------------------

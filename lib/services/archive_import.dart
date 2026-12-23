@@ -54,15 +54,15 @@ void addKnown(KnownWorkouts known, int? minute, double km) {
 }
 
 /// Is this workout in the folder already? The same start to the minute always counts. With
-/// [loose] (a ZIP) also a start within 2 minutes when the distance is within 2 %: the same
-/// run saved by two services.
+/// [loose] (a ZIP) also a start within 2 minutes when the distance is within 5 %: the same
+/// run saved by two services (one of them may measure it by the GPS track).
 bool isKnown(KnownWorkouts known, int? minute, double km, {bool loose = false}) {
   if (minute == null) return false;
   if (known.containsKey(minute)) return true;
   if (!loose || km <= 0) return false;
   for (final m in [minute - 1, minute + 1, minute - 2, minute + 2]) {
     for (final k in known[m] ?? const <double>[]) {
-      if (k > 0 && (k - km).abs() <= 0.02 * (k > km ? k : km)) return true;
+      if (k > 0 && (k - km).abs() <= 0.05 * (k > km ? k : km)) return true;
     }
   }
   return false;
@@ -145,7 +145,7 @@ Future<List<_Info>> _inspectBg(List<(String, String?)> files, Map<String, dynami
 }
 
 /// Strava's activities.csv: file name -> [type, title].
-Map<String, List<String>> _stravaCsv(String text) {
+Map<String, List<String>> stravaCsv(String text) {
   final rows = <List<String>>[];
   var row = <String>[];
   final cell = StringBuffer();
@@ -182,10 +182,31 @@ Map<String, List<String>> _stravaCsv(String text) {
     rows.add(row);
   }
   if (rows.isEmpty) return {};
+  // Strava writes the headings and the kinds in the language of the account, so the columns
+  // are found by what is in them: the path of the file, then the kind; the name stands
+  // before the kind (id, date, name, kind, …)
+  final path = RegExp(r'^activities/.+\.(fit|gpx|tcx)(\.gz)?$', caseSensitive: false);
+  int best(bool Function(String) ok, int from, int to) {
+    final n = <int, int>{};
+    for (final r in rows.skip(1)) {
+      for (var i = from; i < r.length && i < to; i++) {
+        if (ok(r[i].trim())) n[i] = (n[i] ?? 0) + 1;
+      }
+    }
+    if (n.isEmpty) return -1;
+    return n.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+  }
+
   final h = [for (final x in rows.first) x.trim().toLowerCase()];
-  int col(String a) => h.indexOf(a);
-  final iF = col('filename'), iT = col('activity type'), iN = col('activity name');
+  final iF = best(path.hasMatch, 0, 1 << 20);
   if (iF < 0) return {};
+  var iT = h.indexOf('activity type'), iN = h.indexOf('activity name');
+  if (iT < 0) {
+    // names hold such words too ("Morning run"): the third column is the name
+    iT = best((v) => (WorkoutLoader.sportOf(v) ?? 0) > 0, 3, 6);
+    if (iT < 0) iT = 3;
+    iN = iT - 1;
+  }
   final out = <String, List<String>>{};
   for (final r in rows.skip(1)) {
     if (r.length <= iF || r[iF].trim().isEmpty) continue;
@@ -322,7 +343,7 @@ class ArchiveImport {
         for (final f in (r['files'] as List).cast<String>()) {
           if (f.toLowerCase().endsWith('activities.csv')) {
             try {
-              _meta = _stravaCsv(await File(f).readAsString());
+              _meta = stravaCsv(await File(f).readAsString());
               await File(f).delete();
             } catch (_) {}
           } else {

@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- "Runkee Lab is updated" after its own update -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Lab has no subscription: the billing library of the shared code must not ask for this -->
     <uses-permission android:name="com.android.vending.BILLING" tools:node="remove" />
     <!-- the system installer has to be visible to check it before opening its confirmation -->
@@ -15,6 +17,11 @@
         </intent>
     </queries>
     <application>
+        <receiver android:name="com.workout.viewer.UpdatedReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

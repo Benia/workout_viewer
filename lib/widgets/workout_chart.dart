@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
+import 'package:flutter/services.dart' show HapticFeedback;
 
 import '../l10n.dart';
 import '../models/hr_zones.dart';
@@ -98,8 +99,9 @@ class WorkoutChart extends StatefulWidget {
   final bool leftOff;
   final bool rightOff;
   final bool leftAuto; // heart-rate scale fitted to the workout
-  final bool rightAuto; // speed scale of a ride fitted to the workout
+  final bool rightAuto; // speed / pace scale fitted to the workout
   final ValueChanged<bool>? onToggleScale; // true = left scale
+  final ValueChanged<bool>? onAutoScale; // long press on a scale, true = left
   /// Allow scrolling half a screen past both ends (runner pinned in the middle
   /// can then reach the start and the finish).
   final bool overscroll;
@@ -135,6 +137,7 @@ class WorkoutChart extends StatefulWidget {
     this.leftAuto = false,
     this.rightAuto = false,
     this.onToggleScale,
+    this.onAutoScale,
     this.overscroll = false,
     this.showEff = false,
     this.showPower = false,
@@ -174,38 +177,59 @@ class WorkoutChartState extends State<WorkoutChart>
   ProcessedSeries? _rangeOf;
   (double, double) _hrFit = (hrScaleLo, hrScaleHi);
   double _speedFit = speedMax;
+  (double, double) _paceConst = (3, 10), _paceFit = (3, 10);
 
   void _fitScales() {
     if (identical(_rangeOf, s)) return;
     _rangeOf = s;
     _hrFit = fitHrScale(s.hr);
     _speedFit = fitSpeedScale(s.paceMin);
+    _paceConst = constPaceScale(s.paceMin);
+    _paceFit = fitPaceScale(s.paceMin);
   }
 
-  // which scale was just switched, named on the chart for two seconds
-  bool? _asked; // the scale tapped: true = left
+  // a few words on the chart for two seconds: how a scale is fitted now, or how to change it
   String? _note;
   bool _noteOn = false;
   Timer? _noteTimer;
 
-  void _sayScale(bool left) {
-    if (left ? widget.leftOff : (widget.rightOff || !speedMode)) {
-      _noteTimer?.cancel();
-      setState(() => _noteOn = false);
-      return;
-    }
-    final auto = tr('автошкала', 'auto scale');
+  void _say(String? text) {
     _noteTimer?.cancel();
+    if (!mounted) return;
     setState(() {
-      _note = left
-          ? '${tr('Пульс', 'HR')}: ${widget.leftAuto ? auto : '${hrScaleLo.round()}–${hrScaleHi.round()}'}'
-          : '${tr('Скорость', 'Speed')}: ${widget.rightAuto ? auto : '0–${speedMax.round()}'}';
-      _noteOn = true;
+      if (text != null) _note = text;
+      _noteOn = text != null;
     });
+    if (text == null) return;
     _noteTimer = Timer(const Duration(seconds: 2), () {
       if (mounted) setState(() => _noteOn = false);
     });
   }
+
+  /// A tap folds or unfolds a scale; the first times the long press is mentioned.
+  Future<void> _foldScale(bool left) async {
+    final opens = left ? widget.leftOff : widget.rightOff;
+    widget.onToggleScale?.call(left);
+    _say(null);
+    if (opens && await SettingsStore.takeScaleHint()) {
+      _say(tr('Долгое нажатие — автошкала', 'Hold for the auto scale'));
+    }
+  }
+
+  /// A long press fits a scale to the workout or makes it constant again; said also when the
+  /// scale is folded, where it could not be seen otherwise.
+  void _autoScale(bool left) {
+    HapticFeedback.selectionClick();
+    final auto = !(left ? widget.leftAuto : widget.rightAuto);
+    widget.onAutoScale?.call(left);
+    final (name, fixed) = left
+        ? (tr('Пульс', 'HR'), '${hrScaleLo.round()}–${hrScaleHi.round()}')
+        : speedMode
+            ? (tr('Скорость', 'Speed'), '0–${speedMax.round()}')
+            : (tr('Темп', 'Pace'), '${_fmtPace(_paceConst.$1)}–${_fmtPace(_paceConst.$2)}');
+    _say('$name: ${auto ? tr('автошкала', 'auto scale') : fixed}');
+  }
+
   double get _span => _plotW / _pps;
   double get _minPps => _plotW / math.max(1.0, s.dMax - s.dMin);
 
@@ -524,26 +548,15 @@ class WorkoutChartState extends State<WorkoutChart>
   DateTime? _lastTap;
   Offset? _lastTapPos;
 
-  /// Passes the tap on; the new state is named once the screen has it.
-  void _askScale(bool left) {
-    _asked = left;
-    widget.onToggleScale?.call(left);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final a = _asked;
-      _asked = null;
-      if (mounted && a != null) _sayScale(a);
-    });
-  }
-
   void _onTap(TapUpDetails d) {
     // tap on a scale folds / unfolds it
     final dx = d.localPosition.dx;
     if (dx < math.max(_lw, 14.0)) {
-      _askScale(true);
+      _foldScale(true);
       return;
     }
     if (dx > _boxW - math.max(_rw, 14.0)) {
-      _askScale(false);
+      _foldScale(false);
       return;
     }
     final t = _timeAtX(dx);
@@ -641,6 +654,7 @@ class WorkoutChartState extends State<WorkoutChart>
                   hrLo: widget.leftAuto ? _hrFit.$1 : hrScaleLo,
                   hrHi: widget.leftAuto ? _hrFit.$2 : hrScaleHi,
                   speedTop: widget.rightAuto ? _speedFit : speedMax,
+                  pace: widget.rightAuto ? _paceFit : _paceConst,
                   series: s,
                   zones: widget.zones,
                   showCadence: widget.showCadence,
@@ -663,6 +677,24 @@ class WorkoutChartState extends State<WorkoutChart>
               ),
             ),
               ),
+              for (final left in [true, false])
+                Positioned(
+                  left: left ? 0 : null,
+                  right: left ? null : 0,
+                  top: _Overview.padFor(land),
+                  bottom: _L.bottom,
+                  width: math.max(left ? _lw : _rw, 14.0),
+                  child: RawGestureDetector(
+                    behavior: HitTestBehavior.translucent, // taps and drags go on to the chart
+                    gestures: {
+                      LongPressGestureRecognizer:
+                          GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+                        () => LongPressGestureRecognizer(duration: const Duration(milliseconds: 500)),
+                        (r) => r.onLongPress = () => _autoScale(left),
+                      ),
+                    },
+                  ),
+                ),
               if (_selButtons() case final x?)
                 Positioned(left: x, top: _chartH - _L.bottom - _gripDy - 54, child: _modeButtons()),
               if (_closeX() case final x?) Positioned(left: x, top: 5, child: _closeButton()),
@@ -983,6 +1015,7 @@ class _ChartPainter extends CustomPainter {
   final bool outlined;
   final double hrLo, hrHi; // heart-rate scale
   final double speedTop; // top of the speed scale of a ride
+  final (double, double) pace; // pace scale of a run
 
   _ChartPainter({
     this.outlined = false,
@@ -990,6 +1023,7 @@ class _ChartPainter extends CustomPainter {
     required this.hrLo,
     required this.hrHi,
     required this.speedTop,
+    required this.pace,
     required this.series,
     required this.zones,
     required this.showCadence,
@@ -1268,19 +1302,9 @@ class _ChartPainter extends CustomPainter {
   }
 
   void _ranges() {
-    final fin = series.paceMin.where((v) => v.isFinite).toList()..sort();
-    if (speedMode) {
-      // the speed scale starts from standing still: no pace is cut off
-      paceLo = 0;
-      paceHi = double.infinity;
-    } else if (fin.length > 10) {
-      final p90 = fin[(fin.length * 0.90).floor()];
-      paceLo = 3.0;
-      paceHi = math.min(16.0, (p90 * 2).ceil() / 2 + 2.5);
-    } else {
-      paceLo = 3;
-      paceHi = 10;
-    }
+    // the speed scale starts from standing still: no pace is cut off
+    paceLo = speedMode ? 0 : pace.$1;
+    paceHi = speedMode ? double.infinity : pace.$2;
   }
 
   // Indices of the visible slice (+1 margin each side).
@@ -1966,6 +1990,7 @@ class _ChartPainter extends CustomPainter {
       old.hrLo != hrLo ||
       old.hrHi != hrHi ||
       old.speedTop != speedTop ||
+      old.pace != pace ||
       old.outlined != outlined ||
       old.series != series ||
       old.d0 != d0 ||
@@ -2019,6 +2044,30 @@ const hrScaleLo = 80.0, hrScaleHi = 200.0;
   hi = (hi / 10).ceil() * 10.0;
   for (var up = true; hi - lo < 60; up = !up) {
     up ? hi += 10 : lo -= 10;
+  }
+  return (lo, hi);
+}
+
+/// The usual pace scale: from 3:00, the slow end by the workout.
+(double, double) constPaceScale(List<double> paceMin) {
+  final fin = paceMin.where((v) => v.isFinite).toList()..sort();
+  if (fin.length <= 10) return (3, 10);
+  return (3, math.min(16.0, (fin[(fin.length * 0.90).floor()] * 2).ceil() / 2 + 2.5));
+}
+
+/// Pace scale fitted to a workout: from its fastest running pace to its slow running
+/// (19 of 20 moments: speeding up from a stop always passes every slow pace), rounded out
+/// to 0:30, at least 2:00 tall. Walking and stops do not stretch it; a walk is taken whole.
+(double, double) fitPaceScale(List<double> paceMin) {
+  final all = paceMin.where((v) => v.isFinite && v > 0).toList()..sort();
+  if (all.length <= 10) return constPaceScale(paceMin);
+  var use = all.where((v) => v < 10).toList();
+  if (use.length < all.length * 0.4) use = all; // a walk or a hike
+  var lo = (use.first * 2).floor() / 2;
+  var hi = math.min(20.0, (use[((use.length - 1) * 0.95).floor()] * 2).ceil() / 2);
+  lo = lo.clamp(2.0, 18.0).toDouble();
+  for (var down = true; hi - lo < 2; down = !down) {
+    down ? hi += 0.5 : lo -= 0.5;
   }
   return (lo, hi);
 }

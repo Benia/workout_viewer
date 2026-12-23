@@ -64,6 +64,10 @@ String tr(String ru, String en) {
 }
 
 const _de = <String, String>{
+  'Runkee Lab is updated': 'Runkee Lab wurde aktualisiert',
+  'Tap to open': 'Zum Öffnen tippen',
+  'Runkee closes to install the update. Open it again from the notification or by its icon.': 'Runkee schließt sich zur Installation. Öffne es danach über die Benachrichtigung oder das Symbol.',
+  'Hold for the auto scale': 'Lange drücken: Autoskala',
   'Update not installed.': 'Update nicht installiert.',
   'Request the archive on the website': 'Archiv auf der Website anfordern',
   'Strava: use step 2 on the page, "Request Your Archive". Your account is not deleted.': 'Strava: auf der Seite Schritt 2 „Archiv anfordern“ wählen. Dein Konto wird dabei nicht gelöscht.',
@@ -521,6 +525,10 @@ const _de = <String, String>{
 };
 
 const _ro = <String, String>{
+  'Runkee Lab is updated': 'Runkee Lab a fost actualizat',
+  'Tap to open': 'Atinge pentru a deschide',
+  'Runkee closes to install the update. Open it again from the notification or by its icon.': 'Runkee se închide pentru instalare. Deschide-l din nou din notificare sau din pictogramă.',
+  'Hold for the auto scale': 'Ține apăsat: scară automată',
   'Update not installed.': 'Actualizarea nu a fost instalată.',
   'Request the archive on the website': 'Cere arhiva pe site',
   'Strava: use step 2 on the page, "Request Your Archive". Your account is not deleted.': 'Strava: pe pagină alege pasul 2, „Solicită arhiva”. Contul nu se șterge.',

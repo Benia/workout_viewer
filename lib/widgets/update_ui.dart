@@ -17,10 +17,16 @@ Future<void> runUpdate(BuildContext context, UpdateInfo u) async {
           LinearProgressIndicator(value: v > 0 ? v : null),
           const SizedBox(height: 8),
           Text('${tr('Загрузка', 'Downloading')} ${(v * 100).round()} %'),
+          const SizedBox(height: 12),
+          Text(
+              tr('Для установки Runkee закроется. Открой его снова из уведомления или значком.',
+                  'Runkee closes to install the update. Open it again from the notification or by its icon.'),
+              style: const TextStyle(fontSize: 13)),
         ]),
       ),
     ),
   );
+  await Updater.prepareNotice();
   String? path;
   String? error;
   try {

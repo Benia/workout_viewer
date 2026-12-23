@@ -1,6 +1,10 @@
 // Generated from the English keys of tr(); edit freely.
 // ignore_for_file: lines_longer_than_80_chars
 const trEs = <String, String>{
+  'Runkee Lab is updated': 'Runkee Lab se ha actualizado',
+  'Tap to open': 'Toca para abrir',
+  'Runkee closes to install the update. Open it again from the notification or by its icon.': 'Runkee se cierra para instalar. Ábrelo de nuevo desde la notificación o el icono.',
+  'Hold for the auto scale': 'Mantén pulsado: escala automática',
   'Update not installed.': 'Actualización no instalada.',
   'Request the archive on the website': 'Solicita el archivo en la web',
   'Strava: use step 2 on the page, "Request Your Archive". Your account is not deleted.': 'Strava: en la página usa el paso 2, «Solicitar tu archivo». Tu cuenta no se elimina.',
@@ -415,6 +419,10 @@ const trEs = <String, String>{
 };
 
 const trFr = <String, String>{
+  'Runkee Lab is updated': 'Runkee Lab est à jour',
+  'Tap to open': 'Touche pour ouvrir',
+  'Runkee closes to install the update. Open it again from the notification or by its icon.': 'Runkee se ferme pour l’installation. Rouvre-le depuis la notification ou son icône.',
+  'Hold for the auto scale': 'Appui long : échelle auto',
   'Update not installed.': 'Mise à jour non installée.',
   'Request the archive on the website': 'Demande l’archive sur le site',
   'Strava: use step 2 on the page, "Request Your Archive". Your account is not deleted.': 'Strava : sur la page, choisis l’étape 2, « Demander votre archive ». Ton compte n’est pas supprimé.',
@@ -829,6 +837,10 @@ const trFr = <String, String>{
 };
 
 const trIt = <String, String>{
+  'Runkee Lab is updated': 'Runkee Lab è aggiornato',
+  'Tap to open': 'Tocca per aprire',
+  'Runkee closes to install the update. Open it again from the notification or by its icon.': 'Runkee si chiude per l’installazione. Riaprilo dalla notifica o dall’icona.',
+  'Hold for the auto scale': 'Tieni premuto: scala automatica',
   'Update not installed.': 'Aggiornamento non installato.',
   'Request the archive on the website': 'Richiedi l’archivio sul sito',
   'Strava: use step 2 on the page, "Request Your Archive". Your account is not deleted.': 'Strava: nella pagina usa il passaggio 2, «Richiedi il tuo archivio». L’account non viene eliminato.',
@@ -1243,6 +1255,10 @@ const trIt = <String, String>{
 };
 
 const trPl = <String, String>{
+  'Runkee Lab is updated': 'Runkee Lab zaktualizowano',
+  'Tap to open': 'Dotknij, aby otworzyć',
+  'Runkee closes to install the update. Open it again from the notification or by its icon.': 'Runkee zamknie się na czas instalacji. Otwórz ponownie z powiadomienia lub ikoną.',
+  'Hold for the auto scale': 'Przytrzymaj: skala automatyczna',
   'Update not installed.': 'Aktualizacja nie została zainstalowana.',
   'Request the archive on the website': 'Poproś o archiwum na stronie',
   'Strava: use step 2 on the page, "Request Your Archive". Your account is not deleted.': 'Strava: na stronie wybierz krok 2, „Poproś o archiwum”. Konto nie zostanie usunięte.',
@@ -1657,6 +1673,10 @@ const trPl = <String, String>{
 };
 
 const trPt = <String, String>{
+  'Runkee Lab is updated': 'Runkee Lab foi atualizado',
+  'Tap to open': 'Toque para abrir',
+  'Runkee closes to install the update. Open it again from the notification or by its icon.': 'O Runkee fecha para instalar. Abra de novo pela notificação ou pelo ícone.',
+  'Hold for the auto scale': 'Segure: escala automática',
   'Update not installed.': 'Atualização não instalada.',
   'Request the archive on the website': 'Peça o arquivo no site',
   'Strava: use step 2 on the page, "Request Your Archive". Your account is not deleted.': 'Strava: na página, use a etapa 2, “Solicitar seu arquivo”. Sua conta não é excluída.',
@@ -2071,6 +2091,10 @@ const trPt = <String, String>{
 };
 
 const trJa = <String, String>{
+  'Runkee Lab is updated': 'Runkee Labを更新しました',
+  'Tap to open': 'タップして開く',
+  'Runkee closes to install the update. Open it again from the notification or by its icon.': 'インストールのためRunkeeは終了します。通知またはアイコンから開き直してください。',
+  'Hold for the auto scale': '長押しで自動スケール',
   'Update not installed.': 'アップデートはインストールされませんでした。',
   'Request the archive on the website': 'サイトでアーカイブを申請',
   'Strava: use step 2 on the page, "Request Your Archive". Your account is not deleted.': 'Strava：ページの手順2「アーカイブをリクエスト」を使います。アカウントは削除されません。',
@@ -2485,6 +2509,10 @@ const trJa = <String, String>{
 };
 
 const trUk = <String, String>{
+  'Runkee Lab is updated': 'Runkee Lab оновлено',
+  'Tap to open': 'Натисни, щоб відкрити',
+  'Runkee closes to install the update. Open it again from the notification or by its icon.': 'Для встановлення Runkee закриється. Відкрий його знову зі сповіщення або значком.',
+  'Hold for the auto scale': 'Довге натискання — автошкала',
   'Update not installed.': 'Оновлення не встановлено.',
   'Request the archive on the website': 'Запитай архів на сайті',
   'Strava: use step 2 on the page, "Request Your Archive". Your account is not deleted.': 'Strava: на сторінці потрібен пункт 2, «Запит на завантаження». Акаунт при цьому не видаляється.',
@@ -2899,6 +2927,10 @@ const trUk = <String, String>{
 };
 
 const trNl = <String, String>{
+  'Runkee Lab is updated': 'Runkee Lab is bijgewerkt',
+  'Tap to open': 'Tik om te openen',
+  'Runkee closes to install the update. Open it again from the notification or by its icon.': 'Runkee sluit voor de installatie. Open het opnieuw via de melding of het pictogram.',
+  'Hold for the auto scale': 'Lang indrukken: autoschaal',
   'Update not installed.': 'Update niet geïnstalleerd.',
   'Request the archive on the website': 'Vraag het archief aan op de website',
   'Strava: use step 2 on the page, "Request Your Archive". Your account is not deleted.': 'Strava: gebruik op de pagina stap 2, “Je archief aanvragen”. Je account wordt niet verwijderd.',

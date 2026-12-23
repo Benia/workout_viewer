@@ -122,6 +122,17 @@ class Updater {
     throw lastError ?? const HttpException('download failed');
   }
 
+  /// The notification that opens the app again after the update (Android closes it and does
+  /// not let it come back by itself); asks for the permission the first time.
+  static Future<void> prepareNotice() async {
+    try {
+      await _ch.invokeMethod('notify', {
+        'title': tr('Runkee Lab обновлён', 'Runkee Lab is updated'),
+        'text': tr('Нажми, чтобы открыть', 'Tap to open'),
+      });
+    } catch (_) {}
+  }
+
   /// "ok" when the installer opened, "permission" when Android first asks to
   /// allow installs from Runkee (then try again).
   static Future<String?> install(String path) =>

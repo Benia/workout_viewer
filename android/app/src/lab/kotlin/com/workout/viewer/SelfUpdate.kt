@@ -1,6 +1,7 @@
 package com.workout.viewer
 
 import android.app.Activity
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -25,7 +26,22 @@ object SelfUpdate {
     private var failText = "Update not installed"
 
     fun attach(activity: Activity, messenger: BinaryMessenger) {
+        // opened by its icon: the "is updated" notification has done its work
+        (activity.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(UpdatedReceiver.ID)
         MethodChannel(messenger, "runkee/install").setMethodCallHandler { call, result ->
+            if (call.method == "notify") {
+                // texts for the notification after the update, and the permission to show it
+                activity.getSharedPreferences(UpdatedReceiver.PREFS, Context.MODE_PRIVATE).edit()
+                    .putString("title", call.argument<String>("title"))
+                    .putString("text", call.argument<String>("text"))
+                    .apply()
+                val perm = "android.permission.POST_NOTIFICATIONS"
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    activity.checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED
+                ) activity.requestPermissions(arrayOf(perm), 7421)
+                result.success(true)
+                return@setMethodCallHandler
+            }
             if (call.method != "install") {
                 result.notImplemented()
                 return@setMethodCallHandler

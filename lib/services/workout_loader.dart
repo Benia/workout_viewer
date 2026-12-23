@@ -23,11 +23,21 @@ class WorkoutLoader {
   static int? sportOf(String? t) {
     final s = (t ?? '').toLowerCase();
     if (s.isEmpty) return null;
-    if (s.contains('run') || s.contains('бег') || s == '9') return 1;
-    if (s.contains('ride') || s.contains('bik') || s.contains('cycl') || s.contains('вел') || s == '1') return 2;
-    if (s.contains('hik')) return 17;
-    if (s.contains('walk') || s.contains('ход')) return 11;
-    if (s.contains('swim') || s.contains('пла')) return 5;
+    if (s == '9') return 1;
+    if (s == '1') return 2;
+    bool any(String words) => words.split(' ').any(s.contains);
+    // Strava names the kinds in the language of the account (the app's languages here)
+    if (any('ski eislauf лыж лиж')) return 0; // "Skilanglauf" is not a run
+    if (any('swim пла schwimm natati nataci nataç nuot pływ zwem înot スイム 水泳')) return 5;
+    if (any('hik поход похід хайк wanderung randonn escursion senderis trilha drumeţ drumeț wędrów wandeltocht ハイク ハイキング')) {
+      return 17;
+    }
+    if (any('run бег пробеж біг пробіж lauf course corsa corrida carrera alerg bieg hardlo ラン')) return 1;
+    if (any('ride bik cycl вел радф radf vélo velo bici ciclis pedal rower kolar fiets wielren заезд заїзд '
+        '自転車 ライド サイクリング')) {
+      return 2;
+    }
+    if (any('walk ход прогул spazier marche cammin passegg camina caminh spacer plimb wandel ウォーク ウォーキング')) return 11;
     return 0;
   }
 
