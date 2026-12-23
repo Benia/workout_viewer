@@ -177,14 +177,13 @@ class WorkoutChartState extends State<WorkoutChart>
   ProcessedSeries? _rangeOf;
   (double, double) _hrFit = (hrScaleLo, hrScaleHi);
   double _speedFit = speedMax;
-  (double, double) _paceConst = (3, 10), _paceFit = (3, 10);
+  (double, double) _paceFit = paceScale;
 
   void _fitScales() {
     if (identical(_rangeOf, s)) return;
     _rangeOf = s;
     _hrFit = fitHrScale(s.hr);
     _speedFit = fitSpeedScale(s.paceMin);
-    _paceConst = constPaceScale(s.paceMin);
     _paceFit = fitPaceScale(s.paceMin);
   }
 
@@ -226,7 +225,7 @@ class WorkoutChartState extends State<WorkoutChart>
         ? (tr('Пульс', 'HR'), '${hrScaleLo.round()}–${hrScaleHi.round()}')
         : speedMode
             ? (tr('Скорость', 'Speed'), '0–${speedMax.round()}')
-            : (tr('Темп', 'Pace'), '${_fmtPace(_paceConst.$1)}–${_fmtPace(_paceConst.$2)}');
+            : (tr('Темп', 'Pace'), '${_fmtPace(paceScale.$1)}–${_fmtPace(paceScale.$2)}');
     _say('$name: ${auto ? tr('автошкала', 'auto scale') : fixed}');
   }
 
@@ -654,7 +653,7 @@ class WorkoutChartState extends State<WorkoutChart>
                   hrLo: widget.leftAuto ? _hrFit.$1 : hrScaleLo,
                   hrHi: widget.leftAuto ? _hrFit.$2 : hrScaleHi,
                   speedTop: widget.rightAuto ? _speedFit : speedMax,
-                  pace: widget.rightAuto ? _paceFit : _paceConst,
+                  pace: widget.rightAuto ? _paceFit : paceScale,
                   series: s,
                   zones: widget.zones,
                   showCadence: widget.showCadence,
@@ -931,9 +930,9 @@ class _OverviewPainter extends CustomPainter {
       canvas.drawLine(Offset(x(l.startSec), r.top), Offset(x(l.startSec), r.bottom), lp);
     }
 
-    // HR profile 90..185, or pace (faster = higher)
-    var pLo = 4.0, pHi = 10.0;
-    if (pace) {
+    // HR profile 90..185, or pace on the constant scale (faster = higher); a ride has its own
+    var (pLo, pHi) = paceScale;
+    if (pace && speedMode) {
       final fin = s.paceMin.where((v) => v.isFinite && v < 20).toList()..sort();
       if (fin.length > 10) {
         pLo = fin[(fin.length * 0.03).floor()];
@@ -2048,19 +2047,15 @@ const hrScaleLo = 80.0, hrScaleHi = 200.0;
   return (lo, hi);
 }
 
-/// The usual pace scale: from 3:00, the slow end by the workout.
-(double, double) constPaceScale(List<double> paceMin) {
-  final fin = paceMin.where((v) => v.isFinite).toList()..sort();
-  if (fin.length <= 10) return (3, 10);
-  return (3, math.min(16.0, (fin[(fin.length * 0.90).floor()] * 2).ceil() / 2 + 2.5));
-}
+/// The constant pace scale, the same for every run.
+const (double, double) paceScale = (3, 16);
 
 /// Pace scale fitted to a workout: from its fastest running pace to its slow running
 /// (19 of 20 moments: speeding up from a stop always passes every slow pace), rounded out
 /// to 0:30, at least 2:00 tall. Walking and stops do not stretch it; a walk is taken whole.
 (double, double) fitPaceScale(List<double> paceMin) {
   final all = paceMin.where((v) => v.isFinite && v > 0).toList()..sort();
-  if (all.length <= 10) return constPaceScale(paceMin);
+  if (all.length <= 10) return paceScale;
   var use = all.where((v) => v < 10).toList();
   if (use.length < all.length * 0.4) use = all; // a walk or a hike
   var lo = (use.first * 2).floor() / 2;

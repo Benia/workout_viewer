@@ -5,6 +5,7 @@ import 'package:workout_viewer/models/hr_zones.dart';
 import 'package:workout_viewer/services/archive_import.dart';
 import 'package:workout_viewer/services/series_processor.dart';
 import 'package:workout_viewer/services/workout_loader.dart';
+import 'package:workout_viewer/widgets/track_map.dart';
 import 'package:workout_viewer/widgets/workout_chart.dart';
 import 'package:workout_viewer/widgets/zoom_pan.dart';
 
@@ -43,7 +44,20 @@ void main() {
     final p = [for (var i = 0; i < 300; i++) 5.7 + (i % 7) * 0.1, for (var i = 0; i < 8; i++) 7.0 + i * 0.4, for (var i = 0; i < 80; i++) 14.0];
     expect(fitPaceScale(p), (5.0, 7.0));
     expect(fitPaceScale([for (var i = 0; i < 100; i++) 12.0 + (i % 5) * 0.5]).$1, 12.0); // a walk
-    expect(constPaceScale(p).$1, 3);
+    expect(paceScale, (3.0, 16.0)); // the same for every run
+    expect(fitPaceScale([5, 6]), paceScale);
+  });
+
+  test('track colour by pace zones: the same pace, the same colour', () {
+    final b = const HrZones().paceBoundsSec; // 6:54, 6:06, 5:40, 5:18
+    expect(paceRamp(b, 600), 0);
+    expect(paceRamp(b, 438), closeTo(0, 0.01));
+    expect(paceRamp(b, (b[0] + b[1]) / 2), closeTo(0.25, 0.01));
+    expect(paceRamp(b, (b[2] + b[3]) / 2), closeTo(0.75, 0.01));
+    expect(paceRamp(b, 280), 1);
+    for (var s = 260.0; s < 460; s += 5) {
+      expect(paceRamp(b, s), greaterThanOrEqualTo(paceRamp(b, s + 5)));
+    }
   });
 
   test('Strava table in any language', () {

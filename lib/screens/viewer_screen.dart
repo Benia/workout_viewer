@@ -1781,6 +1781,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             zones: _zonesNow,
             female: _data?.female ?? false,
             bike: speedMode,
+            run: _data?.sport == 1,
             onColorMode: (m) {
               setState(() => _trackColor = m);
               SettingsStore.saveTrackColor(m);

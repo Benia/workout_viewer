@@ -63,6 +63,7 @@ class TrackMap extends StatefulWidget {
 
   /// A ride: the figure is a cyclist.
   final bool bike;
+  final bool run; // a run: the track is coloured by the pace zones
   final ValueChanged<bool>? onFollowRunner;
   final ValueChanged<bool>? onSyncZoom;
 
@@ -107,6 +108,7 @@ class TrackMap extends StatefulWidget {
     this.onMapRange,
     this.showRunner = true,
     this.female = false,
+    this.run = false,
     this.bike = false,
     this.onFollowRunner,
     this.onSyncZoom,
@@ -1289,7 +1291,13 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   /// 0..1 position on the colour ramp for series index [i].
   double? Function(int) _scale() {
     final s = widget.series;
+    if (widget.colorMode == 'pace' && widget.run) {
+      // the person's own pace zones: a colour means the same pace on every map
+      final b = widget.zones.paceBoundsSec;
+      return (i) => s.paceMin[i].isFinite ? paceRamp(b, s.paceMin[i] * 60) : null;
+    }
     if (widget.colorMode == 'pace') {
+      // a ride or a walk: from the slowest to the fastest of this workout
       final fin = s.paceMin.where((v) => v.isFinite && v < 15).toList()..sort();
       if (fin.length < 10) return (_) => null;
       final fast = fin[(fin.length * 0.05).floor()], slow = fin[(fin.length * 0.95).floor()];
@@ -1407,7 +1415,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   }
 
   List<Polyline> _colored() {
-    final key = Object.hash(widget.series, widget.colorMode, widget.zones.uppers.join(','));
+    final key = Object.hash(
+        widget.series, widget.colorMode, widget.run, widget.zones.uppers.join(','), widget.zones.paceBoundsSec.join(','));
     if (key == _coloredKey && _coloredCache != null) return _coloredCache!;
     _coloredKey = key;
     return _coloredCache = _buildColored();
@@ -2595,4 +2604,22 @@ class _FrontBraidPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _FrontBraidPainter old) => false;
+}
+
+/// Place of a pace (s/km) on the colour ramp, 0 slow .. 1 fast: the middles of the pace zones
+/// ([bounds], slowest first) sit on its colours, smooth in between.
+double paceRamp(List<int> bounds, double sec) {
+  if (bounds.isEmpty) return 0.5;
+  final n = bounds.length;
+  final edge = n < 2 ? 20.0 : 0.0;
+  final mids = [
+    bounds.first + (n < 2 ? edge : (bounds[0] - bounds[1]) / 2),
+    for (var k = 1; k < n; k++) (bounds[k - 1] + bounds[k]) / 2,
+    bounds.last - (n < 2 ? edge : (bounds[n - 2] - bounds[n - 1]) / 2),
+  ];
+  if (sec >= mids.first) return 0;
+  for (var k = 0; k < n; k++) {
+    if (sec >= mids[k + 1]) return (k + (mids[k] - sec) / (mids[k] - mids[k + 1])) / n;
+  }
+  return 1;
 }
