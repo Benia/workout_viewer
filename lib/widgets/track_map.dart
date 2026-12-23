@@ -375,6 +375,22 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     return out;
   }
 
+  /// Wide enough for the widest figure with its unit in the phone's font size
+  /// ("88,8 км/ч" was cut), and the same for every figure, so the box does not twitch.
+  double _speedoW() {
+    final tp = TextPainter(
+      text: TextSpan(
+          text: '${widget.bike ? '88.8' : '88:88'} ${paceUnit()}',
+          style: DefaultTextStyle.of(context)
+              .style
+              .merge(const TextStyle(fontSize: 10, fontWeight: FontWeight.w800))),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    return math.max(59.0, tp.width.ceilToDouble() + 10);
+  }
+
   Widget _speedo() {
     final s = widget.series;
     final ct = widget.cursorT ?? s.tMin;
@@ -390,7 +406,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       triggerMode: TooltipTriggerMode.tap,
       showDuration: const Duration(seconds: 2),
       child: Container(
-      width: 59,
+      width: _speedoW(),
       padding: const EdgeInsets.fromLTRB(3, 3, 3, 2),
       decoration: BoxDecoration(
         color: _veil,
@@ -410,6 +426,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         ),
         Text(ok ? '${fmtPace(pace)} ${paceUnit()}' : '–',
             maxLines: 1,
+            softWrap: false,
             style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: _ink, shadows: [
               Shadow(blurRadius: 3, color: _veil),
             ])),

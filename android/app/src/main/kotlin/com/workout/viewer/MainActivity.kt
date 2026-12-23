@@ -1,11 +1,6 @@
 package com.workout.viewer
 
 import android.content.Context
-import android.content.BroadcastReceiver
-import android.content.IntentFilter
-import android.content.pm.PackageInstaller
-import android.app.PendingIntent
-import android.widget.Toast
 import android.content.Intent
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -14,6 +9,7 @@ import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -121,69 +117,8 @@ class MainActivity : FlutterActivity() {
         return mapOf("files" to out, "done" to zipStack.isEmpty(), "read" to zipRead)
     }
 
-    // ---- self-update through PackageInstaller -------------------------------------------
-    private val installAction get() = "$packageName.INSTALL_STATUS"
-    private var installReceiver: BroadcastReceiver? = null
-
-    private fun installApk(f: File) {
-        val pi = packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-        params.setAppPackageName(packageName)
-        if (Build.VERSION.SDK_INT >= 31) {
-            // later updates from Runkee itself may go without the extra confirmation
-            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-        }
-        val id = pi.createSession(params)
-        val session = pi.openSession(id)
-        try {
-            f.inputStream().use { input ->
-                session.openWrite("runkee.apk", 0, f.length()).use { out ->
-                    input.copyTo(out, 1 shl 16)
-                    session.fsync(out)
-                }
-            }
-            if (installReceiver == null) {
-                val r = object : BroadcastReceiver() {
-                    override fun onReceive(c: Context, i: Intent) {
-                        when (i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-                            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                                @Suppress("DEPRECATION")
-                                val confirm = (if (Build.VERSION.SDK_INT >= 33)
-                                    i.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-                                else i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
-                                confirm?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                            }
-                            PackageInstaller.STATUS_SUCCESS -> {}
-                            else -> {
-                                val msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
-                                Toast.makeText(c, "Update not installed $msg", Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    }
-                }
-                if (Build.VERSION.SDK_INT >= 33) {
-                    registerReceiver(r, IntentFilter(installAction), Context.RECEIVER_NOT_EXPORTED)
-                } else {
-                    registerReceiver(r, IntentFilter(installAction))
-                }
-                installReceiver = r
-            }
-            var flags = PendingIntent.FLAG_UPDATE_CURRENT
-            if (Build.VERSION.SDK_INT >= 31) flags = flags or PendingIntent.FLAG_MUTABLE
-            val status = PendingIntent.getBroadcast(
-                this, id, Intent(installAction).setPackage(packageName), flags
-            )
-            session.commit(status.intentSender)
-            session.close()
-        } catch (e: Exception) {
-            session.abandon()
-            throw e
-        }
-    }
-
     override fun onDestroy() {
-        installReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
-        installReceiver = null
+        SelfUpdate.detach(this)
         super.onDestroy()
     }
 
@@ -345,30 +280,8 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
-        // install a downloaded update over the current app
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/install")
-            .setMethodCallHandler { call, result ->
-                if (call.method != "install") {
-                    result.notImplemented()
-                    return@setMethodCallHandler
-                }
-                try {
-                    if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
-                        startActivity(
-                            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
-                        )
-                        result.success("permission")
-                        return@setMethodCallHandler
-                    }
-                    // install through an installer session: the app hands the APK over itself
-                    // (the old "open the APK" way left the system installer hanging until the
-                    // running app was swiped away)
-                    installApk(File(call.argument<String>("path")!!))
-                    result.success("ok")
-                } catch (e: Exception) {
-                    result.error("install", e.message, null)
-                }
-            }
+        // Runkee Lab installs its own updates; in the Play build this does nothing
+        SelfUpdate.attach(this, flutterEngine.dartExecutor.binaryMessenger)
 
         // archive import (Garmin data export ZIP)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/zip")
@@ -440,15 +353,16 @@ class MainActivity : FlutterActivity() {
                         DocumentFile.fromTreeUri(this, Uri.parse(call.argument<String>("uri")))?.name
                     }
                     "list" -> background(result) {
-                        val dir = dirOf(call.argument<String>("uri")!!)
-                        dir?.listFiles()?.filter { it.isFile }?.map {
+                        // an unreachable folder is an error, never "empty": the caller keeps what it knew
+                        val dir = dirOf(call.argument<String>("uri")!!) ?: throw Exception("no folder")
+                        childrenOf(dir).filter { !it.isDir }.map {
                             mapOf(
-                                "name" to (it.name ?: ""),
+                                "name" to it.name,
                                 "uri" to it.uri.toString(),
-                                "modified" to it.lastModified(),
-                                "size" to it.length(),
+                                "modified" to it.modified,
+                                "size" to it.size,
                             )
-                        } ?: emptyList<Map<String, Any>>()
+                        }
                     }
                     "subdir" -> background(result) {
                         // child folder of the tree, created when missing; its document URI
@@ -468,9 +382,10 @@ class MainActivity : FlutterActivity() {
                     "write" -> background(result) {
                         val dir = dirOf(call.argument<String>("tree")!!) ?: return@background false
                         val name = call.argument<String>("name")!!
-                        val old = dir.findFile(name)
+                        val old = childrenOf(dir).firstOrNull { it.name == name }
                         if (old != null) {
-                            if (call.argument<Boolean>("overwrite") == true) old.delete()
+                            if (call.argument<Boolean>("overwrite") == true)
+                                DocumentsContract.deleteDocument(contentResolver, old.uri)
                             else return@background false
                         }
                         val mime = if (name.lowercase().endsWith(".zip")) "application/zip"
@@ -484,6 +399,40 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private class Child(val name: String, val uri: Uri, val modified: Long, val size: Long, val isDir: Boolean)
+
+    /** Everything in a folder with ONE query. DocumentFile asks the system four or five times
+     *  per file, which took seconds in a folder with hundreds of workouts. */
+    private fun childrenOf(dir: DocumentFile): List<Child> {
+        val kids = DocumentsContract.buildChildDocumentsUriUsingTree(
+            dir.uri, DocumentsContract.getDocumentId(dir.uri)
+        )
+        val cols = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+        val out = ArrayList<Child>()
+        val cur = contentResolver.query(kids, cols, null, null, null) ?: throw Exception("folder did not answer")
+        cur.use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    Child(
+                        c.getString(1) ?: "",
+                        // the same address DocumentFile gives, so the kept figures stay valid
+                        DocumentsContract.buildDocumentUriUsingTree(dir.uri, c.getString(0)),
+                        if (c.isNull(2)) 0L else c.getLong(2),
+                        if (c.isNull(3)) 0L else c.getLong(3),
+                        c.getString(4) == DocumentsContract.Document.MIME_TYPE_DIR,
+                    )
+                )
+            }
+        }
+        return out
     }
 
     /** A tree URI, or "<tree>#sub=<name>" for a folder inside it (created when missing). */

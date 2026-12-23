@@ -167,9 +167,11 @@ class FolderStore {
 
   /// A file of the folder by exact name, if present.
   static Future<FolderFile?> find(String fileName, {String? dir}) async {
-    for (final f in await list(all: true, dir: dir)) {
-      if (f.name == fileName) return f;
-    }
+    try {
+      for (final f in await list(all: true, dir: dir)) {
+        if (f.name == fileName) return f;
+      }
+    } catch (_) {} // the folder did not answer
     return null;
   }
 }

@@ -4,6 +4,16 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Lab has no subscription: the billing library of the shared code must not ask for this -->
     <uses-permission android:name="com.android.vending.BILLING" tools:node="remove" />
+    <!-- the system installer has to be visible to check it before opening its confirmation -->
+    <queries>
+        <intent>
+            <action android:name="android.content.pm.action.CONFIRM_INSTALL" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+    </queries>
     <application>
         <provider
             android:name="androidx.core.content.FileProvider"

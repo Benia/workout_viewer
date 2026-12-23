@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -96,6 +97,8 @@ class WorkoutChart extends StatefulWidget {
   final VoidCallback? onUserGesture;
   final bool leftOff;
   final bool rightOff;
+  final bool leftAuto; // heart-rate scale fitted to the workout
+  final bool rightAuto; // speed scale of a ride fitted to the workout
   final ValueChanged<bool>? onToggleScale; // true = left scale
   /// Allow scrolling half a screen past both ends (runner pinned in the middle
   /// can then reach the start and the finish).
@@ -129,6 +132,8 @@ class WorkoutChart extends StatefulWidget {
     this.onUserGesture,
     this.leftOff = false,
     this.rightOff = false,
+    this.leftAuto = false,
+    this.rightAuto = false,
     this.onToggleScale,
     this.overscroll = false,
     this.showEff = false,
@@ -164,6 +169,43 @@ class WorkoutChartState extends State<WorkoutChart>
   double get _lw => widget.leftOff ? _L.collapsed : _L.left;
   double get _rw => widget.rightOff ? _L.collapsed : _L.right;
   double _boxW = 300;
+
+  // scales fitted to the workout, worked out once per workout
+  ProcessedSeries? _rangeOf;
+  (double, double) _hrFit = (hrScaleLo, hrScaleHi);
+  double _speedFit = speedMax;
+
+  void _fitScales() {
+    if (identical(_rangeOf, s)) return;
+    _rangeOf = s;
+    _hrFit = fitHrScale(s.hr);
+    _speedFit = fitSpeedScale(s.paceMin);
+  }
+
+  // which scale was just switched, named on the chart for two seconds
+  bool? _asked; // the scale tapped: true = left
+  String? _note;
+  bool _noteOn = false;
+  Timer? _noteTimer;
+
+  void _sayScale(bool left) {
+    if (left ? widget.leftOff : (widget.rightOff || !speedMode)) {
+      _noteTimer?.cancel();
+      setState(() => _noteOn = false);
+      return;
+    }
+    final auto = tr('автошкала', 'auto scale');
+    _noteTimer?.cancel();
+    setState(() {
+      _note = left
+          ? '${tr('Пульс', 'HR')}: ${widget.leftAuto ? auto : '${hrScaleLo.round()}–${hrScaleHi.round()}'}'
+          : '${tr('Скорость', 'Speed')}: ${widget.rightAuto ? auto : '0–${speedMax.round()}'}';
+      _noteOn = true;
+    });
+    _noteTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _noteOn = false);
+    });
+  }
   double get _span => _plotW / _pps;
   double get _minPps => _plotW / math.max(1.0, s.dMax - s.dMin);
 
@@ -209,6 +251,7 @@ class WorkoutChartState extends State<WorkoutChart>
 
   @override
   void dispose() {
+    _noteTimer?.cancel();
     _glide.dispose();
     _fling.dispose();
     super.dispose();
@@ -481,15 +524,26 @@ class WorkoutChartState extends State<WorkoutChart>
   DateTime? _lastTap;
   Offset? _lastTapPos;
 
+  /// Passes the tap on; the new state is named once the screen has it.
+  void _askScale(bool left) {
+    _asked = left;
+    widget.onToggleScale?.call(left);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final a = _asked;
+      _asked = null;
+      if (mounted && a != null) _sayScale(a);
+    });
+  }
+
   void _onTap(TapUpDetails d) {
     // tap on a scale folds / unfolds it
     final dx = d.localPosition.dx;
     if (dx < math.max(_lw, 14.0)) {
-      widget.onToggleScale?.call(true);
+      _askScale(true);
       return;
     }
     if (dx > _boxW - math.max(_rw, 14.0)) {
-      widget.onToggleScale?.call(false);
+      _askScale(false);
       return;
     }
     final t = _timeAtX(dx);
@@ -512,6 +566,7 @@ class WorkoutChartState extends State<WorkoutChart>
 
   @override
   Widget build(BuildContext context) {
+    _fitScales();
     return LayoutBuilder(builder: (ctx, box) {
       _boxW = box.maxWidth;
       final land = MediaQuery.of(ctx).orientation == Orientation.landscape;
@@ -583,6 +638,9 @@ class WorkoutChartState extends State<WorkoutChart>
                 painter: _ChartPainter(
                   outlined: SettingsStore.apple.value,
                   plotTop: _Overview.padFor(land),
+                  hrLo: widget.leftAuto ? _hrFit.$1 : hrScaleLo,
+                  hrHi: widget.leftAuto ? _hrFit.$2 : hrScaleHi,
+                  speedTop: widget.rightAuto ? _speedFit : speedMax,
                   series: s,
                   zones: widget.zones,
                   showCadence: widget.showCadence,
@@ -608,6 +666,31 @@ class WorkoutChartState extends State<WorkoutChart>
               if (_selButtons() case final x?)
                 Positioned(left: x, top: _chartH - _L.bottom - _gripDy - 54, child: _modeButtons()),
               if (_closeX() case final x?) Positioned(left: x, top: 5, child: _closeButton()),
+              if (_note != null)
+                Positioned(
+                  left: _lw,
+                  right: _rw,
+                  top: _Overview.padFor(land) + 10,
+                  child: IgnorePointer(
+                    child: AnimatedOpacity(
+                      opacity: _noteOn ? 1 : 0,
+                      duration: const Duration(milliseconds: 180),
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: widget.palette.tagBg.withOpacity(0.94),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: widget.palette.muted.withOpacity(0.5), width: 0.8),
+                          ),
+                          child: Text(_note!,
+                              style: TextStyle(
+                                  fontSize: 14, fontWeight: FontWeight.w700, color: widget.palette.text)),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ]),
           ),
         ],
@@ -898,10 +981,15 @@ class _ChartPainter extends CustomPainter {
   final bool lapFlags;
   final double plotTop;
   final bool outlined;
+  final double hrLo, hrHi; // heart-rate scale
+  final double speedTop; // top of the speed scale of a ride
 
   _ChartPainter({
     this.outlined = false,
     required this.plotTop,
+    required this.hrLo,
+    required this.hrHi,
+    required this.speedTop,
     required this.series,
     required this.zones,
     required this.showCadence,
@@ -932,14 +1020,14 @@ class _ChartPainter extends CustomPainter {
 
   late Rect plot;
   late double t0, t1; // visible window in real seconds
-  late double hrLo, hrHi, paceLo, paceHi;
+  late double paceLo, paceHi;
   double get cadLo => speedMode ? 30.0 : 110.0; // a ride: pedal revolutions
   double get cadHi => speedMode ? 130.0 : 195.0;
 
   double xT(double t) => plot.left + (series.toD(t) - d0) * pps;
   double yHr(double v) => plot.bottom - (v - hrLo) / (hrHi - hrLo) * plot.height;
   double yPace(double p) => speedMode
-      ? plot.bottom - ((p > 0 ? 60 / p : 0) / speedMax).clamp(0.0, 1.0) * plot.height
+      ? plot.bottom - ((p > 0 ? 60 / p : 0) / speedTop).clamp(0.0, 1.0) * plot.height
       : plot.top + ((p - paceLo) / (paceHi - paceLo)).clamp(0.0, 1.0) * plot.height;
   double yCad(double c) =>
       plot.bottom - ((c - cadLo) / (cadHi - cadLo)).clamp(0.0, 1.0) * plot.height;
@@ -1180,11 +1268,9 @@ class _ChartPainter extends CustomPainter {
   }
 
   void _ranges() {
-    hrLo = 80;
-    hrHi = 200;
     final fin = series.paceMin.where((v) => v.isFinite).toList()..sort();
     if (speedMode) {
-      // speed scale 0–80 km/h: no pace is cut off
+      // the speed scale starts from standing still: no pace is cut off
       paceLo = 0;
       paceHi = double.infinity;
     } else if (fin.length > 10) {
@@ -1645,8 +1731,10 @@ class _ChartPainter extends CustomPainter {
     // pace ticks (right)
     if (right > _L.collapsed) {
       if (speedMode) {
-        for (var v = 0.0; v <= speedMax; v += 10) {
-          final y = plot.bottom - v / speedMax * plot.height;
+        // every 5 km/h; every 10 where the labels would touch (landscape)
+        final step = plot.height * 5 / speedTop >= 13 ? 5.0 : 10.0;
+        for (var v = 0.0; v <= speedTop; v += step) {
+          final y = plot.bottom - v / speedTop * plot.height;
           _text(c, '${v.round()}', Offset(plot.right + _L.gap, y), paceColor, _L.font, vcenter: true);
         }
       }
@@ -1875,6 +1963,9 @@ class _ChartPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ChartPainter old) =>
       old.plotTop != plotTop ||
+      old.hrLo != hrLo ||
+      old.hrHi != hrHi ||
+      old.speedTop != speedTop ||
       old.outlined != outlined ||
       old.series != series ||
       old.d0 != d0 ||
@@ -1908,8 +1999,39 @@ String _fmtHms(double s) {
 /// A bike ride is open: speed in km/h everywhere instead of pace (the data stay in min/km).
 bool speedMode = false;
 
-/// Highest speed on the chart's speed scale, km/h.
+/// Highest speed on the chart's constant speed scale, km/h.
 const speedMax = 80.0;
+
+/// The constant heart-rate scale.
+const hrScaleLo = 80.0, hrScaleHi = 200.0;
+
+/// Heart-rate scale fitted to a workout: its lowest and highest pulse rounded out to 10,
+/// at least 60 beats tall (a steady run must not turn into a saw).
+(double, double) fitHrScale(List<double> hr) {
+  var lo = double.infinity, hi = -double.infinity;
+  for (final v in hr) {
+    if (v.isNaN) continue;
+    lo = math.min(lo, v);
+    hi = math.max(hi, v);
+  }
+  if (!lo.isFinite || !hi.isFinite) return (hrScaleLo, hrScaleHi);
+  lo = (lo / 10).floor() * 10.0;
+  hi = (hi / 10).ceil() * 10.0;
+  for (var up = true; hi - lo < 60; up = !up) {
+    up ? hi += 10 : lo -= 10;
+  }
+  return (lo, hi);
+}
+
+/// Top of the speed scale fitted to a ride: the highest speed with a little room,
+/// rounded up to 5, from 30 to 80 km/h.
+double fitSpeedScale(List<double> paceMin) {
+  var hi = 0.0;
+  for (final p in paceMin) {
+    if (p.isFinite && p > 0) hi = math.max(hi, 60 / p);
+  }
+  return ((hi * 1.05 / 5).ceil() * 5.0).clamp(30.0, speedMax).toDouble();
+}
 
 /// Unit next to a pace figure: "/км", or "км/ч" for a ride.
 String paceUnit() => speedMode ? tr('км/ч', 'km/h') : tr('/км', '/km');

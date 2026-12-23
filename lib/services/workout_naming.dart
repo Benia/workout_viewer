@@ -23,10 +23,24 @@ class WorkoutNaming {
           ? mine.fromWatch(d.watchZones, max: d.watchMax, lthr: d.watchLthr, rest: d.watchRest)
           : mine;
 
+  /// Name of a workout type by its code ([kindCode]).
+  static String kindName(String? code) => switch (code) {
+        'int' => tr('Интервалы', 'Intervals'),
+        'thr' => tr('Порог', 'Threshold'),
+        'tempo' => tr('Темп', 'Tempo'),
+        'rec' => tr('Восстановление', 'Recovery'),
+        'base' => tr('База', 'Base'),
+        _ => tr('Тренировка', 'Workout'),
+      };
+
+  static String kindOf(ProcessedSeries s, HrZones zones, Set<int> excluded) =>
+      kindName(kindCode(s, zones, excluded));
+
   /// Workout type from the time the working laps spent in the HR zones.
   /// Judged on five zones from the threshold HR (Friel), whatever the user's
-  /// own zone scheme looks like.
-  static String kindOf(ProcessedSeries s, HrZones zones, Set<int> excluded) {
+  /// own zone scheme looks like. Null when the pulse says nothing. The code, unlike the name,
+  /// does not depend on the language.
+  static String? kindCode(ProcessedSeries s, HrZones zones, Set<int> excluded) {
     final fb = zones.friel5;
     final lows = [0, for (var k = 0; k < 4; k++) fb[k].round()];
     bool working(double t) {
@@ -61,13 +75,13 @@ class WorkoutNaming {
       }
     }
     final tot = sec.reduce((a, c) => a + c);
-    if (tot <= 0) return tr('Тренировка', 'Workout');
+    if (tot <= 0) return null;
     final f = sec.map((x) => x / tot).toList();
-    if (f[4] >= 0.08 && bouts >= 3) return tr('Интервалы', 'Intervals');
-    if (f[3] + f[4] >= 0.30) return tr('Порог', 'Threshold');
-    if (f[2] + f[3] + f[4] >= 0.35) return tr('Темп', 'Tempo');
-    if (f[0] >= 0.60) return tr('Восстановление', 'Recovery');
-    return tr('База', 'Base');
+    if (f[4] >= 0.08 && bouts >= 3) return 'int';
+    if (f[3] + f[4] >= 0.30) return 'thr';
+    if (f[2] + f[3] + f[4] >= 0.35) return 'tempo';
+    if (f[0] >= 0.60) return 'rec';
+    return 'base';
   }
 
   /// "2026-12-08 15-36" in local time, or null without a start time.

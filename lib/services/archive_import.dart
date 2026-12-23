@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n.dart';
 import '../models/hr_zones.dart';
@@ -32,7 +34,38 @@ class _Info {
   final String cat;
   final bool bad;
   final bool defer; // GPX/TCX without a sport: wait for Strava's activities.csv
-  const _Info(this.path, {this.name, this.stamp, this.cat = 'other', this.bad = false, this.defer = false});
+  final double km;
+  const _Info(this.path,
+      {this.name, this.stamp, this.cat = 'other', this.bad = false, this.defer = false, this.km = 0});
+}
+
+/// Workouts already in the folder: start minute -> distances, km (0 = not known).
+typedef KnownWorkouts = Map<int, List<double>>;
+
+/// Minute of a start stamp "2026-12-08 15-36".
+int? stampMinute(String? s) {
+  if (s == null || s.length < 16) return null;
+  final v = [for (final m in RegExp(r'\d+').allMatches(s.substring(0, 16))) int.parse(m.group(0)!)];
+  return v.length < 5 ? null : DateTime(v[0], v[1], v[2], v[3], v[4]).millisecondsSinceEpoch ~/ 60000;
+}
+
+void addKnown(KnownWorkouts known, int? minute, double km) {
+  if (minute != null) (known[minute] ??= []).add(km);
+}
+
+/// Is this workout in the folder already? The same start to the minute always counts. With
+/// [loose] (a ZIP) also a start within 2 minutes when the distance is within 2 %: the same
+/// run saved by two services.
+bool isKnown(KnownWorkouts known, int? minute, double km, {bool loose = false}) {
+  if (minute == null) return false;
+  if (known.containsKey(minute)) return true;
+  if (!loose || km <= 0) return false;
+  for (final m in [minute - 1, minute + 1, minute - 2, minute + 2]) {
+    for (final k in known[m] ?? const <double>[]) {
+      if (k > 0 && (k - km).abs() <= 0.02 * (k > km ? k : km)) return true;
+    }
+  }
+  return false;
 }
 
 /// Runs in a background isolate: parses the files, works out sport, start
@@ -46,8 +79,8 @@ String _metaKey(String path) {
 }
 
 List<_Info> _inspect(List<(String, String?)> files, Map<String, dynamic> zonesJson, String lang,
-    Set<String> cats, Set<String> known, String ext,
-    {Map<String, List<String>> meta = const {}, bool canDefer = false}) {
+    Set<String> cats, KnownWorkouts known, String ext,
+    {Map<String, List<String>> meta = const {}, bool canDefer = false, bool loose = false}) {
   Lang.code.value = lang;
   final mine = HrZones.fromJson(zonesJson);
   final out = <_Info>[];
@@ -76,8 +109,9 @@ List<_Info> _inspect(List<(String, String?)> files, Map<String, dynamic> zonesJs
         out.add(_Info(path, cat: cat, stamp: stamp));
         continue;
       }
-      if (stamp != null && known.contains(stamp)) {
-        out.add(_Info(path, cat: cat, stamp: stamp)); // already in the folder
+      final km = d.totalDistanceM / 1000;
+      if (isKnown(known, stampMinute(stamp), km, loose: loose)) {
+        out.add(_Info(path, cat: cat, stamp: stamp, km: km)); // already in the folder
         continue;
       }
       if (title != null && title.trim().isNotEmpty && (d.name ?? '').isEmpty) {
@@ -90,7 +124,7 @@ List<_Info> _inspect(List<(String, String?)> files, Map<String, dynamic> zonesJs
         if (e.isEmpty) e = '.fit';
       }
       final name = WorkoutNaming.folderName('x$e', d, s, WorkoutNaming.zonesFor(d, mine), const {});
-      out.add(_Info(path, name: name, stamp: stamp, cat: cat));
+      out.add(_Info(path, name: name, stamp: stamp, cat: cat, km: km));
     } catch (_) {
       out.add(_Info(path, bad: true));
     }
@@ -100,12 +134,13 @@ List<_Info> _inspect(List<(String, String?)> files, Map<String, dynamic> zonesJs
 
 /// Top-level so the closure sent to the isolate carries nothing else.
 Future<List<_Info>> _inspectBg(List<(String, String?)> files, Map<String, dynamic> zones, String lang,
-    Set<String> cats, Set<String> known, String ext, Map<String, List<String>> meta, bool canDefer) async {
+    Set<String> cats, KnownWorkouts known, String ext, Map<String, List<String>> meta, bool canDefer,
+    bool loose) async {
   try {
     return await Isolate.run(
-        () => _inspect(files, zones, lang, cats, known, ext, meta: meta, canDefer: canDefer));
+        () => _inspect(files, zones, lang, cats, known, ext, meta: meta, canDefer: canDefer, loose: loose));
   } catch (_) {
-    return _inspect(files, zones, lang, cats, known, ext, meta: meta, canDefer: canDefer);
+    return _inspect(files, zones, lang, cats, known, ext, meta: meta, canDefer: canDefer, loose: loose);
   }
 }
 
@@ -163,7 +198,7 @@ Map<String, List<String>> _stravaCsv(String text) {
 
 /// Imports a Garmin data-export ZIP, or every activity of a Garmin Connect
 /// account, into the workouts folder under the usual readable names.
-/// A workout whose start (to the minute) is already in the folder is skipped.
+/// A workout that is already in the folder is skipped (see [isKnown]).
 class ArchiveImport {
   static const _zip = MethodChannel('runkee/zip');
 
@@ -171,7 +206,7 @@ class ArchiveImport {
   final void Function(ImportStats) onProgress;
   final stats = ImportStats();
   bool _cancel = false;
-  late Set<String> _known;
+  late KnownWorkouts _known;
   late Map<String, dynamic> _zones;
   Map<String, List<String>> _meta = {};
   final List<String> _deferred = [];
@@ -189,12 +224,28 @@ class ArchiveImport {
   }
 
   static final _stampRe = RegExp(r'^\d{4}-\d\d-\d\d \d\d-\d\d');
+  static final _kmRe = RegExp(r'(\d+[.,]\d+) (?:км|km)');
 
   Future<void> _prepare() async {
-    _known = {
-      for (final f in await FolderStore.list(all: true))
-        if (_stampRe.firstMatch(f.name) case final m?) m.group(0)!,
-    };
+    _known = {};
+    // files under names of their own (renaming off, other apps): what the Analysis learned
+    var learned = const <String, dynamic>{};
+    try {
+      final raw = (await SharedPreferences.getInstance()).getString('an_cache');
+      if (raw != null) learned = jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {}
+    for (final f in await FolderStore.list(all: true)) {
+      final m = _stampRe.firstMatch(f.name);
+      if (m != null) {
+        final km = _kmRe.firstMatch(f.name)?.group(1);
+        addKnown(_known, stampMinute(m.group(0)), double.tryParse(km?.replaceAll(',', '.') ?? '') ?? 0);
+        continue;
+      }
+      final e = learned['${f.uri}|${f.modified.millisecondsSinceEpoch}'];
+      if (e is Map && e['s'] is num) {
+        addKnown(_known, (e['s'] as num).toInt() ~/ 60000, (e['km'] as num?)?.toDouble() ?? 0);
+      }
+    }
     _zones = (await SettingsStore.loadZones()).toJson();
   }
 
@@ -204,9 +255,10 @@ class ArchiveImport {
   Future<void> _take(List<(String, String?)> files, String ext,
       {bool filter = true, bool canDefer = false}) async {
     if (files.isEmpty) return;
+    final loose = filter; // a ZIP; Garmin Connect goes by the minute, as it always did
     final cs = filter ? Set<String>.from(cats) : <String>{};
     final infos =
-        await _inspectBg(files, _zones, Lang.code.value, cs, Set<String>.from(_known), ext, _meta, canDefer);
+        await _inspectBg(files, _zones, Lang.code.value, cs, _known, ext, _meta, canDefer, loose);
     for (final i in infos) {
       if (i.defer) {
         _deferred.add(i.path);
@@ -217,11 +269,11 @@ class ArchiveImport {
         stats.failed++;
       } else if (cs.isNotEmpty && !cs.contains(i.cat)) {
         stats.otherSport++;
-      } else if (i.name == null || (i.stamp != null && _known.contains(i.stamp))) {
+      } else if (i.name == null || isKnown(_known, stampMinute(i.stamp), i.km, loose: loose)) {
         stats.duplicate++;
       } else if (await _saveUnpacked(i.path, i.name!)) {
         stats.saved++;
-        if (i.stamp != null) _known.add(i.stamp!);
+        addKnown(_known, stampMinute(i.stamp), i.km);
       } else {
         stats.duplicate++; // a file of that name is already there
       }
@@ -322,7 +374,7 @@ class ArchiveImport {
           if (cats.isNotEmpty && !cats.contains(a.category)) {
             stats.seen++;
             stats.otherSport++;
-          } else if (st != null && _known.contains(st)) {
+          } else if (isKnown(_known, stampMinute(st), 0)) {
             stats.seen++;
             stats.duplicate++;
           } else {

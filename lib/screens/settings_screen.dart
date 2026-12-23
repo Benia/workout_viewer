@@ -9,13 +9,34 @@ import '../l10n.dart';
 import '../services/workout_naming.dart';
 import '../models/palette.dart';
 import '../services/folder_store.dart';
+import '../services/premium.dart';
 import '../services/settings_store.dart';
 import '../services/updater.dart';
 import '../version.dart';
 import '../widgets/summary_view.dart' show SummaryCard, blockListPad;
 import '../widgets/update_ui.dart';
+import 'import_screen.dart';
 import 'zones_screen.dart';
 import 'paywall_screen.dart';
+
+/// Saves the settings into the folder.
+Future<bool> writeSettingsBackup() async {
+  final json = await SettingsStore.exportJson();
+  final tmp = File('${(await getTemporaryDirectory()).path}/${SettingsStore.backupName}');
+  await tmp.writeAsString(json);
+  return FolderStore.save(tmp.path, SettingsStore.backupName, overwrite: true, dir: FolderStore.backupUri);
+}
+
+/// Picks the Runkee folder; the settings go into its Settings folder at once, unless a copy
+/// from before is there. The same as in the settings, for the other screens.
+Future<bool> pickRunkeeFolder() async {
+  if (!await FolderStore.pickRoot()) return false;
+  if (FolderStore.keysUri != null &&
+      await FolderStore.find(SettingsStore.backupName, dir: FolderStore.keysUri) == null) {
+    await writeSettingsBackup();
+  }
+  return true;
+}
 
 /// All settings in one place, in cards of the same style as the summary.
 class SettingsScreen extends StatefulWidget {
@@ -137,22 +158,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       onTap: () => on(!v));
 
-  static const _urlCh = MethodChannel('runkee/url');
-
-  Widget _extLink(String name, String url, {String? after}) => InkWell(
-        onTap: () => _urlCh.invokeMethod('open', {'url': url}),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(32, 3, 0, 3),
-          child: Text.rich(TextSpan(children: [
-            TextSpan(
-                text: '$name: $url',
-                style: const TextStyle(
-                    color: Color(0xFF1E88E5), fontSize: 12.5, decoration: TextDecoration.underline)),
-            if (after != null) TextSpan(text: ' $after', style: TextStyle(color: pal.muted, fontSize: 12.5)),
-          ])),
-        ),
-      );
-
   Widget _note(String t) => Padding(
         padding: const EdgeInsets.fromLTRB(32, 0, 0, 6),
         child: Text(t, style: TextStyle(color: pal.muted, fontSize: 12.5)),
@@ -174,12 +179,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<bool> _writeBackup() async {
-    final json = await SettingsStore.exportJson();
-    final tmp = File('${(await getTemporaryDirectory()).path}/${SettingsStore.backupName}');
-    await tmp.writeAsString(json);
-    return FolderStore.save(tmp.path, SettingsStore.backupName, overwrite: true, dir: FolderStore.backupUri);
-  }
+  Future<bool> _writeBackup() => writeSettingsBackup();
 
   /// Runkee folder just chosen (free): the settings go into its Settings folder at once,
   /// unless a copy is already there (a folder used before: that copy is kept).
@@ -351,24 +351,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]);
             },
           ),
-          if (!isLab) ...[
-            _row(Icons.history_edu_outlined, tr('Свои данные из Garmin и Strava', 'Your Garmin and Strava data'),
-                iconColor: pal.muted),
-            _note(tr(
-                'Runkee открывает файлы FIT, GPX и TCX, в том числе из официального экспорта данных. '
-                    'Архив вы скачиваете сами на сайте сервиса (вход в аккаунт — там, не в Runkee) и открываете '
-                    'здесь через «Папку для тренировок». Откроется в браузере телефона:',
-                'Runkee opens FIT, GPX and TCX files, including those from the official data export. You '
-                    'download the archive yourself on the service\'s website (you sign in there, not in Runkee) '
-                    'and open it here through the Workouts folder. Opens in your phone\'s browser:')),
-            _extLink('Garmin', 'https://www.garmin.com/en-US/account/datamanagement/exportdata'),
-            _extLink('Strava', 'https://www.strava.com/athlete/delete_your_account',
-                after: tr('(пункт 2 — «Запрос на скачивание»)', '(step 2 — "Request Your Archive")')),
-            _note(tr(
-                'Garmin и Strava — товарные знаки их владельцев. Runkee с ними не связан и не входит в ваши аккаунты.',
-                'Garmin and Strava are trademarks of their owners. Runkee is not affiliated with them and does '
-                    'not sign in to your accounts.')),
-          ],
+          _row(Icons.archive_outlined, tr('Загрузить архив', 'Import archive'), onTap: () async {
+            await Navigator.push(context, MaterialPageRoute(builder: (_) => const ImportScreen()));
+            if (mounted) setState(() {});
+          }),
+          _note(tr('ZIP из Garmin или Strava, а также любой архив с файлами FIT, GPX, TCX.',
+              'A ZIP from Garmin or Strava, or any archive with FIT, GPX or TCX files.')),
           if (FolderStore.uri != null)
             _row(Icons.folder_off_outlined, tr('Убрать папку', 'Remove folder'), onTap: () async {
               await FolderStore.clear();
@@ -406,7 +394,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Center(
-            child: Text('$appTitle $appVersion ($appBuild) by Benia', style: TextStyle(color: pal.muted, fontSize: 12.5)),
+            // Free / Premium follows the subscription by itself
+            child: ValueListenableBuilder<String>(
+              valueListenable: Premium.source,
+              builder: (_, src, __) => Text(
+                  '${appNameFor(src)} $appVersion ($appBuild) by Benia',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: pal.muted, fontSize: 12.5)),
+            ),
           ),
         ),
       ]),

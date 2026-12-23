@@ -246,10 +246,18 @@ class SettingsStore {
     return (p.getBool('scale_l_off') ?? false, p.getBool('scale_r_off') ?? false);
   }
 
-  static Future<void> saveScales(bool leftOff, bool rightOff) async {
+  /// Scales fitted to the workout: heart rate (left), speed of a ride (right).
+  static Future<(bool, bool)> loadAutoScales() async {
+    final p = await SharedPreferences.getInstance();
+    return (p.getBool('scale_l_auto') ?? false, p.getBool('scale_r_auto') ?? false);
+  }
+
+  static Future<void> saveScales(bool leftOff, bool rightOff, bool leftAuto, bool rightAuto) async {
     final p = await SharedPreferences.getInstance();
     await p.setBool('scale_l_off', leftOff);
     await p.setBool('scale_r_off', rightOff);
+    await p.setBool('scale_l_auto', leftAuto);
+    await p.setBool('scale_r_auto', rightAuto);
   }
 
   // ---- non-working laps per workout -------------------------------------

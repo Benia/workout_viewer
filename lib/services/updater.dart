@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../l10n.dart';
 import '../version.dart';
 
 class UpdateInfo {
@@ -124,5 +125,8 @@ class Updater {
   /// "ok" when the installer opened, "permission" when Android first asks to
   /// allow installs from Runkee (then try again).
   static Future<String?> install(String path) =>
-      _ch.invokeMethod<String>('install', {'path': path});
+      _ch.invokeMethod<String>('install', {
+        'path': path,
+        'failText': tr('Обновление не установлено.', 'Update not installed.'),
+      });
 }

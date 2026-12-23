@@ -13,6 +13,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../flavor.dart';
 
+/// The app's name with what it is now: Free, Premium, or the testers' gift.
+String appNameFor(String source) => switch (source) {
+      'lab' => 'Runkee Lab',
+      'sub' => 'Runkee Premium',
+      'tester' => 'Runkee Premium (Privileged)',
+      _ => 'Runkee Free',
+    };
+
 /// What the person may use: Runkee Lab is open, Runkee for Google Play has a free part and a
 /// subscription ("Premium"); testers of the closed test get Premium as a gift (TESTER_DAYS, now 100 years = no practical end).
 ///

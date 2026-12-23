@@ -23,6 +23,7 @@ import '../services/premium.dart';
 import 'paywall_screen.dart';
 import '../services/settings_store.dart';
 import '../services/updater.dart';
+import '../services/vo2max.dart';
 import '../services/weather.dart';
 import '../services/workout_loader.dart';
 import '../services/workout_naming.dart';
@@ -150,6 +151,8 @@ class _ViewerScreenState extends State<ViewerScreen>
   bool _loading = false;
   bool _leftOff = false;
   bool _rightOff = false;
+  bool _leftAuto = false; // heart-rate scale fitted to the workout
+  bool _rightAuto = false; // speed scale of a ride fitted to the workout
   bool _full = false; // chart over the whole screen (landscape)
   bool _lock = true; // runner/cursor pinned to the middle of the chart
   int _smoothing = 1;
@@ -329,6 +332,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     _bubble = await SettingsStore.flag('bubble');
     _syncZoom = await SettingsStore.flag('sync_zoom');
     _byDistance = await SettingsStore.flag('axis_distance');
+    final (la, ra) = await SettingsStore.loadAutoScales();
     await FolderStore.load();
     if (!mounted) return;
     _loadFolder();
@@ -336,10 +340,14 @@ class _ViewerScreenState extends State<ViewerScreen>
       _lock = lock;
       _leftOff = lo;
       _rightOff = ro;
+      _leftAuto = la;
+      _rightAuto = ra;
       _zones = z;
       _satellite = sat;
       _recent = rec.where((r) => File(r.path).existsSync()).toList();
     });
+    // new workouts for the VO₂max history: once, quietly, when the start page is up
+    Future.delayed(const Duration(seconds: 2), Vo2History.refresh);
   }
 
   // ---- opening files -------------------------------------------------------
@@ -464,6 +472,7 @@ class _ViewerScreenState extends State<ViewerScreen>
         if (n > 1) {
           await ArchiveImport(cats: const {}, onProgress: (_) {}).fromZip(Uri.file(path).toString());
           _loadFolder();
+          Vo2History.refresh();
           return;
         }
         if (n == 0 || inner == null || bytes == null) return;
@@ -477,7 +486,10 @@ class _ViewerScreenState extends State<ViewerScreen>
     final rename = await SettingsStore.flag('rename_files');
     final name = rename ? _folderName(path, d, s) : p.basename(path);
     if (await FolderStore.find(name) != null) return;
-    if (await FolderStore.save(path, name)) _loadFolder();
+    if (await FolderStore.save(path, name)) {
+      _loadFolder();
+      Vo2History.refresh();
+    }
   }
 
   String _folderName(String path, WorkoutData d, ProcessedSeries s) =>
@@ -600,6 +612,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       _bubble = bubble;
     });
     _loadFolder();
+    Vo2History.refresh(); // another folder may have been chosen, an archive loaded
     // smoothing only changes how lines are drawn
     if (sm != _smoothing) setState(() => _smoothing = sm);
   }
@@ -879,15 +892,25 @@ class _ViewerScreenState extends State<ViewerScreen>
     _chartKey.currentState?.showRange(sel.t0, sel.t1);
   }
 
+  /// A tap on a scale goes round: constant -> fitted to the workout -> folded.
+  /// The pace scale of a run has no fitted form of its own: shown / folded.
   void _toggleScale(bool left) {
+    (bool, bool) next(bool off, bool auto) =>
+        off ? (false, false) : (auto ? (true, false) : (false, true));
     setState(() {
       if (left) {
-        _leftOff = !_leftOff;
+        final n = next(_leftOff, _leftAuto);
+        _leftOff = n.$1;
+        _leftAuto = n.$2;
+      } else if (speedMode) {
+        final n = next(_rightOff, _rightAuto);
+        _rightOff = n.$1;
+        _rightAuto = n.$2;
       } else {
         _rightOff = !_rightOff;
       }
     });
-    SettingsStore.saveScales(_leftOff, _rightOff);
+    SettingsStore.saveScales(_leftOff, _rightOff, _leftAuto, _rightAuto);
   }
 
   /// Total distance, total time and (time of the working laps).
@@ -1342,7 +1365,17 @@ class _ViewerScreenState extends State<ViewerScreen>
 
   Future<void> _openImport() async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => const ImportScreen()));
-    if (mounted) _loadFolder();
+    if (!mounted) return;
+    _loadFolder();
+    Vo2History.refresh();
+  }
+
+  /// The folder row of the start page: the same choice as in the settings.
+  Future<void> _pickFolder() async {
+    if (!await pickRunkeeFolder() || !mounted) return;
+    setState(() {});
+    _loadFolder();
+    Vo2History.refresh();
   }
 
   Future<void> _openGarmin() async {
@@ -1387,6 +1420,59 @@ class _ViewerScreenState extends State<ViewerScreen>
     return ConstrainedBox(constraints: BoxConstraints(maxWidth: math.max(60.0, c.left - 6 - 12)), child: title);
   }
 
+  /// The app icon and the date in the top bar. Everything stays left of the camera and of the
+  /// buttons: if there is not enough room (a large system font) the gaps close up, then the
+  /// icon goes. The date is never cut and is the same size for every workout.
+  Widget _dateTitle(WorkoutData d, ProcessedSeries s, Palette pal) => LayoutBuilder(builder: (ctx, bc) {
+        final date = _dateOf(d);
+        final style = TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.barText);
+        final tp = TextPainter(
+          text: TextSpan(text: date, style: DefaultTextStyle.of(ctx).style.merge(style)),
+          textDirection: TextDirection.ltr,
+          textScaler: MediaQuery.textScalerOf(ctx),
+          maxLines: 1,
+        )..layout();
+        final w = tp.width.ceilToDouble();
+
+        final c = _cutout(ctx);
+        final room = c == null ? bc.maxWidth : math.min(bc.maxWidth, c.left);
+        // left margin, icon, gap, 2, date, arrow (the empty 4 px on its right may go)
+        const open = 7.5 + 30 + 3.5 + 2 + 16;
+        const tight = 4.0 + 30 + 2 + 2 + 16;
+        final roomy = open + w <= room;
+        final icon = roomy || tight + w <= room;
+        return Transform.translate(
+          offset: Offset(0, icon ? -1 : 0),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            SizedBox(width: roomy ? 7.5 : (icon ? 4 : 12)),
+            if (icon) ...[
+              Image.asset(isLab ? 'assets/icon_lab.png' : 'assets/icon_play.png',
+                  width: 30, height: 30, filterQuality: FilterQuality.medium, excludeFromSemantics: true),
+              SizedBox(width: roomy ? 3.5 : 2),
+            ],
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _showInfo(d, s),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(2, 6, 0, 6),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  SizedBox(width: w, child: Text(date, maxLines: 1, softWrap: false, style: style)),
+                  SizedBox(
+                    width: 16,
+                    height: 20,
+                    child: OverflowBox(
+                        alignment: Alignment.centerLeft,
+                        maxWidth: 20,
+                        maxHeight: 20,
+                        child: Icon(Icons.expand_more, size: 20, color: pal.pace)),
+                  ),
+                ]),
+              ),
+            ),
+          ]),
+        );
+      });
+
   /// The top-bar buttons stay right of the camera (shrunk a little if they do not fit).
   List<Widget> _avoidCutout(BuildContext context, List<Widget> actions) {
     final c = _cutout(context);
@@ -1426,21 +1512,10 @@ class _ViewerScreenState extends State<ViewerScreen>
         toolbarHeight: 48,
         backgroundColor: pal.appBar,
         surfaceTintColor: Colors.transparent,
-        titleSpacing: 12,
-        title: _leftOfCutout(context, _data != null && s != null
-            ? InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: () => _showInfo(_data!, s),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Text(_dateOf(_data!),
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: pal.barText)),
-                    Icon(Icons.expand_more, size: 20, color: pal.pace),
-                  ]),
-                ),
-              )
-            : Column(
+        titleSpacing: _data != null && s != null ? 0 : 12,
+        title: _data != null && s != null
+            ? _dateTitle(_data!, s, pal)
+            : _leftOfCutout(context, Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1589,7 +1664,8 @@ class _ViewerScreenState extends State<ViewerScreen>
                   folder: _folder,
                   folderName: FolderStore.name,
                   onFolderFile: _openFolderFile,
-                  onVo2: _openVo2,
+                  onImport: _openImport,
+                  onFolder: _pickFolder,
                   onSample: _openSample,
                 )
               : _body(context, s, pal),
@@ -1625,6 +1701,8 @@ class _ViewerScreenState extends State<ViewerScreen>
       onUserGesture: _stopPlay,
       leftOff: _leftOff,
       rightOff: _rightOff,
+      leftAuto: _leftAuto,
+      rightAuto: _rightAuto,
       onToggleScale: _toggleScale,
       overscroll: _lock,
       showEff: _showEff,
@@ -2597,12 +2675,14 @@ class _Empty extends StatelessWidget {
   final List<FolderFile> folder;
   final String? folderName;
   final ValueChanged<FolderFile> onFolderFile;
-  final VoidCallback onVo2;
+  final VoidCallback onImport;
+  final VoidCallback onFolder;
   final VoidCallback onSample;
   const _Empty({
     required this.onOpen,
     required this.onSample,
-    required this.onVo2,
+    required this.onImport,
+    required this.onFolder,
     required this.recent,
     required this.pal,
     required this.onRecent,
@@ -2614,28 +2694,35 @@ class _Empty extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // workouts of one's own: no introduction, the list comes up higher
+    final own = recent.isNotEmpty || folder.isNotEmpty;
     final head = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const SizedBox(height: 24),
-        Icon(Icons.timeline, size: 56, color: pal.muted),
-        const SizedBox(height: 10),
-        Text(
-          tr(
-              'Открой FIT с часов (или GPX / CSV, можно в ZIP).\n'
-                  'Можно и через «Поделиться» / «Открыть с помощью» → Runkee.\n'
-                  'Готовые PNG тоже открываются.',
-              'Open a FIT file from the watch (or GPX / CSV, ZIP is fine).\n'
-                  'Or use Share / Open with → Runkee.\n'
-                  'Ready-made PNG charts open too.'),
-          textAlign: TextAlign.center,
-          style: TextStyle(color: pal.text),
-        ),
-        if (error != null) ...[
+        if (own)
+          const SizedBox(height: 12)
+        else ...[
+          const SizedBox(height: 24),
+          Icon(Icons.timeline, size: 56, color: pal.muted),
           const SizedBox(height: 10),
-          Text(error!, style: const TextStyle(color: Colors.redAccent), textAlign: TextAlign.center),
+          Text(
+            tr(
+                'Открой файл с часов: FIT, GPX, TCX, CSV или ZIP.\n'
+                    'Или через «Поделиться» → Runkee.',
+                'Open a file from your watch: FIT, GPX, TCX, CSV or ZIP.\n'
+                    'Or use Share → Runkee.'),
+            textAlign: TextAlign.center,
+            style: TextStyle(color: pal.text),
+          ),
+          const SizedBox(height: 16),
         ],
-        const SizedBox(height: 16),
+        if (error != null) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(error!, style: const TextStyle(color: Colors.redAccent), textAlign: TextAlign.center),
+          ),
+          const SizedBox(height: 10),
+        ],
         FilledButton.icon(
           onPressed: onOpen,
           icon: const Icon(Icons.folder_open),
@@ -2643,17 +2730,40 @@ class _Empty extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
-          onPressed: onVo2,
-          icon: const Icon(Icons.speed),
-          label: Text(tr('Оценка уровня VO₂max', 'VO₂max level estimate')),
+          onPressed: onImport,
+          icon: const Icon(Icons.archive_outlined),
+          label: Text(tr('Загрузить архив', 'Import archive')),
         ),
+        if (!own) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 3, 16, 8),
+            child: Text(
+              tr('Вся история из Garmin или Strava\nодним файлом. Подскажем, где скачать.',
+                  'Your whole history from Garmin or Strava\nin one file. We show where to get it.'),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: pal.muted, fontSize: 12.5),
+            ),
+          ),
+          OutlinedButton.icon(
+            onPressed: onSample,
+            icon: const Icon(Icons.play_circle_outline),
+            label: Text(tr('Пример тренировки', 'Sample workout')),
+          ),
+        ],
         const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: onSample,
-          icon: const Icon(Icons.play_circle_outline),
-          label: Text(tr('Пример тренировки', 'Sample workout')),
+        ListTile(
+          leading: Icon(Icons.folder_outlined, color: pal.muted),
+          title: Text(
+              // a workouts folder chosen on its own, without the Runkee folder
+              FolderStore.rootName == null && folderName != null
+                  ? tr('Папка для тренировок', 'Workouts folder')
+                  : tr('Папка Runkee', 'Runkee folder'),
+              style: TextStyle(fontWeight: FontWeight.w700, color: pal.title, fontSize: 15)),
+          subtitle: Text(FolderStore.rootName ?? folderName ?? tr('Не выбрана', 'Not selected'),
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: pal.muted)),
+          trailing: Icon(Icons.chevron_right, size: 20, color: pal.muted),
+          onTap: onFolder,
         ),
-        const SizedBox(height: 16),
         if (recent.isNotEmpty)
           Align(
             alignment: Alignment.centerLeft,

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'folder_store.dart';
@@ -182,77 +183,144 @@ class VoPoint {
   const VoPoint(this.t, this.v);
 }
 
+/// What the VO₂max screen shows of the history: the points kept so far and the reading of
+/// new workouts, if one goes on.
+class Vo2State {
+  final List<VoPoint> points;
+  final bool busy;
+  final int done, total; // new files only
+  const Vo2State(this.points, {this.busy = false, this.done = 0, this.total = 0});
+}
+
 /// The VO₂max of every running file of the Tracks folder, read once and kept.
 /// Only runs count: other sports carry other estimates of the watch.
+/// New files are looked for in the background: once after the app starts, and right after a
+/// workout or an archive comes into the folder. The screen only shows [state].
 class Vo2History {
   static const _k = 'vo2_hist';
+  static final ValueNotifier<Vo2State> state = ValueNotifier(const Vo2State([]));
 
-  /// [startMs, vo2 or null] of one file.
-  static Future<List<VoPoint>> scan({void Function(int done, int total)? onProgress, bool Function()? stop}) async {
-    final pr = await SharedPreferences.getInstance();
-    final cache = <String, List<dynamic>>{};
+  static Map<String, List<dynamic>>? _cache; // uri|modified -> [startMs, vo2 or null]
+  static bool _busy = false, _again = false;
+
+  static String _keyOf(FolderFile f) => '${f.uri}|${f.modified.millisecondsSinceEpoch}';
+
+  static Future<Map<String, List<dynamic>>> _load() async {
+    final had = _cache;
+    if (had != null) return had;
+    final c = <String, List<dynamic>>{};
     try {
-      final raw = pr.getString(_k);
+      final raw = (await SharedPreferences.getInstance()).getString(_k);
       if (raw != null) {
-        (jsonDecode(raw) as Map<String, dynamic>).forEach((k, v) => cache[k] = List<dynamic>.from(v as List));
+        (jsonDecode(raw) as Map<String, dynamic>).forEach((k, v) => c[k] = List<dynamic>.from(v as List));
       }
     } catch (_) {}
-    var files = <FolderFile>[];
-    try {
-      files = await FolderStore.list(dir: FolderStore.uri);
-    } catch (_) {}
-    final fits = files.where((f) => f.name.toLowerCase().endsWith('.fit')).toList();
-    String keyOf(FolderFile f) => '${f.uri}|${f.modified.millisecondsSinceEpoch}';
+    return _cache ??= c;
+  }
 
-    Future<void> save() async {
-      final live = {for (final f in fits) keyOf(f)};
-      await pr.setString(_k, jsonEncode({
-        for (final e in cache.entries)
-          if (live.contains(e.key)) e.key: e.value,
-      }));
+  static Future<void> _save(Map<String, List<dynamic>> c) async =>
+      (await SharedPreferences.getInstance()).setString(_k, jsonEncode(c));
+
+  /// The kept figures, at once: no folder is asked.
+  static Future<void> showKept() async {
+    final c = await _load();
+    if (state.value.points.isEmpty && FolderStore.uri != null) {
+      final s = state.value;
+      state.value = Vo2State(_points(c), busy: s.busy, done: s.done, total: s.total);
     }
+  }
 
-    var done = 0, worked = 0;
-    for (final f in fits) {
-      final key = keyOf(f);
-      if (!cache.containsKey(key)) {
-        String? path;
-        try {
-          path = await FolderStore.read(f);
-          if (path != null) {
-            final r = await _probe(path);
-            cache[key] = [r[0], r[1]];
-          }
-        } catch (_) {
-          cache[key] = [null, null];
-        }
+  /// Reads the workouts that are new in the folder.
+  static Future<void> refresh() async {
+    if (_busy) {
+      _again = true; // something came in meanwhile: one more look afterwards
+      return;
+    }
+    _busy = true;
+    try {
+      do {
+        _again = false;
+        await _scan();
+      } while (_again);
+    } catch (_) {
+    } finally {
+      _busy = false;
+      state.value = Vo2State(state.value.points);
+    }
+  }
+
+  static Future<void> _scan() async {
+    final cache = await _load();
+    final dir = FolderStore.uri;
+    if (dir == null) {
+      state.value = const Vo2State([]);
+      return;
+    }
+    final List<FolderFile> files;
+    try {
+      files = await FolderStore.list(dir: dir);
+    } catch (_) {
+      // the folder did not answer: everything read before stays
+      state.value = Vo2State(_points(cache));
+      return;
+    }
+    final fits = files.where((f) => f.name.toLowerCase().endsWith('.fit')).toList();
+    final live = {for (final f in fits) _keyOf(f)};
+    final before = cache.length;
+    cache.removeWhere((k, _) => !live.contains(k));
+    if (cache.length != before) await _save(cache);
+    final fresh = [for (final f in fits) if (!cache.containsKey(_keyOf(f))) f];
+    state.value = Vo2State(_points(cache), busy: fresh.isNotEmpty, total: fresh.length);
+    var done = 0;
+    for (final f in fresh) {
+      if (FolderStore.uri != dir) {
+        _again = true; // another folder was chosen
+        break;
+      }
+      String? path;
+      try {
+        path = await FolderStore.read(f);
         if (path != null) {
-          try {
-            await File(path).delete();
-          } catch (_) {}
+          final r = await _probe(path);
+          cache[_keyOf(f)] = [r[0], r[1]];
         }
-        if (++worked % 10 == 0) await save();
+      } catch (_) {
+        cache[_keyOf(f)] = [null, null]; // cannot be read: not tried again
+      }
+      if (path != null) {
+        try {
+          await File(path).delete();
+        } catch (_) {}
       }
       done++;
-      onProgress?.call(done, fits.length);
-      if (stop != null && stop()) break;
+      if (done % 10 == 0) await _save(cache);
+      // the curve grows by tens, the count goes one by one
+      final pts = done % 10 == 0 || done == fresh.length ? _points(cache) : state.value.points;
+      state.value = Vo2State(pts, busy: true, done: done, total: fresh.length);
     }
-    await save();
+    if (fresh.isNotEmpty) await _save(cache);
+  }
 
-    // one point per day: the last run of the day
-    final byDay = <String, VoPoint>{};
+  /// One point per day: the last run of the day.
+  static List<VoPoint> _points(Map<String, List<dynamic>> cache) {
     final pts = <VoPoint>[];
-    for (final f in fits) {
-      final e = cache[keyOf(f)];
-      if (e == null || e.length < 2 || e[0] == null || e[1] == null) continue;
+    for (final e in cache.values) {
+      if (e.length < 2 || e[0] == null || e[1] == null) continue;
       pts.add(VoPoint(DateTime.fromMillisecondsSinceEpoch((e[0] as num).toInt()), (e[1] as num).toDouble()));
     }
     pts.sort((a, b) => a.t.compareTo(b.t));
+    final byDay = <String, VoPoint>{};
     for (final q in pts) {
       byDay['${q.t.year}-${q.t.month}-${q.t.day}'] = q;
     }
-    final out = byDay.values.toList()..sort((a, b) => a.t.compareTo(b.t));
-    return out;
+    return byDay.values.toList()..sort((a, b) => a.t.compareTo(b.t));
+  }
+
+  /// For tests.
+  @visibleForTesting
+  static void reset() {
+    _cache = null;
+    state.value = const Vo2State([]);
   }
 }
 

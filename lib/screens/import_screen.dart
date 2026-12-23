@@ -8,8 +8,9 @@ import '../services/archive_import.dart';
 import '../services/folder_store.dart';
 import '../services/garmin_client.dart';
 import '../services/settings_store.dart';
-import '../widgets/summary_view.dart' show blockMenuShape;
+import '../widgets/summary_view.dart' show blockDeco, blockMenuShape;
 import 'garmin_screen.dart';
+import 'settings_screen.dart' show pickRunkeeFolder;
 
 /// Bring a whole archive into the workouts folder: a Garmin data-export ZIP
 /// (both builds) or every activity of Garmin Connect (Lab).
@@ -28,14 +29,7 @@ class _ImportScreenState extends State<ImportScreen> {
   final _gc = GarminClient();
   bool _gcReady = false;
 
-  static const _catIcons = {
-    'run': Icons.directions_run,
-    'bike': Icons.directions_bike,
-    'hike': Icons.hiking,
-    'walk': Icons.directions_walk,
-    'swim': Icons.pool,
-    'other': Icons.fitness_center,
-  };
+  static const _catNames = ['run', 'bike', 'hike', 'walk', 'swim', 'other'];
 
   String _catName(String c) => switch (c) {
         'run' => tr('Бег', 'Running'),
@@ -79,23 +73,38 @@ class _ImportScreenState extends State<ImportScreen> {
       ),
     );
     if (ok != true) return false;
-    return FolderStore.pick();
+    return pickRunkeeFolder();
   }
 
   static const _urlCh = MethodChannel('runkee/url');
 
-  Widget _link(Palette pal, String name, String url, {String? after}) => InkWell(
-        onTap: () => _urlCh.invokeMethod('open', {'url': url}),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5),
-          child: Text.rich(TextSpan(children: [
-            TextSpan(
-                text: '$name: $url',
-                style: const TextStyle(
-                    color: Color(0xFF1E88E5), fontSize: 12.5, decoration: TextDecoration.underline)),
-            if (after != null) TextSpan(text: ' $after', style: TextStyle(color: pal.muted, fontSize: 12.5)),
-          ])),
-        ),
+  void _open(String url) => _urlCh.invokeMethod('open', {'url': url});
+
+  Widget _step(int n, String title, List<Widget> body) => Padding(
+        padding: const EdgeInsets.only(bottom: 18),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 21,
+            height: 21,
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(color: Color(0xFF455A64), shape: BoxShape.circle),
+            child: Text('$n',
+                textScaler: TextScaler.noScaling,
+                style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700, height: 1)),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: TextStyle(color: pal.title, fontSize: 15, fontWeight: FontWeight.w700)),
+              ...body,
+            ]),
+          ),
+        ]),
+      );
+
+  Widget _hint(String t, {double top = 4}) => Padding(
+        padding: EdgeInsets.only(top: top),
+        child: Text(t, style: TextStyle(color: pal.muted, fontSize: 12.5)),
       );
 
   ArchiveImport _newJob() => ArchiveImport(
@@ -222,60 +231,52 @@ class _ImportScreenState extends State<ImportScreen> {
         ),
         body: ListView(padding: const EdgeInsets.all(14), children: [
           if (_stats != null) _progress(),
-          Text(tr('Какие тренировки брать', 'Which workouts to take'),
-              style: TextStyle(color: pal.title, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 6),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            FilterChip(
-              label: Text(tr('Все', 'All')),
-              selected: _cats.isEmpty,
-              onSelected: busy ? null : (_) => setState(() => _cats.clear()),
-            ),
-            for (final c in _catIcons.keys)
-              FilterChip(
-                avatar: Icon(_catIcons[c], size: 18),
-                label: Text(_catName(c)),
-                selected: _cats.contains(c),
-                onSelected: busy ? null : (v) => setState(() => v ? _cats.add(c) : _cats.remove(c)),
-              ),
-          ]),
-          const SizedBox(height: 6),
-          Text(
-              '${tr('Сохраняются в папку', 'Saved into the folder')}: ${FolderStore.name ?? '—'}. '
-              '${tr('Тренировки, которые уже есть в папке, пропускаются.', 'Workouts already in the folder are skipped.')}',
-              style: TextStyle(color: pal.muted, fontSize: 12.5)),
-          const SizedBox(height: 14),
-          _card(
-            tr('Архив (ZIP)', 'Archive (ZIP)'),
-            tr('Garmin: сайт Garmin Connect → Аккаунт → Конфиденциальность → Экспорт данных, через 1–2 дня придёт '
-                    'письмо со ссылкой.\nStrava: сайт → Настройки → Моя учётная запись → Загрузить или удалить '
-                    'учётную запись → Запросить архив.\nПодойдёт и любой ZIP с файлами FIT, GPX или TCX. '
-                    'Весь разбор — на телефоне.',
-                'Garmin: Garmin Connect website → Account → Data Management → Export your data; a link comes '
-                    'by e-mail in 1–2 days.\nStrava: website → Settings → My Account → Download or Delete Your '
-                    'Account → Request your archive.\nAny ZIP with FIT, GPX or TCX files works too. '
-                    'Everything is done on the phone.'),
-            tr('Выбрать архив', 'Choose archive'),
-            Icons.archive_outlined,
-            busy ? null : _zip,
-          ),
-          // official export pages, opened in the phone's own browser: you sign in there, not here
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+          Container(
+            margin: EdgeInsets.only(bottom: SettingsStore.apple.value ? 2 : 14),
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
+            decoration: blockDeco(pal),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(tr('Где скачать архив (откроется в браузере телефона):',
-                  'Where to get an archive (opens in your phone\'s browser):'),
-                  style: TextStyle(color: pal.muted, fontSize: 12.5)),
-              _link(pal, 'Garmin', 'https://www.garmin.com/en-US/account/datamanagement/exportdata'),
-              _link(pal, 'Strava', 'https://www.strava.com/athlete/delete_your_account',
-                  after: tr('(пункт 2 — «Запрос на скачивание»)', '(step 2 — "Request Your Archive")')),
-              const SizedBox(height: 4),
-              Text(
-                  tr('Garmin и Strava — товарные знаки их владельцев. Runkee с ними не связан и не входит '
-                      'в ваши аккаунты.',
-                      'Garmin and Strava are trademarks of their owners. Runkee is not affiliated with them '
-                      'and does not sign in to your accounts.'),
-                  style: TextStyle(color: pal.muted, fontSize: 11.5)),
+              // the export pages open in the phone's own browser: you sign in there, not here
+              _step(1, tr('Запроси архив на сайте', 'Request the archive on the website'), [
+                const SizedBox(height: 6),
+                Wrap(spacing: 8, children: [
+                  OutlinedButton(
+                      onPressed: () => _open('https://www.garmin.com/en-US/account/datamanagement/exportdata'),
+                      child: const Text('Garmin')),
+                  OutlinedButton(
+                      onPressed: () => _open('https://www.strava.com/athlete/delete_your_account'),
+                      child: const Text('Strava')),
+                ]),
+                _hint(tr(
+                    'Strava: на странице нужен пункт 2, «Запрос на скачивание». Аккаунт при этом не удаляется.',
+                    'Strava: use step 2 on the page, "Request Your Archive". Your account is not deleted.')),
+              ]),
+              _step(2, tr('Дождись письма со ссылкой', 'Wait for the e-mail with a link'), [
+                _hint(tr('Обычно от нескольких часов до пары дней. Скачай ZIP на телефон.',
+                    'Usually from a few hours to a couple of days. Download the ZIP to the phone.')),
+              ]),
+              _step(3, tr('Выбери скачанный ZIP', 'Choose the downloaded ZIP'), [
+                const SizedBox(height: 8),
+                Wrap(spacing: 6, runSpacing: 0, children: [
+                  FilterChip(
+                    label: Text(tr('Все', 'All')),
+                    selected: _cats.isEmpty,
+                    onSelected: busy ? null : (_) => setState(() => _cats.clear()),
+                  ),
+                  for (final c in _catNames)
+                    FilterChip(
+                      label: Text(_catName(c)),
+                      selected: _cats.contains(c),
+                      onSelected: busy ? null : (v) => setState(() => v ? _cats.add(c) : _cats.remove(c)),
+                    ),
+                ]),
+                const SizedBox(height: 6),
+                FilledButton.icon(
+                    onPressed: busy ? null : _zip,
+                    icon: const Icon(Icons.archive_outlined),
+                    label: Text(tr('Выбрать архив', 'Choose archive'))),
+                _hint(tr('Повторы пропускаются.', 'Duplicates are skipped.')),
+              ]),
             ]),
           ),
           if (isLab)
@@ -289,6 +290,14 @@ class _ImportScreenState extends State<ImportScreen> {
               Icons.cloud_download_outlined,
               busy || !_gcReady ? null : _connect,
             ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
+            child: Text(
+                tr('Garmin и Strava — товарные знаки их владельцев. Runkee с ними не связан и не входит в ваши аккаунты.',
+                    'Garmin and Strava are trademarks of their owners. Runkee is not affiliated with them and does '
+                        'not sign in to your accounts.'),
+                style: TextStyle(color: pal.muted, fontSize: 11.5)),
+          ),
         ]),
       ),
     );

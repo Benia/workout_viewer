@@ -258,7 +258,8 @@ class _SegmentScreenState extends State<SegmentScreen> {
           : ListView(padding: blockListPad(12, 24), children: [
               if (ref.isNotEmpty) _mapCard(ref.first),
               _workoutsCard(),
-              _partsCard(),
+              // one part = the whole stretch: the table above already has it
+              if (partFractions(widget.seg.refLen).length > 2) _partsCard(),
             ]),
     );
   }
@@ -334,6 +335,86 @@ class _SegmentScreenState extends State<SegmentScreen> {
         ),
       );
 
+  // ---- the table: sorting, the switch for all rows, the note on the reference ----
+  _Col _sort = _Col.date;
+  bool _asc = false; // newest on top at first
+  bool _refNote = false;
+
+  void _sortBy(_Col c) => setState(() {
+        if (_sort == c) {
+          _asc = !_asc;
+        } else {
+          _sort = c;
+          _asc = c != _Col.date && c != _Col.ef; // newest / most economical first
+        }
+      });
+
+  /// The rows in the chosen order; a missing figure always goes to the bottom.
+  List<_Row> _sorted() {
+    double? v(_Row r) => switch (_sort) {
+          _Col.date => r.tr.startMs.toDouble(),
+          _Col.len => r.stat.dist,
+          _Col.time => r.stat.time,
+          _Col.pace => r.stat.pace.isFinite ? r.stat.pace : null,
+          _Col.hr => r.stat.hr > 0 ? r.stat.hr : null,
+          _Col.ef => _ef(r.stat),
+        };
+    return [..._rows]..sort((a, b) {
+        final x = v(a), y = v(b);
+        if (x == null || y == null) return x == y ? 0 : (x == null ? 1 : -1);
+        return _asc ? x.compareTo(y) : y.compareTo(x);
+      });
+  }
+
+  /// All rows but the reference (it is always in the comparison).
+  Iterable<_Row> get _others => _rows.where((r) => !r.ref);
+  bool get _allOn => _others.every((r) => !_off.contains(r.id));
+
+  Future<void> _toggleAll() async {
+    setState(() {
+      if (_allOn) {
+        _off.addAll(_others.map((r) => r.id));
+      } else {
+        _off.removeAll(_others.map((r) => r.id));
+      }
+    });
+    final pr = await SharedPreferences.getInstance();
+    await pr.setStringList(_kOff, _off.toList());
+  }
+
+  static const _arrowW = 12.0;
+
+  Widget _headCell(_Col c, String s, double w) {
+    final on = _sort == c;
+    return InkWell(
+      onTap: () => _sortBy(c),
+      onLongPress: c == _Col.ef ? _explainEf : null,
+      child: SizedBox(
+        width: w,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 2),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Text(s,
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: pal.muted,
+                    decoration: c == _Col.ef ? TextDecoration.underline : null,
+                    decorationStyle: TextDecorationStyle.dotted)),
+            if (on)
+              SizedBox(
+                width: _arrowW,
+                height: 12,
+                child: CustomPaint(painter: _ArrowPainter(up: _asc, color: pal.text)),
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+
   Widget _workoutsCard() {
     final refLen = widget.seg.refLen;
     var warn = false;
@@ -341,65 +422,99 @@ class _SegmentScreenState extends State<SegmentScreen> {
     String lenOf(_Row r) => '${r.stat.dist.round()}${(r.stat.dist - refLen).abs() / refLen > 0.03 ? '⚠' : ''}';
     String hrOf(_Row r) => r.stat.hr > 0 ? '${r.stat.hr.round()}' : '—';
     String efOf(_Row r) => _ef(r.stat) != null ? Lang.num(_ef(r.stat)!.toStringAsFixed(2)) : '—';
-    final wDate = _colW([tr('Дата', 'Date'), for (final r in _rows) dateOf(r)]);
-    final wLen = _colW([tr('Длина', 'Len.'), for (final r in _rows) lenOf(r)]);
-    final wTime = _colW([tr('Время', 'Time'), for (final r in _rows) _hms(r.stat.time)]);
-    final wPace = _colW([tr('Темп', 'Pace'), for (final r in _rows) _hms(r.stat.pace)]);
-    final wHr = _colW([tr('Пульс', 'HR'), for (final r in _rows) hrOf(r)]);
-    final wEf = _colW(['EF', for (final r in _rows) efOf(r)]);
+    // the heading of the sorted column carries the arrow
+    double colW(_Col c, String head, Iterable<String> vals) =>
+        math.max(_colW([head]) + (_sort == c ? _arrowW : 0), _colW(vals));
+    final hDate = tr('Дата', 'Date'), hLen = tr('Длина', 'Len.'), hTime = tr('Время', 'Time');
+    final hPace = tr('Темп', 'Pace'), hHr = tr('Пульс', 'HR');
+    final wDate = colW(_Col.date, hDate, [for (final r in _rows) dateOf(r)]);
+    final wLen = colW(_Col.len, hLen, [for (final r in _rows) lenOf(r)]);
+    final wTime = colW(_Col.time, hTime, [for (final r in _rows) _hms(r.stat.time)]);
+    final wPace = colW(_Col.pace, hPace, [for (final r in _rows) _hms(r.stat.pace)]);
+    final wHr = colW(_Col.hr, hHr, [for (final r in _rows) hrOf(r)]);
+    final wEf = colW(_Col.ef, 'EF', [for (final r in _rows) efOf(r)]);
+    final green = pal.dark ? const Color(0xFF81C784) : const Color(0xFF2E7D32);
+    final allOn = _allOn;
     final rows = <Widget>[
       Row(children: [
-        SizedBox(width: 32),
-        _cell(tr('Дата', 'Date'), w: wDate, color: pal.muted, bold: true),
-        _cell(tr('Длина', 'Len.'), w: wLen, color: pal.muted, bold: true),
-        _cell(tr('Время', 'Time'), w: wTime, color: pal.muted, bold: true),
-        _cell(tr('Темп', 'Pace'), w: wPace, color: pal.muted, bold: true),
-        _cell(tr('Пульс', 'HR'), w: wHr, color: pal.muted, bold: true),
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _explainEf,
-          child: SizedBox(
-            width: wEf,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
-              child: Text('EF',
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                      color: pal.muted,
-                      decoration: TextDecoration.underline,
-                      decorationStyle: TextDecorationStyle.dotted)),
+        Tooltip(
+          message: allOn ? tr('Убрать все', 'Clear all') : tr('Выбрать все', 'Select all'),
+          child: InkWell(
+            onTap: _toggleAll,
+            child: SizedBox(
+              width: 32,
+              height: 34,
+              child: Icon(allOn ? Icons.check_circle_outline : Icons.radio_button_unchecked,
+                  size: 18, color: allOn ? green : pal.muted),
             ),
           ),
         ),
+        _headCell(_Col.date, hDate, wDate),
+        _headCell(_Col.len, hLen, wLen),
+        _headCell(_Col.time, hTime, wTime),
+        _headCell(_Col.pace, hPace, wPace),
+        _headCell(_Col.hr, hHr, wHr),
+        _headCell(_Col.ef, 'EF', wEf),
       ]),
     ];
     final efs = [for (final r in _rows) if (_ef(r.stat) != null) _ef(r.stat)!];
     final efLo = efs.isEmpty ? 0.0 : efs.reduce(math.min), efHi = efs.isEmpty ? 0.0 : efs.reduce(math.max);
-    for (final r in _rows) {
-      final on = !_off.contains(r.id);
+    final tableW = 32 + wDate + wLen + wTime + wPace + wHr + wEf;
+    for (final r in _sorted()) {
+      final on = r.ref || !_off.contains(r.id);
       final diff = (r.stat.dist - refLen).abs() / refLen > 0.03;
       if (diff) warn = true;
       final c = on ? pal.text : pal.muted;
       rows.add(InkWell(
-        onTap: r.ref ? null : () => _toggle(r),
-        child: Row(children: [
-          SizedBox(
-            width: 32,
-            child: Icon(r.ref || on ? Icons.check_circle : Icons.radio_button_unchecked,
-                size: 18, color: r.ref || on ? (pal.dark ? const Color(0xFF81C784) : const Color(0xFF2E7D32)) : pal.muted),
-          ),
-          _cell(dateOf(r), w: wDate, bold: r.ref, color: c),
-          _cell(lenOf(r), w: wLen, bold: r.ref, color: diff ? const Color(0xFFE08A00) : c),
-          _cell(_hms(r.stat.time), w: wTime, bold: r.ref, color: c),
-          _cell(_hms(r.stat.pace), w: wPace, bold: r.ref, color: c),
-          _cell(hrOf(r), w: wHr, bold: r.ref, color: c),
-          _cell(efOf(r),
-              w: wEf, bold: true, color: _ef(r.stat) != null && on ? _efColor(_ef(r.stat)!, efLo, efHi) : pal.muted),
-        ]),
+        borderRadius: BorderRadius.circular(5),
+        // the reference stays in the comparison: a tap says what it is
+        onTap: r.ref ? () => setState(() => _refNote = !_refNote) : () => _toggle(r),
+        child: Container(
+          // painted over the row, so the columns stay in line with the others
+          foregroundDecoration: r.ref
+              ? BoxDecoration(
+                  color: green.withOpacity(0.16),
+                  borderRadius: BorderRadius.circular(5),
+                  border: Border.all(color: green.withOpacity(0.7), width: 0.8))
+              : null,
+          child: Row(children: [
+            SizedBox(
+              width: 32,
+              child: Icon(on ? Icons.check_circle : Icons.radio_button_unchecked,
+                  size: 18, color: on ? green : pal.muted),
+            ),
+            _cell(dateOf(r), w: wDate, bold: r.ref, color: c),
+            _cell(lenOf(r), w: wLen, bold: r.ref, color: diff ? const Color(0xFFE08A00) : c),
+            _cell(_hms(r.stat.time), w: wTime, bold: r.ref, color: c),
+            _cell(_hms(r.stat.pace), w: wPace, bold: r.ref, color: c),
+            _cell(hrOf(r), w: wHr, bold: r.ref, color: c),
+            _cell(efOf(r),
+                w: wEf, bold: true, color: _ef(r.stat) != null && on ? _efColor(_ef(r.stat)!, efLo, efHi) : pal.muted),
+          ]),
+        ),
       ));
+      if (r.ref && _refNote) {
+        rows.add(GestureDetector(
+          onTap: () => setState(() => _refNote = false),
+          child: Container(
+            width: tableW - 8,
+            margin: const EdgeInsets.symmetric(vertical: 4),
+            padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
+            decoration: BoxDecoration(
+              color: pal.dark ? const Color(0xFF474747) : const Color(0xFFFFFFFF),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: pal.muted.withOpacity(0.6), width: 0.8),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(tr('Эталон', 'Reference'),
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: pal.text)),
+              const SizedBox(height: 3),
+              Text(tr('Тренировка, с которой сравниваются остальные участки.', 'The workout the other stretches are compared with.'),
+                  style: TextStyle(fontSize: 12.5, color: pal.text)),
+            ]),
+          ),
+        ));
+      }
     }
     return Container(
       margin: EdgeInsets.only(bottom: blockGap()),
@@ -412,8 +527,8 @@ class _SegmentScreenState extends State<SegmentScreen> {
         SingleChildScrollView(scrollDirection: Axis.horizontal, child: Column(children: rows)),
         const SizedBox(height: 6),
         Text(
-            tr('● — в сравнении (нажми, чтобы убрать). Жирная строка — эталон. EF — нажми на заголовок.',
-                '● — in the comparison (tap to leave out). The bold row is the reference. EF — tap the heading.'),
+            tr('● — в сравнении (нажми, чтобы убрать). Зелёная строка — эталон. Нажатие на заголовок — сортировка, долгое на EF — пояснение.',
+                '● — in the comparison (tap to leave out). The green row is the reference. Tap a heading to sort; hold EF for what it means.'),
             style: TextStyle(fontSize: 11.5, color: pal.muted)),
         if (warn)
           Text(tr('⚠ — длина отличается от эталона больше чем на 3 %: маршрут шёл иначе.',
@@ -488,6 +603,28 @@ class _SegmentScreenState extends State<SegmentScreen> {
       ]),
     );
   }
+}
+
+enum _Col { date, len, time, pace, hr, ef }
+
+/// Sorting direction in a heading.
+class _ArrowPainter extends CustomPainter {
+  final bool up;
+  final Color color;
+  const _ArrowPainter({required this.up, required this.color});
+
+  @override
+  void paint(Canvas c, Size s) {
+    const w = 8.0, h = 6.5;
+    final x = s.width - w, y = (s.height - h) / 2;
+    final p = up
+        ? (Path()..moveTo(x, y + h)..lineTo(x + w, y + h)..lineTo(x + w / 2, y))
+        : (Path()..moveTo(x, y)..lineTo(x + w, y)..lineTo(x + w / 2, y + h));
+    c.drawPath(p..close(), Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ArrowPainter old) => old.up != up || old.color != color;
 }
 
 /// The reference stretch on a map (Lab: OpenStreetMap; Play: the licensed Esri map), fitted

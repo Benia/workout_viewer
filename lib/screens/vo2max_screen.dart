@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -11,6 +12,7 @@ import '../l10n.dart';
 import '../models/palette.dart';
 import '../services/folder_store.dart';
 import '../services/vo2max.dart';
+import '../widgets/zoom_pan.dart';
 import '../widgets/summary_view.dart' show SummaryCard, blockDeco, blockGap, blockListPad;
 
 String _f1(double v) => Lang.num(v.toStringAsFixed(1));
@@ -35,9 +37,6 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
   Vo2Profile _p = Vo2Profile();
   List<VoPoint> _hist = [];
   bool _ready = false;
-  bool _scanning = false;
-  int _done = 0, _total = 0;
-  bool _stop = false;
   int? _sel; // the tapped point of the history
   double? _ifAge; // the "what if I were …" slider
   bool _sharing = false, _shareAge = false;
@@ -56,45 +55,33 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
 
   @override
   void dispose() {
-    _stop = true;
+    Vo2History.state.removeListener(_onHistory);
     _valCtl.dispose();
     super.dispose();
   }
 
   Future<void> _init() async {
+    // everything known is there at once; new workouts are read in the background since the
+    // app started (Vo2History.refresh), this screen only listens
     _p = await Vo2Profile.load();
-    if (_p.value != null) _valCtl.text = _f1(_p.value!);
+    await Vo2History.showKept();
     if (!mounted) return;
+    if (_p.value != null) _valCtl.text = _f1(_p.value!);
+    Vo2History.state.addListener(_onHistory);
+    _onHistory();
     setState(() => _ready = true);
-    _scan();
   }
 
-  Future<void> _scan() async {
-    if (FolderStore.uri == null) return;
+  void _onHistory() {
+    final h = Vo2History.state.value.points;
+    if (!mounted || identical(h, _hist)) return;
     setState(() {
-      _scanning = true;
-      _done = 0;
-      _total = 0;
-    });
-    List<VoPoint> h = [];
-    try {
-      h = await Vo2History.scan(
-        onProgress: (d, t) {
-          if (!mounted) return;
-          if (d == t || d % 5 == 0) {
-            setState(() {
-              _done = d;
-              _total = t;
-            });
-          }
-        },
-        stop: () => _stop,
-      );
-    } catch (_) {}
-    if (!mounted) return;
-    setState(() {
+      // the tapped point stays the same day when new ones come in before it
+      final at = _sel != null && _sel! < _hist.length ? _hist[_sel!].t : null;
       _hist = h;
-      _scanning = false;
+      final k = at == null ? -1 : h.indexWhere((q) => q.t == at);
+      _sel = k < 0 ? null : k;
+      // a figure typed by hand is never replaced
       if (_p.value == null && h.isNotEmpty) _valCtl.text = _f1(h.last.v);
     });
   }
@@ -179,8 +166,11 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
         ],
       ),
       body: !_ready
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(padding: blockListPad(12, 24), children: _content(pal)),
+          ? const SizedBox.shrink() // a moment: only the kept figures are read
+          : Column(children: [
+              _UpdateStrip(pal: pal),
+              Expanded(child: ListView(padding: blockListPad(12, 24), children: _content(pal))),
+            ]),
     );
   }
 
@@ -436,17 +426,16 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
               sw(cS, tr('Оценка 0–100', 'Score 0–100')),
             ]),
             const SizedBox(height: 6),
-            LayoutBuilder(builder: (ctx, bc) {
-              final size = Size(bc.maxWidth, 210);
-              return GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTapDown: (d) {
-                  final g = _HistPainter(pts, pal, cV, cS, null);
-                  setState(() => _sel = g.nearest(size, d.localPosition.dx));
-                },
-                child: CustomPaint(size: size, painter: _HistPainter(pts, pal, cV, cS, _sel)),
-              );
-            }),
+            ZoomPan(
+              height: 210,
+              plotLeft: _HistPainter.left,
+              plotRight: _HistPainter.right,
+              maxZoom: math.max(4.0, pts.length / 6),
+              onTap: (at, size, v) =>
+                  setState(() => _sel = _HistPainter(pts, pal, cV, cS, null, v).nearest(size, at.dx)),
+              builder: (_, v) =>
+                  CustomPaint(size: Size.infinite, painter: _HistPainter(pts, pal, cV, cS, _sel, v)),
+            ),
             const SizedBox(height: 4),
             SizedBox(
               width: double.infinity,
@@ -468,16 +457,6 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
                       textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: pal.muted)),
             ),
           ],
-          if (_scanning)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Row(children: [
-                const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
-                const SizedBox(width: 8),
-                Text('${tr('Читаю тренировки', 'Reading workouts')}: $_done/$_total',
-                    style: TextStyle(fontSize: 13, color: pal.muted)),
-              ]),
-            ),
         ]),
       ),
     );
@@ -593,6 +572,116 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
   }
 }
 
+/// The line under the bar while new workouts are read: an hourglass, how far it got and a
+/// bar; then "Data updated" for two seconds, and it folds away. Nothing is blocked.
+class _UpdateStrip extends StatefulWidget {
+  final Palette pal;
+  const _UpdateStrip({required this.pal});
+
+  @override
+  State<_UpdateStrip> createState() => _UpdateStripState();
+}
+
+class _UpdateStripState extends State<_UpdateStrip> with SingleTickerProviderStateMixin {
+  static const _amber = Color(0xFFFFA726);
+  late final AnimationController _turn =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
+  Timer? _hide;
+  bool _wasBusy = false, _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Vo2History.state.addListener(_on);
+    _on();
+  }
+
+  @override
+  void dispose() {
+    Vo2History.state.removeListener(_on);
+    _hide?.cancel();
+    _turn.dispose();
+    super.dispose();
+  }
+
+  void _on() {
+    final busy = Vo2History.state.value.busy;
+    if (busy) {
+      _hide?.cancel();
+      _ready = false;
+      if (!_turn.isAnimating) _turn.repeat();
+    } else if (_wasBusy) {
+      _turn.stop();
+      _ready = true;
+      _hide = Timer(const Duration(seconds: 2), () {
+        if (mounted) setState(() => _ready = false);
+      });
+    }
+    _wasBusy = busy;
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = widget.pal;
+    final s = Vo2History.state.value;
+    final Widget line;
+    if (!s.busy && !_ready) {
+      line = const SizedBox(width: double.infinity);
+    } else {
+      line = Container(
+        color: Color.alphaBlend(Colors.black.withOpacity(0.14), pal.appBar),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(children: [
+              SizedBox(
+                width: 56,
+                child: s.busy
+                    ? AnimatedBuilder(
+                        animation: _turn,
+                        // stands, then turns over
+                        builder: (_, child) => Transform.rotate(
+                            angle: math.pi * Curves.easeInOut.transform(((_turn.value - 0.6) / 0.4).clamp(0.0, 1.0)),
+                            child: child),
+                        child: const Icon(Icons.hourglass_top, size: 19, color: _amber),
+                      )
+                    : const Icon(Icons.check, size: 19, color: Color(0xFF66BB6A)),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Text(
+                    s.busy
+                        ? tr('Обновляю данные: {n} из {m}', 'Updating: {n} of {m}')
+                            .replaceAll('{n}', '${s.done}')
+                            .replaceAll('{m}', '${s.total}')
+                        : tr('Данные обновлены', 'Data updated'),
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: pal.barText)),
+              ),
+            ]),
+          ),
+          SizedBox(
+            height: 3,
+            child: s.busy
+                ? LinearProgressIndicator(
+                    value: s.total == 0 ? 0 : s.done / s.total,
+                    color: _amber,
+                    backgroundColor: pal.barText.withOpacity(0.14))
+                : null,
+          ),
+        ]),
+      );
+    }
+    return AnimatedSize(
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeInOut,
+        alignment: Alignment.topCenter,
+        child: line);
+  }
+}
+
 class _HP {
   final DateTime t;
   final double v;
@@ -650,7 +739,8 @@ class _HistPainter extends CustomPainter {
   final Palette pal;
   final Color cV, cS;
   final int? sel;
-  _HistPainter(this.pts, this.pal, this.cV, this.cS, this.sel);
+  final ZoomView view;
+  _HistPainter(this.pts, this.pal, this.cV, this.cS, this.sel, this.view);
 
   static const left = 40.0, right = 30.0, top = 8.0, bottom = 24.0;
 
@@ -659,9 +749,11 @@ class _HistPainter extends CustomPainter {
   double _x(Rect r, int i) {
     final t0 = pts.first.t.millisecondsSinceEpoch, t1 = pts.last.t.millisecondsSinceEpoch;
     if (t1 <= t0) return r.center.dx;
-    final padX = 8.0;
-    return r.left + padX + (r.width - 2 * padX) * (pts[i].t.millisecondsSinceEpoch - t0) / (t1 - t0);
+    return _at(r, (pts[i].t.millisecondsSinceEpoch - t0) / (t1 - t0));
   }
+
+  /// Screen x of a share of the whole time, 8 px kept free at both ends.
+  double _at(Rect r, double k) => view.x(r, (8 + (r.width - 16) * k) / r.width);
 
   int nearest(Size s, double dx) {
     final r = _plot(s);
@@ -745,14 +837,18 @@ class _HistPainter extends CustomPainter {
       mdt = DateTime(mdt.year, mdt.month + 1, 1);
     }
     if (ms.isNotEmpty && t1 > t0) {
-      final pxPerMonth = (r.width - 16) * 30.4 * 86400000 / (t1 - t0);
+      final pxPerMonth = view.zoom * (r.width - 16) * 30.4 * 86400000 / (t1 - t0);
       final every = math.max(1, (36 / pxPerMonth).ceil());
       for (var k = 0; k < ms.length; k += every) {
-        final x = r.left + 8 + (r.width - 16) * (ms[k].millisecondsSinceEpoch - t0) / (t1 - t0);
+        final x = _at(r, (ms[k].millisecondsSinceEpoch - t0) / (t1 - t0));
+        if (x < r.left || x > r.right) continue;
         c.drawLine(Offset(x, r.bottom), Offset(x, r.bottom + 3), grid);
         _text(c, names[ms[k].month - 1], Offset(x, r.bottom + 13), centre: true);
       }
     }
+    // what moves with the window stays inside the plot
+    c.save();
+    c.clipRect(Rect.fromLTRB(r.left - 1, r.top - 6, r.right + 1, r.bottom + 6));
     if (sel != null && sel! < pts.length) {
       final x = _x(r, sel!);
       c.drawLine(Offset(x, r.top), Offset(x, r.bottom), Paint()..color = pal.muted.withOpacity(0.6)..strokeWidth = 1);
@@ -779,6 +875,7 @@ class _HistPainter extends CustomPainter {
       c.drawCircle(Offset(x, yV(pts[i].v)), rad, Paint()..color = cV);
       c.drawCircle(Offset(x, yS(pts[i].s.toDouble())), rad, Paint()..color = cS);
     }
+    c.restore();
   }
 
   static const _months = {
@@ -797,5 +894,5 @@ class _HistPainter extends CustomPainter {
   };
 
   @override
-  bool shouldRepaint(covariant _HistPainter old) => old.pts != pts || old.sel != sel || old.pal != pal;
+  bool shouldRepaint(covariant _HistPainter old) => old.pts != pts || old.sel != sel || old.pal != pal || old.view != view;
 }

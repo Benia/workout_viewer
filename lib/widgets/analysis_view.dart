@@ -16,6 +16,8 @@ import '../services/workout_loader.dart';
 import '../services/workout_naming.dart';
 import '../services/workout_stats.dart';
 import 'segments_block.dart';
+import 'workout_chart.dart' show fmtHms;
+import 'zoom_pan.dart';
 
 /// Figures of one workout for the comparison.
 class AnItem {
@@ -25,7 +27,30 @@ class AnItem {
   final double? drift; // %
   final List<double> zonePct; // share of the working time per HR zone, 0..1
   final double? eff; // metres per heart beat while running
-  const AnItem({this.start, this.sport, this.km = 0, this.drift, this.zonePct = const [], this.eff});
+  // for the card of a tapped workout
+  final double? sec; // whole duration
+  final double? hr, pace; // of the working laps: bpm, min/km
+  final bool part; // some laps are left out of hr and pace
+  final double? vo2, te, ate; // written by the watch
+  final String? kind; // WorkoutNaming.kindCode
+  final int v; // version of the figures: older ones are worked out again, quietly
+  static const version = 2;
+  const AnItem(
+      {this.start,
+      this.sport,
+      this.km = 0,
+      this.drift,
+      this.zonePct = const [],
+      this.eff,
+      this.sec,
+      this.hr,
+      this.pace,
+      this.part = false,
+      this.vo2,
+      this.te,
+      this.ate,
+      this.kind,
+      this.v = version});
 
   Map<String, dynamic> toJson() => {
         if (start != null) 's': start,
@@ -34,6 +59,15 @@ class AnItem {
         if (drift != null) 'dr': drift,
         'z': zonePct,
         if (eff != null) 'e': eff,
+        if (sec != null) 't': sec,
+        if (hr != null) 'h': hr,
+        if (pace != null) 'p': pace,
+        if (part) 'pt': 1,
+        if (vo2 != null) 'vo': vo2,
+        if (te != null) 'te': te,
+        if (ate != null) 'at': ate,
+        if (kind != null) 'k': kind,
+        'v': v,
       };
 
   static AnItem fromJson(Map<String, dynamic> j) => AnItem(
@@ -43,6 +77,15 @@ class AnItem {
         drift: (j['dr'] as num?)?.toDouble(),
         zonePct: [for (final v in (j['z'] as List? ?? const [])) (v as num).toDouble()],
         eff: (j['e'] as num?)?.toDouble(),
+        sec: (j['t'] as num?)?.toDouble(),
+        hr: (j['h'] as num?)?.toDouble(),
+        pace: (j['p'] as num?)?.toDouble(),
+        part: j['pt'] == 1,
+        vo2: (j['vo'] as num?)?.toDouble(),
+        te: (j['te'] as num?)?.toDouble(),
+        ate: (j['at'] as num?)?.toDouble(),
+        kind: j['k'] as String?,
+        v: (j['v'] as num?)?.toInt() ?? 1,
       );
 }
 
@@ -66,6 +109,18 @@ Future<AnItem> _analyse(String path, HrZones zones, Map<String, List<int>> excl)
         beats += hr * l.timeSec / 60;
       }
       final st = d.startTime ?? WorkoutNaming.firstTime(d);
+      // pulse and pace of the working laps
+      var lapSec = 0.0, lapM = 0.0, hrSec = 0.0, hrSum = 0.0;
+      for (final l in s.laps) {
+        if (ex.contains(l.index)) continue;
+        lapSec += l.timeSec;
+        lapM += l.distanceM;
+        final h = l.avgHr;
+        if (h != null && h > 0) {
+          hrSec += l.timeSec;
+          hrSum += h * l.timeSec;
+        }
+      }
       return AnItem(
         start: st?.millisecondsSinceEpoch,
         sport: d.sport,
@@ -73,6 +128,14 @@ Future<AnItem> _analyse(String path, HrZones zones, Map<String, List<int>> excl)
         drift: w.driftPct,
         zonePct: tot > 0 ? [for (final x in w.zoneSec) x / tot] : const [],
         eff: beats > 100 ? dist / beats : null,
+        sec: d.durationSec,
+        hr: hrSec > 0 ? hrSum / hrSec : null,
+        pace: lapM > 50 && lapSec > 0 ? lapSec / 60 / (lapM / 1000) : null,
+        part: s.laps.any((l) => ex.contains(l.index)),
+        vo2: d.garmin['vo2max'],
+        te: d.garmin['te'],
+        ate: d.garmin['anaerobicTe'],
+        kind: WorkoutNaming.kindCode(s, z, ex),
       );
     });
 
@@ -113,6 +176,7 @@ class _AnalysisViewState extends State<AnalysisView> {
   /// Workouts of the Tracks folder (inside the Runkee folder), read afresh on opening;
   /// without a Runkee folder, the workouts folder chosen on its own.
   late List<FolderFile> _folder = widget.files;
+  bool _listed = false; // the folder answered: only then forget the files it no longer has
 
   String _key(FolderFile f) => '${f.uri}|${f.modified.millisecondsSinceEpoch}';
 
@@ -125,6 +189,7 @@ class _AnalysisViewState extends State<AnalysisView> {
   Future<void> _init() async {
     try {
       _folder = await FolderStore.list(dir: FolderStore.uri);
+      _listed = true;
     } catch (_) {}
     final pr = await SharedPreferences.getInstance();
     try {
@@ -188,6 +253,7 @@ class _AnalysisViewState extends State<AnalysisView> {
   List<FolderFile> get _shown => _sport == 'all' ? _files : _files.where((f) => _catOf(f) == _sport).toList();
 
   Future<void> _save() async {
+    final keep = _listed;
     final pr = await SharedPreferences.getInstance();
     await pr.setStringList(_kSel, _sel.toList());
     await pr.setString(_kSport, _sport);
@@ -195,11 +261,16 @@ class _AnalysisViewState extends State<AnalysisView> {
     final live = {for (final f in _folder) _key(f)};
     await pr.setString(_kCache, jsonEncode({
       for (final e in _cache.entries)
-        if (live.contains(e.key)) e.key: e.value.toJson(),
+        if (!keep || live.contains(e.key)) e.key: e.value.toJson(),
     }));
   }
 
-  bool _todo(FolderFile f) => !_cache.containsKey(_key(f)) && !_failed.contains(_key(f));
+  /// Not worked out yet.
+  bool _missing(FolderFile f) => !_cache.containsKey(_key(f)) && !_failed.contains(_key(f));
+
+  /// Not worked out yet, or by an older version (its figures stay on screen meanwhile).
+  bool _todo(FolderFile f) =>
+      _missing(f) || ((_cache[_key(f)]?.v ?? AnItem.version) < AnItem.version && !_failed.contains(_key(f)));
 
   /// Works out the chosen workouts that have no figures yet, one by one; then,
   /// quietly, the rest of the folder, so that the kind filter knows every file
@@ -308,8 +379,8 @@ class _AnalysisViewState extends State<AnalysisView> {
         .compareTo(b.$2.start ?? FolderStore.whenOf(b.$1).millisecondsSinceEpoch));
     final present = {for (final f in _files) _catOf(f)};
     final cats = ['all', ..._cats.where(present.contains)];
-    final waiting = shown.where((f) => _sel.contains(f.uri) && _todo(f)).length;
-    final unknown = _files.where(_todo).length;
+    final waiting = shown.where((f) => _sel.contains(f.uri) && _missing(f)).length;
+    final unknown = _files.where(_missing).length;
     final allOn = shown.isNotEmpty && shown.every((f) => _sel.contains(f.uri));
     final ts = TextStyle(fontSize: 12.5, color: pal.text);
     // common stretches: workouts of one kind with a track (all kinds: runs, else the first with GPS)
@@ -373,14 +444,14 @@ class _AnalysisViewState extends State<AnalysisView> {
         _title(tr('Дрейф пульса, %', 'Heart-rate drift, %'),
             tr('Насколько упала скорость на удар сердца во второй половине. До 5 % — хорошо.',
                 'How much speed per heart beat fell in the second half. Up to 5 % is good.')),
-        SliverToBoxAdapter(child: _chart(_DriftPainter(items, pal))),
+        SliverToBoxAdapter(child: _chart(items, (v, sel) => _DriftPainter(items, pal, v, sel))),
         _title(tr('Время в зонах пульса', 'Time in heart-rate zones'),
             tr('Доля рабочего времени в каждой зоне.', 'Share of the working time in each zone.')),
-        SliverToBoxAdapter(child: _chart(_ZonesPainter(items, pal))),
+        SliverToBoxAdapter(child: _chart(items, (v, sel) => _ZonesPainter(items, pal, v, sel))),
         _title(tr('Темп на пульсе, м/уд', 'Pace on the pulse, m/beat'),
             tr('Метров за один удар сердца на бегу. Выше — экономичнее.',
                 'Metres per heart beat while running. Higher is more economical.')),
-        SliverToBoxAdapter(child: _chart(_EffPainter(items, pal))),
+        SliverToBoxAdapter(child: _chart(items, (v, sel) => _EffPainter(items, pal, v, sel))),
       ],
       if (segFiles.isNotEmpty)
         SliverToBoxAdapter(child: SegmentsBlock(files: segFiles, label: _catName(segCat), pal: pal)),
@@ -470,10 +541,169 @@ class _AnalysisViewState extends State<AnalysisView> {
         ),
       );
 
-  Widget _chart(CustomPainter painter) => Padding(
+  Widget _chart(List<(FolderFile, AnItem)> items, _AnPainter Function(ZoomView, int?) painter) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: SizedBox(height: 130, child: CustomPaint(painter: painter, size: Size.infinite)),
+        child: _AnChart(items: items, pal: pal, painter: painter),
       );
+}
+
+/// One chart with a window of its own; a tap opens the card of the nearest workout.
+class _AnChart extends StatefulWidget {
+  final List<(FolderFile, AnItem)> items;
+  final Palette pal;
+  final _AnPainter Function(ZoomView, int?) painter;
+  const _AnChart({required this.items, required this.pal, required this.painter});
+
+  @override
+  State<_AnChart> createState() => _AnChartState();
+}
+
+class _AnChartState extends State<_AnChart> {
+  static const _h = 130.0;
+  final _link = LayerLink();
+  final _card = OverlayPortalController();
+  String? _sel; // uri
+  bool _right = false; // the card at the right edge (the tapped workout is on the left)
+  double _dy = 10;
+
+  int? get _k {
+    final k = widget.items.indexWhere((e) => e.$1.uri == _sel);
+    return k < 0 ? null : k;
+  }
+
+  void _close() {
+    if (_sel == null) return;
+    _card.hide();
+    setState(() => _sel = null);
+  }
+
+  void _tap(Offset at, Size size, ZoomView v) {
+    final k = widget.painter(v, null).nearest(size, at.dx);
+    final uri = widget.items[k].$1.uri;
+    if (uri == _sel) return _close();
+    // near the bottom of the screen the card goes up, to be seen whole
+    final box = context.findRenderObject() as RenderBox;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final mq = MediaQuery.of(context);
+    final cardH = 8 * mq.textScaler.scale(12.5) * 1.5 + 40;
+    setState(() {
+      _sel = uri;
+      _right = at.dx < size.width / 2;
+      _dy = math.min(10.0, mq.size.height - mq.padding.bottom - 8 - cardH - top);
+    });
+    _card.show();
+  }
+
+  @override
+  Widget build(BuildContext context) => TapRegion(
+        groupId: this,
+        onTapOutside: (_) => _close(),
+        child: CompositedTransformTarget(
+          link: _link,
+          child: OverlayPortal(
+            controller: _card,
+            overlayChildBuilder: (_) {
+              final k = _k;
+              if (k == null) return const SizedBox.shrink();
+              return Align(
+                alignment: Alignment.topLeft,
+                child: CompositedTransformFollower(
+                  link: _link,
+                  targetAnchor: _right ? Alignment.topRight : Alignment.topLeft,
+                  followerAnchor: _right ? Alignment.topRight : Alignment.topLeft,
+                  offset: Offset(_right ? -4 : _AnPainter.left, _dy),
+                  child: TapRegion(
+                    groupId: this,
+                    child: GestureDetector(onTap: _close, child: _WorkoutCard(widget.items[k], widget.pal)),
+                  ),
+                ),
+              );
+            },
+            child: ZoomPan(
+              height: _h,
+              plotLeft: _AnPainter.left,
+              plotRight: _AnPainter.right,
+              maxZoom: math.max(4.0, widget.items.length / 4),
+              onTap: _tap,
+              onMove: _close,
+              builder: (_, v) => CustomPaint(painter: widget.painter(v, _k), size: Size.infinite),
+            ),
+          ),
+        ),
+      );
+}
+
+/// What a tapped workout was: date, distance, time, pulse, pace, VO₂max, kind, effect.
+class _WorkoutCard extends StatelessWidget {
+  final (FolderFile, AnItem) item;
+  final Palette pal;
+  const _WorkoutCard(this.item, this.pal);
+
+  @override
+  Widget build(BuildContext context) {
+    final it = item.$2;
+    final ride = it.sport == 2;
+    final ms = it.start;
+    final d = ms == null ? FolderStore.whenOf(item.$1) : DateTime.fromMillisecondsSinceEpoch(ms);
+    String two(int v) => v.toString().padLeft(2, '0');
+    String n1(double v) => Lang.num(v.toStringAsFixed(1));
+    String pace(double p) {
+      if (ride) return '${n1(60 / p)} ${tr('км/ч', 'km/h')}';
+      final s = (p * 60).round();
+      return '${s ~/ 60}:${two(s % 60)}';
+    }
+
+    final effect = [
+      if (it.te != null) '${n1(it.te!)} ${tr('аэроб', 'aerobic')}',
+      if (it.ate != null) '${n1(it.ate!)} ${tr('анаэроб', 'anaerobic')}',
+    ].join(' · ');
+    final rows = <(String, String)>[
+      (tr('Дата', 'Date'), '${two(d.day)}.${two(d.month)}.${two(d.year % 100)}'),
+      (tr('Дистанция', 'Distance'), '${Lang.num(it.km.toStringAsFixed(2))} ${tr('км', 'km')}'),
+      (tr('Время', 'Time'), it.sec == null ? '—' : fmtHms(it.sec!)),
+      (tr('Пульс', 'HR'), it.hr == null ? '—' : '${it.hr!.round()}'),
+      (ride ? tr('Скорость', 'Speed') : tr('Темп', 'Pace'), it.pace == null ? '—' : pace(it.pace!)),
+      ('VO₂max', it.vo2 == null ? '—' : n1(it.vo2!)),
+      (tr('Нагрузка', 'Type'), it.kind == null ? '—' : WorkoutNaming.kindName(it.kind)),
+      (tr('Эффект', 'Effect'), effect.isEmpty ? '—' : effect),
+    ];
+    return Material(
+      color: pal.dark ? const Color(0xFF303030) : Colors.white,
+      elevation: 6,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8), side: BorderSide(color: pal.muted.withOpacity(0.6), width: 0.8)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(9, 7, 12, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Table(
+            defaultColumnWidth: const IntrinsicColumnWidth(),
+            children: [
+              for (final r in rows)
+                TableRow(children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1.5, bottom: 1.5, right: 12),
+                    child: Text(r.$1, maxLines: 1, softWrap: false, style: TextStyle(fontSize: 12.5, color: pal.muted)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 1.5),
+                    child: Text(r.$2,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: pal.text)),
+                  ),
+                ]),
+            ],
+          ),
+          if (it.part)
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(tr('Пульс и темп — по рабочим кругам', 'HR and pace: working laps only'),
+                  style: TextStyle(fontSize: 11, color: pal.muted)),
+            ),
+        ]),
+      ),
+    );
+  }
 }
 
 Color _driftColor(double v, Palette pal) => v <= 5
@@ -486,14 +716,37 @@ Color _driftColor(double v, Palette pal) => v <= 5
 abstract class _AnPainter extends CustomPainter {
   final List<(FolderFile, AnItem)> items;
   final Palette pal;
-  _AnPainter(this.items, this.pal);
+  final ZoomView view;
+  final int? sel; // the workout whose card is open
+  _AnPainter(this.items, this.pal, this.view, this.sel);
 
-  static const left = 34.0, bottom = 16.0, top = 6.0;
+  static const left = 34.0, right = 4.0, bottom = 16.0, top = 6.0;
 
-  Rect plotOf(Size size) => Rect.fromLTRB(left, top, size.width - 4, size.height - bottom);
+  Rect plotOf(Size size) => Rect.fromLTRB(left, top, size.width - right, size.height - bottom);
 
-  double xOf(Rect r, int k) => r.left + r.width * (k + 0.5) / items.length;
-  double barW(Rect r) => math.min(26, r.width / items.length * 0.7);
+  double xOf(Rect r, int k) => view.x(r, (k + 0.5) / items.length);
+  double barW(Rect r) => math.min(26, r.width * view.zoom / items.length * 0.7);
+
+  /// The workout nearest to a tapped place.
+  int nearest(Size size, double dx) =>
+      (view.share(plotOf(size), dx) * items.length).floor().clamp(0, items.length - 1).toInt();
+
+  /// Everything that moves with the window: kept inside the plot.
+  void inPlot(Canvas c, Rect r, VoidCallback draw) {
+    c.save();
+    c.clipRect(Rect.fromLTRB(r.left, r.top - 5, r.right + right, r.bottom + 1));
+    if (sel != null) {
+      final x = xOf(r, sel!);
+      c.drawLine(
+          Offset(x, r.top),
+          Offset(x, r.bottom),
+          Paint()
+            ..color = pal.text.withOpacity(0.8)
+            ..strokeWidth = 1);
+    }
+    draw();
+    c.restore();
+  }
 
   void text(Canvas c, String s, Offset at, {Color? color, double size = 10, bool right = false, bool centre = false}) {
     final tp = TextPainter(
@@ -506,12 +759,14 @@ abstract class _AnPainter extends CustomPainter {
 
   /// Dates under the bars, as many as fit.
   void dates(Canvas c, Rect r) {
-    final step = math.max(1, (items.length * 34 / r.width).ceil());
+    final step = math.max(1, (items.length * 34 / (r.width * view.zoom)).ceil());
     for (var k = 0; k < items.length; k += step) {
+      final x = xOf(r, k);
+      if (view.zoom > 1 && (x < r.left + 8 || x > r.right - 12)) continue;
       final ms = items[k].$2.start;
       final d = ms == null ? FolderStore.whenOf(items[k].$1) : DateTime.fromMillisecondsSinceEpoch(ms);
       String two(int v) => v.toString().padLeft(2, '0');
-      text(c, '${two(d.day)}.${two(d.month)}', Offset(xOf(r, k), r.bottom + 8), centre: true);
+      text(c, '${two(d.day)}.${two(d.month)}', Offset(x, r.bottom + 8), centre: true);
     }
   }
 
@@ -529,11 +784,12 @@ abstract class _AnPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _AnPainter old) => old.items != items || old.pal != pal;
+  bool shouldRepaint(covariant _AnPainter old) =>
+      old.items != items || old.pal != pal || old.view != view || old.sel != sel;
 }
 
 class _DriftPainter extends _AnPainter {
-  _DriftPainter(super.items, super.pal);
+  _DriftPainter(super.items, super.pal, super.view, super.sel);
 
   @override
   void paint(Canvas c, Size size) {
@@ -550,19 +806,21 @@ class _DriftPainter extends _AnPainter {
       text(c, '${v.round()}', Offset(r.left - 4, y(v)), right: true);
     }
     final w = barW(r);
-    for (var k = 0; k < items.length; k++) {
-      final v = vals[k];
-      if (v == null) continue;
-      final x = xOf(r, k);
-      c.drawRect(Rect.fromLTRB(x - w / 2, math.min(y(v), y(0)), x + w / 2, math.max(y(v), y(0))),
-          Paint()..color = _driftColor(v, pal));
-    }
+    inPlot(c, r, () {
+      for (var k = 0; k < items.length; k++) {
+        final v = vals[k];
+        if (v == null) continue;
+        final x = xOf(r, k);
+        c.drawRect(Rect.fromLTRB(x - w / 2, math.min(y(v), y(0)), x + w / 2, math.max(y(v), y(0))),
+            Paint()..color = _driftColor(v, pal));
+      }
+    });
     dates(c, r);
   }
 }
 
 class _ZonesPainter extends _AnPainter {
-  _ZonesPainter(super.items, super.pal);
+  _ZonesPainter(super.items, super.pal, super.view, super.sel);
 
   // full colours (no pastel haze), the same by day and at night
   static const _solidZones = [
@@ -582,24 +840,27 @@ class _ZonesPainter extends _AnPainter {
       text(c, '$v%', Offset(r.left - 4, y), right: true);
     }
     final w = barW(r);
-    for (var k = 0; k < items.length; k++) {
-      final z = items[k].$2.zonePct;
-      if (z.isEmpty) continue;
-      final x = xOf(r, k);
-      var y = r.bottom;
-      for (var i = 0; i < z.length; i++) {
-        final h = z[i] * r.height;
-        if (h <= 0) continue;
-        c.drawRect(Rect.fromLTRB(x - w / 2, y - h, x + w / 2, y), Paint()..color = zoneColorOf(_solidZones, i, z.length));
-        y -= h;
+    inPlot(c, r, () {
+      for (var k = 0; k < items.length; k++) {
+        final z = items[k].$2.zonePct;
+        if (z.isEmpty) continue;
+        final x = xOf(r, k);
+        var y = r.bottom;
+        for (var i = 0; i < z.length; i++) {
+          final h = z[i] * r.height;
+          if (h <= 0) continue;
+          c.drawRect(
+              Rect.fromLTRB(x - w / 2, y - h, x + w / 2, y), Paint()..color = zoneColorOf(_solidZones, i, z.length));
+          y -= h;
+        }
       }
-    }
+    });
     dates(c, r);
   }
 }
 
 class _EffPainter extends _AnPainter {
-  _EffPainter(super.items, super.pal);
+  _EffPainter(super.items, super.pal, super.view, super.sel);
 
   @override
   void paint(Canvas c, Size size) {
@@ -624,21 +885,23 @@ class _EffPainter extends _AnPainter {
       }
     }
     final col = pal.dark ? const Color(0xFFFFA726) : const Color(0xFFE0A800);
-    if (pts.length >= 2) {
-      final path = Path()..moveTo(pts.first.dx, pts.first.dy);
-      for (final q in pts.skip(1)) {
-        path.lineTo(q.dx, q.dy);
+    inPlot(c, r, () {
+      if (pts.length >= 2) {
+        final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+        for (final q in pts.skip(1)) {
+          path.lineTo(q.dx, q.dy);
+        }
+        c.drawPath(
+            path,
+            Paint()
+              ..color = col
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2);
       }
-      c.drawPath(
-          path,
-          Paint()
-            ..color = col
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 2);
-    }
-    for (final q in pts) {
-      c.drawCircle(q, 3.5, Paint()..color = col);
-    }
+      for (final q in pts) {
+        c.drawCircle(q, 3.5, Paint()..color = col);
+      }
+    });
     dates(c, r);
   }
 }
