@@ -80,6 +80,8 @@ class WorkoutChart extends StatefulWidget {
   final ProcessedSeries series;
   final HrZones zones;
   final bool showCadence;
+  /// The sliding selection around a time (with [selectionSlide]).
+  final ViewRange Function(double mid)? slideAt;
   final double? cursorT;
   final TimeCallback? onTapTime;
   final TimeCallback? onDoubleTapTime;
@@ -122,6 +124,7 @@ class WorkoutChart extends StatefulWidget {
     required this.series,
     required this.zones,
     this.showCadence = true,
+    this.slideAt,
     this.cursorT,
     this.onTapTime,
     this.onDoubleTapTime,
@@ -244,6 +247,26 @@ class WorkoutChartState extends State<WorkoutChart>
     final total = s.dMax - s.dMin;
     if (_span >= total) return s.dMin - (_span - total) / 2;
     return _tLeft.clamp(s.dMin, s.dMax - _span).toDouble();
+  }
+
+  /// Time in the middle of the window; at (or past) the very start / end the runner stands at the
+  /// start / finish, even when the distance does not change there (warm-up, cool-down).
+  static double midTime(ProcessedSeries s, double midD) => midD <= s.dMin + 0.5
+      ? s.tMin
+      : midD >= s.dMax - 0.5
+          ? s.tMax
+          : s.fromD(midD).clamp(s.tMin, s.tMax).toDouble();
+
+  /// The pinned cursor and the selection that slides with it are placed here, in the very frame
+  /// the chart moves: the screen around hears of the move only after it, and by its figures the
+  /// cursor trailed a frame behind and shook.
+  double? get _cursor =>
+      widget.overscroll && widget.cursorT != null ? midTime(s, _tLeft + _span / 2) : widget.cursorT;
+
+  ViewRange? get _selection {
+    final sel = widget.selection, c = _cursor;
+    final moving = widget.overscroll && widget.selectionSlide && _drag == 0 && c != null && c != widget.cursorT;
+    return sel != null && moving ? widget.slideAt?.call(c) ?? sel : sel;
   }
 
   @override
@@ -611,7 +634,7 @@ class WorkoutChartState extends State<WorkoutChart>
             series: s,
             t0: s.fromD(_vl),
             t1: s.fromD(_vl + _span),
-            cursorT: widget.cursorT,
+            cursorT: _cursor,
             onSeek: centerOn,
             pal: widget.palette,
             left: _lw,
@@ -662,9 +685,9 @@ class WorkoutChartState extends State<WorkoutChart>
                   showCadence: widget.showCadence,
                   d0: _vl,
                   pps: _pps,
-                  cursorT: widget.cursorT,
+                  cursorT: _cursor,
                   pal: widget.palette,
-                  selection: widget.selection,
+                  selection: _selection,
                   marks: widget.marks,
                   excluded: widget.excluded,
                   slide: widget.selectionSlide,
@@ -737,7 +760,7 @@ class WorkoutChartState extends State<WorkoutChart>
   /// Left x of the pin / slide buttons: over the middle of the selection,
   /// kept inside the plot; null when nothing is selected or it is off-screen.
   double? _selButtons() {
-    final sel = widget.selection;
+    final sel = _selection;
     if (sel == null || widget.onSetSlide == null) return null;
     final xa = _xOf(sel.t0), xb = _xOf(sel.t1);
     if (xb < _lw || xa > _lw + _plotW) return null;
@@ -752,7 +775,7 @@ class WorkoutChartState extends State<WorkoutChart>
   /// several are picked); null when nothing is selected or it is off-screen.
   double? _closeX() {
     if (widget.onCloseSelection == null) return null;
-    final ViewRange? r = widget.marks.isNotEmpty ? widget.marks.last : widget.selection;
+    final ViewRange? r = widget.marks.isNotEmpty ? widget.marks.last : _selection;
     if (r == null) return null;
     final xa = _xOf(widget.marks.isNotEmpty ? widget.marks.first.t0 : r.t0), xb = _xOf(r.t1);
     if (xb < _lw || xa > _lw + _plotW) return null;
@@ -1060,7 +1083,16 @@ class _ChartPainter extends CustomPainter {
   double get cadLo => speedMode ? 30.0 : 110.0; // a ride: pedal revolutions
   double get cadHi => speedMode ? 130.0 : 195.0;
 
-  double xT(double t) => plot.left + (series.toD(t) - d0) * pps;
+  /// Left edge of the window on whole pixels of the screen: texts, tags and thin lines move all
+  /// together and stay sharp, instead of trembling each in its own share of a pixel.
+  late final double _d0 = () {
+    final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
+    return (d0 * pps * dpr).roundToDouble() / (dpr * pps);
+  }();
+  double xT(double t) => plot.left + (series.toD(t) - _d0) * pps;
+
+  /// What stands still while the chart moves under it: the pinned cursor, the sliding selection.
+  double _xStill(double t) => plot.left + (series.toD(t) - d0) * pps;
   double yHr(double v) => plot.bottom - (v - hrLo) / (hrHi - hrLo) * plot.height;
   double yPace(double p) => speedMode
       ? plot.bottom - ((p > 0 ? 60 / p : 0) / speedTop).clamp(0.0, 1.0) * plot.height
@@ -1094,9 +1126,9 @@ class _ChartPainter extends CustomPainter {
     if (showEff) _effLine(canvas);
     if (showPower) _powerLine(canvas);
     if (showCadence) _cadence(canvas);
-    _line(canvas, series.paceMin, yPace, paceColor, 2.0,
+    _line(canvas, 'pace', series.paceMin, yPace, (speedMode, speedTop, paceLo, paceHi), paceColor, 2.0,
         gapColor: paceColor, keep: series.paceExtSet);
-    _line(canvas, series.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), hrColor, 2.2,
+    _line(canvas, 'hr', series.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), (hrLo, hrHi), hrColor, 2.2,
         keep: series.hrExtSet,
         gapColor: pal.hrGap);
     _selection(canvas);
@@ -1189,8 +1221,10 @@ class _ChartPainter extends CustomPainter {
     final color = pal.dark ? const Color(0xFFFFA726) : col;
     _line(
         c,
+        'eff',
         v,
         (x) => plot.bottom - ((x - lo) / (hi - lo)).clamp(-0.05, 1.05) * plot.height * 0.9 - plot.height * 0.05,
+        (lo, hi),
         color,
         1.6,
         gapColor: color.withOpacity(0.5));
@@ -1205,8 +1239,10 @@ class _ChartPainter extends CustomPainter {
     final color = pal.dark ? const Color(0xFF66BB6A) : const Color(0xFF2E7D32);
     _line(
         c,
+        'power',
         v,
         (x) => plot.bottom - ((x - lo) / (hi - lo)).clamp(-0.05, 1.05) * plot.height * 0.9 - plot.height * 0.05,
+        (lo, hi),
         color,
         1.6,
         gapColor: color.withOpacity(0.5));
@@ -1240,7 +1276,8 @@ class _ChartPainter extends CustomPainter {
     }
     final sel = selection;
     if (sel == null || sel.t1 < t0 || sel.t0 > t1) return;
-    final r = Rect.fromLTRB(xT(sel.t0), plot.top, xT(sel.t1), plot.bottom);
+    final at = slide ? _xStill : xT;
+    final r = Rect.fromLTRB(at(sel.t0), plot.top, at(sel.t1), plot.bottom);
     final veil = Paint()..color = pal.bg.withOpacity(0.62);
     if (r.left > plot.left) c.drawRect(Rect.fromLTRB(plot.left, plot.top, math.min(r.left, plot.right), plot.bottom), veil);
     if (r.right < plot.right) c.drawRect(Rect.fromLTRB(math.max(r.right, plot.left), plot.top, plot.right, plot.bottom), veil);
@@ -1275,7 +1312,8 @@ class _ChartPainter extends CustomPainter {
   void _selHandles(Canvas c) {
     final sel = selection;
     if (sel == null || sel.t1 < t0 || sel.t0 > t1) return;
-    final xa = xT(sel.t0), xb = xT(sel.t1);
+    final at = slide ? _xStill : xT;
+    final xa = at(sel.t0), xb = at(sel.t1);
     // outlined, see-through grips low in the chart
     final y = plot.bottom - _gripDy;
     // as see-through as the pin / slide switch
@@ -1312,13 +1350,6 @@ class _ChartPainter extends CustomPainter {
     // the speed scale starts from standing still: no pace is cut off
     paceLo = speedMode ? 0 : pace.$1;
     paceHi = speedMode ? double.infinity : pace.$2;
-  }
-
-  // Indices of the visible slice (+1 margin each side).
-  (int, int) _vis() {
-    final a = math.max(0, series.lowerBound(t0) - 1);
-    final b = math.min(series.length - 1, series.lowerBound(t1) + 1);
-    return (a, b);
   }
 
   void _zonesBg(Canvas c) {
@@ -1407,7 +1438,7 @@ class _ChartPainter extends CustomPainter {
   static _EleShape? _ele;
 
   void _elevation(Canvas c) {
-    final x0 = d0 * pps, w = plot.width; // place on the endless strip of the whole workout, px
+    final x0 = _d0 * pps, w = plot.width; // place on the endless strip of the whole workout, px
     final total = series.toD(series.t.last) * pps;
     var e = _ele;
     if (e == null || !e.fits(this, math.max(0.0, x0), math.min(total, x0 + w))) {
@@ -1456,17 +1487,58 @@ class _ChartPainter extends CustomPainter {
     }
   }
 
+  static final Map<String, _LineShape> _lines = {};
+
   /// Solid polyline over the data; holes (NaN or time gaps > 15 s) are
-  /// bridged with a dashed segment in [gapColor].
-  void _line(Canvas c, List<double> v, double Function(double) y, Color color, double w,
+  /// bridged with a dashed segment in [gapColor]. Laid out once for a wide stretch and then only
+  /// moved, as the ground under it. [scale]: what the heights depend on, besides the plot.
+  void _line(Canvas c, String name, List<double> v, double Function(double) y, Object scale, Color color, double w,
       {required Color gapColor, bool dashedAll = false, Set<int>? keep}) {
-    final (a, b) = _vis();
+    final x0 = _d0 * pps, total = series.toD(series.t.last) * pps;
+    final from = math.max(0.0, x0), to = math.min(total, x0 + plot.width);
+    final key = [v, series.byDistance, plot.top, plot.bottom, scale, curve];
+    var l = _lines[name];
+    if (l == null || !l.fits(key, pps, from, to)) {
+      final more = _samePps(pps, _lastPps) ? plot.width : 2.0;
+      final f = math.max(0.0, x0 - more), t = math.min(total, x0 + plot.width + more);
+      final (solid, gaps) = _lineShape(v, y, f, t, dashedAll: dashedAll, keep: keep);
+      l = _lines[name] = _LineShape(key, pps, f, t, solid, gaps);
+    }
+    c.save();
+    c.translate(plot.left + l.from - x0, 0);
+    final sp = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w
+      ..strokeJoin = StrokeJoin.round
+      ..isAntiAlias = true;
+    c.drawPath(l.solid, sp);
+    final g = l.gaps;
+    if (g != null) {
+      c.drawPath(
+          g,
+          Paint()
+            ..color = gapColor
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = w
+            ..isAntiAlias = true);
+    }
+    c.restore();
+  }
+
+  /// The line itself and the dashes over its holes, for [from]..[to] px of the strip, in px from
+  /// [from].
+  (Path, Path?) _lineShape(List<double> v, double Function(double) y, double from, double to,
+      {required bool dashedAll, Set<int>? keep}) {
+    final a = math.max(0, series.lowerBound(series.fromD(from / pps)) - 1);
+    final b = math.min(series.length - 1, series.lowerBound(series.fromD(to / pps)) + 1);
+    double xOf(double t) => series.toD(t) * pps - from;
     // thinning step on a fixed index grid (power of two): points stay put
     // while panning, so the line does not "breathe"
     var step = 1;
     if (!dashedAll && curve > 0 && series.length > 1) {
-      final pps = (xT(series.t.last) - xT(series.t.first)).abs() / (series.length - 1);
-      final need = pps > 0 ? _thinPx[curve.clamp(0, 4)] / pps : 1.0;
+      final each = (xOf(series.t.last) - xOf(series.t.first)).abs() / (series.length - 1);
+      final need = each > 0 ? _thinPx[curve.clamp(0, 4)] / each : 1.0;
       while (step < need) {
         step *= 2;
       }
@@ -1492,7 +1564,7 @@ class _ChartPainter extends CustomPainter {
       final val = v[i];
       if (val.isNaN) continue;
       final t = series.t[i];
-      final p = Offset(xT(t), y(val));
+      final p = Offset(xOf(t), y(val));
       if (last != null) {
         final hole = (i > 0 && v[i - 1].isNaN) || (t - lastT! > 15);
         if (hole) {
@@ -1515,12 +1587,6 @@ class _ChartPainter extends CustomPainter {
       runIdx.add(idx);
     }
 
-    final sp = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = w
-      ..strokeJoin = StrokeJoin.round
-      ..isAntiAlias = true;
     final solid = Path();
     for (var k = 0; k < runs.length; k++) {
       final r = runs[k];
@@ -1532,19 +1598,12 @@ class _ChartPainter extends CustomPainter {
         _curveInto(solid, _thin(r, runIdx[k], keep ?? const {}, step));
       }
     }
-    c.drawPath(solid, sp);
-    if (gaps.isNotEmpty) {
-      final gp = Paint()
-        ..color = gapColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = w
-        ..isAntiAlias = true;
-      final gpath = Path();
-      for (final g in gaps) {
-        _dashInto(gpath, g, 5, 4);
-      }
-      c.drawPath(gpath, gp);
+    if (gaps.isEmpty) return (solid, null);
+    final gpath = Path();
+    for (final g in gaps) {
+      _dashInto(gpath, g, 5, 4);
     }
+    return (solid, gpath);
   }
 
   /// Minimum spacing (px) of points kept for the curve per smoothness level.
@@ -1587,7 +1646,7 @@ class _ChartPainter extends CustomPainter {
   }
 
   void _cadence(Canvas c) {
-    _line(c, series.cad, yCad, cadColor.withOpacity(0.85), 1.6,
+    _line(c, 'cad', series.cad, yCad, (cadLo, cadHi), cadColor.withOpacity(0.85), 1.6,
         gapColor: cadColor.withOpacity(0.45), dashedAll: true);
   }
 
@@ -1638,7 +1697,7 @@ class _ChartPainter extends CustomPainter {
   /// the whole workout at once: they used to depend on the edge of the window and flashed while
   /// the chart moved.
   void _valueLabels(Canvas c) {
-    final x0 = d0 * pps, w = plot.width;
+    final x0 = _d0 * pps, w = plot.width;
     var l = _labels;
     if (l == null || !l.fits(this, x0, x0 + w)) {
       final all = _samePps(pps, _lastPps);
@@ -1682,7 +1741,7 @@ class _ChartPainter extends CustomPainter {
   void _cursor(Canvas c) {
     final ct = cursorT;
     if (ct == null || ct < t0 || ct > t1) return;
-    final x = xT(ct);
+    final x = _xStill(ct);
     c.drawLine(Offset(x, plot.top), Offset(x, plot.bottom),
         Paint()..color = pal.cursor..strokeWidth = 1.4);
     final i = series.indexNearTime(ct);
@@ -1924,7 +1983,25 @@ class _ChartPainter extends CustomPainter {
       old.curve != curve;
 }
 
-/// The ground under a stretch of the workout: pale fill, slope colours, line. In px from [from],
+/// A line of the chart for a stretch of the workout, in px from [from] on the strip of the whole
+/// workout at one zoom.
+class _LineShape {
+  final List<Object> key;
+  final double pps, from, to;
+  final Path solid;
+  final Path? gaps;
+  const _LineShape(this.key, this.pps, this.from, this.to, this.solid, this.gaps);
+
+  bool fits(List<Object> k, double p, double a, double b) {
+    if (a < from - 1 || b > to + 1 || !_ChartPainter._samePps(p, pps) || !identical(k[0], key[0])) return false;
+    for (var i = 1; i < k.length; i++) {
+      if (k[i] != key[i]) return false;
+    }
+    return true;
+  }
+}
+
+/// The ground under a stretch of the workout: slope colours and the line. In px from [from],
 /// on the strip of the whole workout at one zoom.
 class _EleShape {
   final double from, to;
@@ -1932,7 +2009,7 @@ class _EleShape {
   final ProcessedSeries series;
   final bool byDistance;
   final Palette pal;
-  final Path _fill = Path(), _edge = Path();
+  final Path _edge = Path();
   ui.Vertices? _band;
 
   /// Depth of the coloured band under the elevation line, and how it dissolves downwards.
@@ -1952,15 +2029,10 @@ class _EleShape {
     if (b <= a || s.ele[a].isNaN) return;
     double x(int i) => s.toD(s.t[i]) * pps - from;
     final xa = x(a), xb = x(b);
-    _fill.moveTo(xa, bottom);
     for (var i = a; i <= b; i++) {
       final px = x(i), y = p._eleY(s.ele[i]);
-      _fill.lineTo(px, y);
       i == a ? _edge.moveTo(px, y) : _edge.lineTo(px, y);
     }
-    _fill
-      ..lineTo(xb, bottom)
-      ..close();
 
     // Under the line: red uphill, green downhill, the steeper the stronger (the same in every
     // workout, see [slopeShare]), dense at the line and gone [_bandH] px below. A column about
@@ -2004,7 +2076,6 @@ class _EleShape {
       b <= to + 1;
 
   void draw(Canvas c) {
-    c.drawPath(_fill, Paint()..color = pal.ele.withOpacity(0.18));
     final v = _band;
     if (v != null) c.drawVertices(v, BlendMode.dst, Paint());
     c.drawPath(

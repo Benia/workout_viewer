@@ -1218,38 +1218,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         Positioned(
           right: 4,
           top: 4,
-          child: Column(
-            children: [
-              _btn(Icons.close, widget.onClose, const Color(0xFFE53935)),
-              _btn(sat ? Icons.map : Icons.satellite_alt, widget.onToggleSatellite,
-                  const Color(0xFF43A047)),
-              _btn(_wholeShown ? Icons.zoom_in_map : Icons.zoom_out_map, () {
-                if (_wholeShown) {
-                  _fitSegment();
-                } else {
-                  _fitAll();
-                }
-                setState(() => _wholeShown = !_wholeShown);
-              }, const Color(0xFF00897B)),
-              if (widget.onColorMode != null)
-                _btn(_modeIcon, () => widget.onColorMode!(_nextMode), switch (widget.colorMode) {
-                  'hr' => const Color(0xFFE53935),
-                  'pace' => const Color(0xFF1E88E5),
-                  _ => const Color(0xFF8D6E63),
-                }),
-              // scale of the map and of the chart follow each other (under the colour button)
-              if (widget.onSyncZoom != null)
-                Tooltip(
-                  message: widget.syncZoom
-                      ? tr('Масштаб карты и графика связан', 'Map and chart scale linked')
-                      : tr('Масштаб карты и графика не связан', 'Map and chart scale not linked'),
-                  triggerMode: TooltipTriggerMode.longPress,
-                  child: _btn(widget.syncZoom ? Icons.link : Icons.link_off,
-                      () => widget.onSyncZoom!(!widget.syncZoom),
-                      widget.syncZoom ? const Color(0xFF8E24AA) : const Color(0xFF9E9E9E)),
-                ),
-            ],
-          ),
+          child: _buttons(sat),
         ),
         Positioned(left: 6, bottom: 16, child: _wind()),
         if (_confetti.isAnimating)
@@ -1602,6 +1571,53 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   Color get _rim => widget.dark ? const Color(0xFF3E4247) : const Color(0xFFD5D8DC);
   Color get _ink => widget.dark ? const Color(0xFF90CAF9) : const Color(0xFF1565C0);
   Color get _hrInk => widget.dark ? const Color(0xFFFF6B6B) : const Color(0xFFC62828);
+
+  Object? _buttonsKey;
+  Widget? _buttonsCache;
+
+  /// The round buttons on the right: the same widget while nothing about them changes, so they
+  /// are not built anew in every frame the runner moves.
+  Widget _buttons(bool sat) {
+    final key = (
+      sat, _wholeShown, widget.colorMode, widget.syncZoom, widget.dark, Lang.code.value, //
+      widget.onClose == null, widget.onToggleSatellite == null, widget.onColorMode == null, widget.onSyncZoom == null,
+    );
+    if (key == _buttonsKey) return _buttonsCache!;
+    _buttonsKey = key;
+    return _buttonsCache = Column(
+      children: [
+        _btn(Icons.close, widget.onClose == null ? null : () => widget.onClose?.call(), const Color(0xFFE53935)),
+        _btn(sat ? Icons.map : Icons.satellite_alt,
+            widget.onToggleSatellite == null ? null : () => widget.onToggleSatellite?.call(),
+            const Color(0xFF43A047)),
+        _btn(_wholeShown ? Icons.zoom_in_map : Icons.zoom_out_map, () {
+          if (_wholeShown) {
+            _fitSegment();
+          } else {
+            _fitAll();
+          }
+          setState(() => _wholeShown = !_wholeShown);
+        }, const Color(0xFF00897B)),
+        if (widget.onColorMode != null)
+          _btn(_modeIcon, () => widget.onColorMode!(_nextMode), switch (widget.colorMode) {
+            'hr' => const Color(0xFFE53935),
+            'pace' => const Color(0xFF1E88E5),
+            _ => const Color(0xFF8D6E63),
+          }),
+        // scale of the map and of the chart follow each other (under the colour button)
+        if (widget.onSyncZoom != null)
+          Tooltip(
+            message: widget.syncZoom
+                ? tr('Масштаб карты и графика связан', 'Map and chart scale linked')
+                : tr('Масштаб карты и графика не связан', 'Map and chart scale not linked'),
+            triggerMode: TooltipTriggerMode.longPress,
+            child: _btn(widget.syncZoom ? Icons.link : Icons.link_off,
+                () => widget.onSyncZoom!(!widget.syncZoom),
+                widget.syncZoom ? const Color(0xFF8E24AA) : const Color(0xFF9E9E9E)),
+          ),
+      ],
+    );
+  }
 
   Widget _btn(IconData i, VoidCallback? f, Color c) => Padding(
         padding: const EdgeInsets.only(bottom: 4),

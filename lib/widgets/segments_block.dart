@@ -127,58 +127,83 @@ class _SegmentsBlockState extends State<SegmentsBlock> {
 
   @override
   Widget build(BuildContext context) {
-    final shown = _all ? _segs : _segs.take(12).toList();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 14, 12, 4),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('${tr('Общие участки', 'Common stretches')} · ${widget.label}',
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: pal.title)),
-        Text(
-            tr('Отрезки маршрута от 300 м, которые повторяются в нескольких тренировках. Нажми — сравнение по частям.',
-                'Stretches of 300 m or more that several workouts share. Tap one to compare it part by part.'),
-            style: TextStyle(fontSize: 11.5, color: pal.muted)),
-        const SizedBox(height: 6),
-        if (_busy)
-          Row(children: [
-            const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-            const SizedBox(width: 8),
-            Text('${tr('Ищу общие участки', 'Looking for common stretches')}: $_done/$_total',
-                style: TextStyle(fontSize: 12, color: pal.muted)),
-          ])
-        else if (_segs.isEmpty)
-          Text(tr('Общих участков пока нет: нужны две тренировки или больше на одних дорожках.',
-                  'No common stretches yet: two workouts or more on the same paths are needed.'),
-              style: TextStyle(fontSize: 13, color: pal.muted)),
-        for (final s in shown)
-          InkWell(
-            onTap: () => Navigator.push(
-                context, MaterialPageRoute(builder: (_) => SegmentScreen(seg: s, paths: _paths, pal: pal))),
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 2),
-              decoration: BoxDecoration(
-                  border: Border(bottom: BorderSide(color: pal.muted.withOpacity(0.2), width: 0.5))),
-              child: Row(children: [
-                Icon(Icons.route, size: 18, color: pal.pace),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(_len(s.refLen), style: TextStyle(fontWeight: FontWeight.w700, color: pal.text, fontSize: 14)),
-                    Text(
-                        '${tr('Тренировок', 'Workouts')}: ${s.t.length} · ${tr('последняя', 'latest')} ${_dm(DateTime.fromMillisecondsSinceEpoch(s.lastMs))}',
-                        style: TextStyle(fontSize: 12, color: pal.muted)),
-                  ]),
-                ),
-                Icon(Icons.chevron_right, color: pal.muted),
-              ]),
-            ),
-          ),
-        if (!_all && _segs.length > shown.length)
-          TextButton(
-              onPressed: () => setState(() => _all = true),
-              child: Text('${tr('Показать все', 'Show all')}: ${_segs.length}')),
-      ]),
-    );
+    final shown = _all ? _segs.length : math.min(12, _segs.length);
+    return SliverMainAxisGroup(slivers: [
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 14, 12, 0),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${tr('Общие участки', 'Common stretches')} · ${widget.label}',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: pal.title)),
+            Text(
+                tr('Отрезки маршрута от 300 м, которые повторяются в нескольких тренировках. Нажми — сравнение по частям.',
+                    'Stretches of 300 m or more that several workouts share. Tap one to compare it part by part.'),
+                style: TextStyle(fontSize: 11.5, color: pal.muted)),
+            const SizedBox(height: 6),
+            if (_busy)
+              Row(children: [
+                const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                const SizedBox(width: 8),
+                Text('${tr('Ищу общие участки', 'Looking for common stretches')}: $_done/$_total',
+                    style: TextStyle(fontSize: 12, color: pal.muted)),
+              ])
+            else if (_segs.isEmpty)
+              Text(tr('Общих участков пока нет: нужны две тренировки или больше на одних дорожках.',
+                      'No common stretches yet: two workouts or more on the same paths are needed.'),
+                  style: TextStyle(fontSize: 13, color: pal.muted)),
+          ]),
+        ),
+      ),
+      if (shown > 0)
+        // hundreds of them: only the rows on the screen are built, all of one height
+        SliverPrototypeExtentList.builder(
+          prototypeItem: _row(_segs.first),
+          itemCount: shown,
+          itemBuilder: (_, k) => _row(_segs[k]),
+        ),
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+          child: !_all && _segs.length > shown
+              ? Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                      onPressed: () => setState(() => _all = true),
+                      child: Text('${tr('Показать все', 'Show all')}: ${_segs.length}')),
+                )
+              : null,
+        ),
+      ),
+    ]);
   }
+
+  Widget _row(SegRaw s) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: InkWell(
+          onTap: () => Navigator.push(
+              context, MaterialPageRoute(builder: (_) => SegmentScreen(seg: s, paths: _paths, pal: pal))),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 2),
+            decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: pal.muted.withOpacity(0.2), width: 0.5))),
+            child: Row(children: [
+              Icon(Icons.route, size: 18, color: pal.pace),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(_len(s.refLen), style: TextStyle(fontWeight: FontWeight.w700, color: pal.text, fontSize: 14)),
+                  Text(
+                      '${tr('Тренировок', 'Workouts')}: ${s.t.length} · ${tr('последняя', 'latest')} ${_dm(DateTime.fromMillisecondsSinceEpoch(s.lastMs))}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: pal.muted)),
+                ]),
+              ),
+              Icon(Icons.chevron_right, color: pal.muted),
+            ]),
+          ),
+        ),
+      );
 }
 
 /// One common stretch: the map, the workouts side by side, the parts.

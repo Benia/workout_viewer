@@ -218,6 +218,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     _lagSel.dispose();
     _shakeSub?.cancel();
     _viewport.dispose();
+    _moved.dispose();
     _lapHelp.dispose();
     _reHide?.cancel();
     super.dispose();
@@ -299,7 +300,10 @@ class _ViewerScreenState extends State<ViewerScreen>
       _playT = s.tMax;
       _stopPlay();
     }
-    if (!_lock) setState(() => _cursorT = _playT);
+    if (!_lock) {
+      _cursorT = _playT;
+      _moved.value++;
+    }
     _chartKey.currentState?.centerOn(_playT);
   }
 
@@ -684,20 +688,18 @@ class _ViewerScreenState extends State<ViewerScreen>
     final midD = vr.d0 != null && vr.d1 != null
         ? (vr.d0! + vr.d1!) / 2
         : (s.toD(vr.t0) + s.toD(vr.t1)) / 2;
-    // at (or past) the very start / end the runner stands at the start / finish,
-    // even when the distance does not change there (warm-up, cool-down)
-    final mid = midD <= s.dMin + 0.5
-        ? s.tMin
-        : midD >= s.dMax - 0.5
-            ? s.tMax
-            : s.fromD(midD).clamp(s.tMin, s.tMax).toDouble();
+    final mid = WorkoutChartState.midTime(s, midD);
     if (mid == _cursorT) return;
-    setState(() {
-      _cursorT = mid;
-      _selLap = s.lapAt(mid)?.index;
-      if (_slide && _sel != null) _sel = _slideWindow(s, mid);
-    });
+    _cursorT = mid;
+    _selLap = s.lapAt(mid)?.index;
+    if (_slide && _sel != null) _sel = _slideWindow(s, mid);
+    _moved.value++;
   }
+
+  /// The cursor (and the selection sliding with it) moved, nothing else changed: only the
+  /// figures, the chart and the map are built anew, not the top bar and the buttons. It happens
+  /// in every frame of playback and dragging.
+  final _moved = ValueNotifier(0);
 
   /// Sliding selection: fixed duration around [mid], shortened at the ends.
   ViewRange _slideWindow(ProcessedSeries s, double mid) {
@@ -1688,14 +1690,63 @@ class _ViewerScreenState extends State<ViewerScreen>
                   onFolder: _pickFolder,
                   onSample: _openSample,
                 )
-              : _body(context, s, pal),
+              : ValueListenableBuilder<int>(
+                  valueListenable: _moved,
+                  child: _controls(context, s, pal),
+                  builder: (_, __, controls) => _body(context, s, pal, controls!),
+                ),
     );
     if (!hideBar) return scaffold;
     // status bar hidden: the app takes its place (nothing goes under the camera, see _avoidCutout)
     return MediaQuery.removePadding(context: context, removeTop: true, child: scaffold);
   }
 
-  Widget _body(BuildContext context, ProcessedSeries s, Palette pal) {
+  /// The row of buttons under the chart and the map.
+  Widget _controls(BuildContext context, ProcessedSeries s, Palette pal) {
+    final landscape = MediaQuery.of(context).orientation == Orientation.landscape;
+    return _frame(pal, _Controls(
+      data: _data!,
+      series: s,
+      excluded: _excluded,
+      pal: pal,
+      showCadence: _showCadence,
+      cadenceAvailable: _data?.hasCadence ?? false,
+      onCadence: (v) {
+        if (_gate()) setState(() => _showCadence = v);
+      },
+      viewport: _viewport,
+      onReset: () => _chartKey.currentState?.resetZoom(),
+      onFitAll: () => _chartKey.currentState?.fitAll(),
+      onMap: (_data?.hasGps ?? false)
+          ? () => setState(() {
+                _mapOpen = !_mapOpen;
+                _fitToken++;
+              })
+          : null,
+      onFull: landscape ? () => _setFull(true) : null,
+      showPower: _showPower,
+      hasPower: _data?.hasPower ?? false,
+      onPower: () {
+        if (_gate()) setState(() => _showPower = !_showPower);
+      },
+      showEff: _showEff,
+      onEff: () {
+        if (!_gate()) return;
+        setState(() => _showEff = !_showEff);
+        SettingsStore.saveEff(_showEff);
+      },
+      byDistance: _byDistance,
+      onAxis: _toggleAxis,
+      playing: _playing,
+      speed: _speeds[_speedIdx],
+      onPlay: _togglePlay,
+      onSpeed: _nextSpeed,
+      lock: _lock,
+      onLock: _toggleLock,
+    ));
+  }
+
+  Widget _body(BuildContext context, ProcessedSeries s, Palette pal, Widget controls) {
     final landscape = MediaQuery.of(context).orientation == Orientation.landscape;
 
     final chart = WorkoutChart(
@@ -1714,6 +1765,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       excluded: _excluded,
       lapFlags: _lapFlags,
       selectionSlide: _slide,
+      slideAt: (mid) => _slideWindow(s, mid),
       onCloseSelection: (_sel != null || _marks.isNotEmpty) ? _clearSelection : null,
       onSetSlide: (v) {
         if (v != _slide) _toggleSlide();
@@ -1737,7 +1789,8 @@ class _ViewerScreenState extends State<ViewerScreen>
     );
 
     final Widget chartW = Stack(children: [
-      Positioned.fill(child: chart),
+      // the chart and the map are drawn apart: the runner's steps do not redraw the chart
+      Positioned.fill(child: RepaintBoundary(child: chart)),
       Positioned(
         left: 0,
         bottom: 0,
@@ -1766,7 +1819,8 @@ class _ViewerScreenState extends State<ViewerScreen>
           final seg = _sel ?? (_marks.isNotEmpty ? ViewRange(_marks.first.t0, _marks.last.t1) : vr);
           final a = seg.t0.clamp(s.tMin, s.tMax).toDouble();
           final b = seg.t1.clamp(s.tMin, s.tMax).toDouble();
-          return TrackMap(
+          return RepaintBoundary(
+              child: TrackMap(
             series: s,
             segT0: a,
             segT1: b,
@@ -1813,7 +1867,7 @@ class _ViewerScreenState extends State<ViewerScreen>
               setState(() => _satellite = !_satellite);
               SettingsStore.saveSatellite(_satellite);
             },
-          );
+          ));
         },
       );
       // 2 px gaps everywhere (the page colour shows through)
@@ -1920,46 +1974,7 @@ class _ViewerScreenState extends State<ViewerScreen>
           )),
         Expanded(child: main),
         const SizedBox(height: 2),
-        _frame(pal, _Controls(
-          data: _data!,
-          series: s,
-          excluded: _excluded,
-          pal: pal,
-          showCadence: _showCadence,
-          cadenceAvailable: _data?.hasCadence ?? false,
-          onCadence: (v) {
-            if (_gate()) setState(() => _showCadence = v);
-          },
-          viewport: _viewport,
-          onReset: () => _chartKey.currentState?.resetZoom(),
-          onFitAll: () => _chartKey.currentState?.fitAll(),
-          onMap: (_data?.hasGps ?? false)
-              ? () => setState(() {
-                    _mapOpen = !_mapOpen;
-                    _fitToken++;
-                  })
-              : null,
-          onFull: landscape ? () => _setFull(true) : null,
-          showPower: _showPower,
-          hasPower: _data?.hasPower ?? false,
-          onPower: () {
-            if (_gate()) setState(() => _showPower = !_showPower);
-          },
-          showEff: _showEff,
-          onEff: () {
-            if (!_gate()) return;
-            setState(() => _showEff = !_showEff);
-            SettingsStore.saveEff(_showEff);
-          },
-          byDistance: _byDistance,
-          onAxis: _toggleAxis,
-          playing: _playing,
-          speed: _speeds[_speedIdx],
-          onPlay: _togglePlay,
-          onSpeed: _nextSpeed,
-          lock: _lock,
-          onLock: _toggleLock,
-        )),
+        controls,
       ],
     ),
     );

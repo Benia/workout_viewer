@@ -492,7 +492,7 @@ class _AnalysisViewState extends State<AnalysisView> {
       ],
       if (segFiles.isNotEmpty)
         // a key: the search does not start over when the charts above come or go
-        SliverToBoxAdapter(key: const ValueKey('segments'), child: SegmentsBlock(files: segFiles, label: _catName(segCat), pal: pal)),
+        SegmentsBlock(key: const ValueKey('segments'), files: segFiles, label: _catName(segCat), pal: pal),
       SliverToBoxAdapter(
         key: _listTop,
         child: Padding(
