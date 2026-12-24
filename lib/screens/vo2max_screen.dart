@@ -397,6 +397,11 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
           const SizedBox(width: 5),
           Text(t, style: TextStyle(fontSize: 13, color: pal.muted)),
         ]);
+    void pick(Offset at, Size size, ZoomView v) {
+      final k = _HistPainter(pts, pal, cV, cS, null, v).nearest(size, at.dx);
+      if (k != _sel) setState(() => _sel = k);
+    }
+
     return _card(
       pal,
       child: Padding(
@@ -426,17 +431,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
               sw(cS, tr('Оценка 0–100', 'Score 0–100')),
             ]),
             const SizedBox(height: 6),
-            ZoomPan(
-              height: 210,
-              plotLeft: _HistPainter.left,
-              plotRight: _HistPainter.right,
-              maxZoom: math.max(4.0, pts.length / 6),
-              onTap: (at, size, v) =>
-                  setState(() => _sel = _HistPainter(pts, pal, cV, cS, null, v).nearest(size, at.dx)),
-              builder: (_, v) =>
-                  CustomPaint(size: Size.infinite, painter: _HistPainter(pts, pal, cV, cS, _sel, v)),
-            ),
-            const SizedBox(height: 4),
+            // right above the chart: the hand does not cover it while a held finger goes along
             SizedBox(
               width: double.infinity,
               child: _sel != null && _sel! < pts.length
@@ -446,6 +441,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
                         TextSpan(
                             text: 'VO₂max ${_f1(pts[_sel!].v)}',
                             style: TextStyle(color: cV, fontWeight: FontWeight.w800)),
+                        if (_sel! > 0) _change(pts[_sel! - 1].v, pts[_sel!].v, pal),
                         const TextSpan(text: ' · '),
                         TextSpan(
                             text: '${tr('оценка', 'score')} ${pts[_sel!].s}',
@@ -456,10 +452,30 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
                   : Text(tr('Нажми на точку: дата, значение, оценка.', 'Tap a point: date, value, score.'),
                       textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: pal.muted)),
             ),
+            const SizedBox(height: 4),
+            ZoomPan(
+              height: 210,
+              plotLeft: _HistPainter.left,
+              plotRight: _HistPainter.right,
+              maxZoom: math.max(4.0, pts.length / 6),
+              onTap: pick,
+              onScrub: pick,
+              builder: (_, v) =>
+                  CustomPaint(size: Size.infinite, painter: _HistPainter(pts, pal, cV, cS, _sel, v)),
+            ),
           ],
         ]),
       ),
     );
+  }
+
+  /// Change since the point before, of the figures as they are shown: green up, red down.
+  TextSpan _change(double before, double now, Palette pal) {
+    final d = (now * 10).round() - (before * 10).round();
+    return TextSpan(
+        text: ' ${d > 0 ? '+' : d < 0 ? '−' : ''}${_f1(d.abs() / 10)}',
+        style: TextStyle(
+            color: d == 0 ? pal.muted : (d > 0 ? pal.down : pal.up), fontWeight: FontWeight.w800)); // pal.down = green
   }
 
   Widget _fitness(Palette pal, double v, double age) {

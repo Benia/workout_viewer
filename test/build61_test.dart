@@ -60,6 +60,16 @@ void main() {
     }
   });
 
+  test('track colour: a short heart-rate gap takes the neighbours, a long one stays empty', () {
+    const n = double.nan;
+    final t = [for (var i = 0; i < 20; i++) i.toDouble()];
+    final v = <double>[n, 120, n, n, n, n, 130, 131, n, n, n, n, n, n, n, n, n, n, n, 140];
+    final o = fillShortGaps(v, t);
+    expect(o[0].isNaN, true);
+    expect(o.sublist(1, 8), [120, 120, 120, 130, 130, 130, 131]);
+    expect(o.sublist(8, 19).every((x) => x.isNaN), true);
+  });
+
   test('Strava table in any language', () {
     String t(String head, String run, String hike) => '$head\n'
         '"1","d","Morning ride, ""old"" loop","$run","text","activities/11.gpx.gz"\n'

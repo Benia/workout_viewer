@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart' show Uint8List;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -33,10 +34,11 @@ class _Info {
   final String? stamp;
   final String cat;
   final bool bad;
+  final bool skip; // a planned route, not a workout
   final bool defer; // GPX/TCX without a sport: wait for Strava's activities.csv
   final double km;
   const _Info(this.path,
-      {this.name, this.stamp, this.cat = 'other', this.bad = false, this.defer = false, this.km = 0});
+      {this.name, this.stamp, this.cat = 'other', this.bad = false, this.skip = false, this.defer = false, this.km = 0});
 }
 
 /// Workouts already in the folder: start minute -> distances, km (0 = not known).
@@ -88,15 +90,22 @@ List<_Info> _inspect(List<(String, String?)> files, Map<String, dynamic> zonesJs
     try {
       final bytes = File(path).readAsBytesSync();
       var d = WorkoutLoader.fromBytes(bytes, p.basename(path).replaceFirst(RegExp(r'^a\d+_'), ''));
+      final stamp = WorkoutNaming.stamp(d.startTime ?? WorkoutNaming.firstTime(d));
+      if (stamp == null) {
+        out.add(_Info(path, skip: true)); // no times at all: a planned route
+        continue;
+      }
       if (d.points.length < 10) {
         out.add(_Info(path, bad: true));
         continue;
       }
       final m = meta[_metaKey(path)];
+      int? told; // the sport the file does not name itself
       if (m != null) {
         // Strava: type and title from activities.csv
+        if (d.sport == null || d.sport == 0) told = WorkoutLoader.sportOf(m[0]);
         d = d.withMeta(
-          sport: d.sport == null || d.sport == 0 ? WorkoutLoader.sportOf(m[0]) : null,
+          sport: told,
           name: (d.name ?? '').isEmpty && m[1].trim().isNotEmpty ? m[1].trim() : null,
         );
       } else if (d.sport == null && canDefer) {
@@ -104,7 +113,6 @@ List<_Info> _inspect(List<(String, String?)> files, Map<String, dynamic> zonesJs
         continue;
       }
       final cat = WorkoutNaming.categoryOf(d.sport);
-      final stamp = WorkoutNaming.stamp(d.startTime ?? WorkoutNaming.firstTime(d));
       if (cats.isNotEmpty && !cats.contains(cat)) {
         out.add(_Info(path, cat: cat, stamp: stamp));
         continue;
@@ -124,12 +132,57 @@ List<_Info> _inspect(List<(String, String?)> files, Map<String, dynamic> zonesJs
         if (e.isEmpty) e = '.fit';
       }
       final name = WorkoutNaming.folderName('x$e', d, s, WorkoutNaming.zonesFor(d, mine), const {});
+      final tidy = tidyFile(bytes, e, told);
+      if (tidy != null) File(path).writeAsBytesSync(tidy);
       out.add(_Info(path, name: name, stamp: stamp, cat: cat, km: km));
     } catch (_) {
       out.add(_Info(path, bad: true));
     }
   }
   return out;
+}
+
+/// The file as it goes into the folder: unpacked when it is a .gz, and with the sport written
+/// in when only the archive's table knew it ([told], FIT number), so that the Analysis and
+/// other apps see it too. Null = nothing to change.
+Uint8List? tidyFile(Uint8List bytes, String ext, int? told) {
+  var b = bytes;
+  var changed = false;
+  while (b.length > 2 && b[0] == 0x1f && b[1] == 0x8b) {
+    b = Uint8List.fromList(gzip.decode(b));
+    changed = true;
+  }
+  if (told != null && (ext == '.gpx' || ext == '.tcx')) {
+    try {
+      var s = utf8.decode(b);
+      final was = s;
+      if (ext == '.gpx') {
+        final word = switch (told) { 1 => 'running', 2 => 'cycling', 5 => 'swimming', 11 => 'walking', 17 => 'hiking', _ => null };
+        final trk = s.indexOf(RegExp(r'<trk[\s>]'));
+        final seg = trk < 0 ? -1 : s.indexOf(RegExp(r'<trkseg[\s>/]'), trk);
+        if (word != null && seg > 0) {
+          final head = s.substring(trk, seg);
+          final type = RegExp(r'<type>[^<]*</type>|<type\s*/>');
+          final put = '<type>$word</type>';
+          s = type.hasMatch(head)
+              ? s.replaceRange(trk, seg, head.replaceFirst(type, put))
+              : s.replaceRange(seg, seg, put);
+        }
+      } else {
+        // TCX knows only these two
+        final word = switch (told) { 1 => 'Running', 2 => 'Biking', _ => null };
+        if (word != null) {
+          s = s.replaceFirstMapped(
+              RegExp(r'(<Activity\b[^>]*\bSport=")[^"]*(")'), (m) => '${m[1]}$word${m[2]}');
+        }
+      }
+      if (s != was) {
+        b = Uint8List.fromList(utf8.encode(s));
+        changed = true;
+      }
+    } catch (_) {} // not UTF-8: left as it is
+  }
+  return changed ? b : null;
 }
 
 /// Top-level so the closure sent to the isolate carries nothing else.
@@ -285,6 +338,12 @@ class ArchiveImport {
         _deferred.add(i.path);
         continue;
       }
+      if (i.skip) {
+        try {
+          await File(i.path).delete();
+        } catch (_) {}
+        continue;
+      }
       stats.seen++;
       if (i.bad) {
         stats.failed++;
@@ -313,9 +372,9 @@ class ArchiveImport {
         final (n, inner, bytes) = WorkoutLoader.zipContent(await File(path).readAsBytes());
         if (n == 1 && inner != null && bytes != null) {
           final tmp = '${p.withoutExtension(path)}_${p.basename(inner)}';
-          await File(tmp).writeAsBytes(bytes);
+          await File(tmp).writeAsBytes(tidyFile(bytes, '', null) ?? bytes);
           var e = p.extension(inner).toLowerCase();
-          if (e == '.gz') e = '${p.extension(p.withoutExtension(inner)).toLowerCase()}.gz';
+          if (e == '.gz') e = p.extension(p.withoutExtension(inner)).toLowerCase();
           final ok = await FolderStore.save(tmp, '${p.withoutExtension(name)}$e');
           try {
             await File(tmp).delete();

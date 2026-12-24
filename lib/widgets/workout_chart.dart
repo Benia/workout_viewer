@@ -19,6 +19,9 @@ typedef TimeCallback = void Function(double elapsedSec);
 /// Hold time before a long press starts a selection.
 const longPressHold = Duration(milliseconds: 1100);
 
+/// Strength of the slope colour, 0..1: level up to 1 %, full from 6 %. The same for every workout.
+double slopeShare(double pct) => ((pct.abs() - 1) / 5).clamp(0.0, 1.0).toDouble();
+
 /// Visible time window of the chart (seconds from start).
 class ViewRange {
   final double t0;
@@ -1413,7 +1416,8 @@ class _ChartPainter extends CustomPainter {
     path
       ..lineTo(xT(series.t[b]), plot.bottom)
       ..close();
-    c.drawPath(path, Paint()..color = eleFill.withOpacity(0.35));
+    c.drawPath(path, Paint()..color = eleFill.withOpacity(0.18));
+    _slopeBand(c, a, b);
     final edge = Path();
     for (var i = a; i <= b; i++) {
       final p = Offset(xT(series.t[i]), y(series.ele[i]));
@@ -1422,9 +1426,55 @@ class _ChartPainter extends CustomPainter {
     c.drawPath(
         edge,
         Paint()
-          ..color = eleFill.withOpacity(0.8)
+          ..color = eleFill
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1);
+          ..strokeWidth = 1.5);
+  }
+
+  /// Depth of the coloured band under the elevation line, and how it dissolves downwards.
+  static const _bandH = 34.0;
+  static const _bandFade = [(0.0, 0.51), (0.25, 0.3), (0.6, 0.1), (1.0, 0.0)];
+
+  /// Under the elevation line: red uphill, green downhill, the steeper the stronger (the same
+  /// in every workout, see [slopeShare]), dense at the line and gone [_bandH] px below.
+  void _slopeBand(Canvas c, int a, int b) {
+    if (b <= a) return;
+    final slope = series.slope;
+    // a power of two, counted from the start of the workout: the same points are taken while the
+    // chart moves, so the band does not shimmer
+    var every = 1;
+    while (every * 2 <= (b - a) / (plot.width / 1.5)) {
+      every *= 2;
+    }
+    final pos = <Offset>[], cols = <Color>[], tri = <int>[];
+    var n = 0;
+    void column(int i) {
+      final e = series.ele[i];
+      if (e.isNaN) return;
+      final x = xT(series.t[i]), y0 = _eleY(e);
+      final col = Color.lerp(eleFill, slope[i] > 0 ? pal.up : pal.down, slopeShare(slope[i]))!;
+      for (final (f, o) in _bandFade) {
+        pos.add(Offset(x, y0 + _bandH * f));
+        cols.add(col.withOpacity(o));
+      }
+      if (n > 0) {
+        for (var m = 0; m < 3; m++) {
+          final q = (n - 1) * 4 + m;
+          tri.addAll([q, q + 1, q + 4, q + 1, q + 5, q + 4]);
+        }
+      }
+      n++;
+    }
+
+    column(a);
+    for (var i = (a ~/ every + 1) * every; i < b; i += every) {
+      column(i);
+    }
+    column(b);
+    if (n < 2) return;
+    final v = ui.Vertices(ui.VertexMode.triangles, pos, colors: cols, indices: tri);
+    c.drawVertices(v, BlendMode.dst, Paint());
+    v.dispose();
   }
 
   void _laps(Canvas c) {
@@ -1678,19 +1728,14 @@ class _ChartPainter extends CustomPainter {
       }
       final e = series.ele[i];
       if (!e.isNaN) {
-        final ia = series.indexNearTime(t - 8), ib = series.indexNearTime(t + 8);
-        final de = series.ele[ib] - series.ele[ia];
-        final arrow = de > 0.6 ? '↑' : (de < -0.6 ? '↓' : '');
         final dig = _tp('${e.round()}', pal.eleText, 10, false);
-        final arr = arrow.isEmpty ? null : _tp(arrow, de > 0 ? pal.up : pal.down, 11, true);
-        final w = dig.width + (arr?.width ?? 0);
+        final w = dig.width;
         // a stop (distance axis) or tight zoom: skip digits that would cover the previous ones
         if (x - w / 2 >= eleRight + 4) {
           eleRight = x + w / 2;
           // just under the elevation line, kept inside the plot
           final y0 = math.min(_eleY(e) + 2, plot.bottom - dig.height);
           dig.paint(c, Offset(x - w / 2, y0));
-          arr?.paint(c, Offset(x - w / 2 + dig.width, y0 - 1));
         }
       }
     }

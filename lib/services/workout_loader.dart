@@ -48,6 +48,7 @@ class WorkoutLoader {
       final n = name.toLowerCase().endsWith('.gz') ? name.substring(0, name.length - 3) : name;
       return fromBytes(raw, n);
     }
+    if (name.toLowerCase().endsWith('.gz')) name = name.substring(0, name.length - 3); // unpacked already
     final ext = p.extension(name).toLowerCase();
     if (ext == '.zip' || _isZip(bytes)) {
       final arc = ZipDecoder().decodeBytes(bytes);

@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -173,6 +174,16 @@ class _AnalysisViewState extends State<AnalysisView> {
 
   Palette get pal => widget.pal;
 
+  // the list of workouts stays where it is on the screen when the charts above it come or go
+  final _listTop = GlobalKey();
+  late final _scroll = KeepPlaceController(_listTop);
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   /// Workouts of the Tracks folder (inside the Runkee folder), read afresh on opening;
   /// without a Runkee folder, the workouts folder chosen on its own.
   late List<FolderFile> _folder = widget.files;
@@ -222,7 +233,8 @@ class _AnalysisViewState extends State<AnalysisView> {
   /// Kind of the workout: from its figures once known, else from the file name.
   String _catOf(FolderFile f) {
     final it = _cache[_key(f)];
-    if (it != null) return WorkoutNaming.categoryOf(it.sport);
+    // a file that does not name its sport (0 = "other"): the name may
+    if (it != null && (it.sport ?? 0) != 0) return WorkoutNaming.categoryOf(it.sport);
     final n = f.name.toLowerCase();
     bool has(String ru, String en) =>
         n.contains(ru.toLowerCase()) || n.contains(en.toLowerCase()) || n.contains(tr(ru, en).toLowerCase());
@@ -244,11 +256,27 @@ class _AnalysisViewState extends State<AnalysisView> {
         _ => tr('Другое', 'Other'),
       };
 
-  /// Workout files of the chosen kind (archives and tables left out).
-  List<FolderFile> get _files => _folder.where((f) {
-        final e = p.extension(f.name).toLowerCase();
-        return e == '.fit' || e == '.gpx' || e == '.tcx' || e == '.gz';
-      }).toList();
+  /// Workout files of the folder (archives and tables left out); several files of one workout
+  /// count as one.
+  List<FolderFile> get _files {
+    final groups = groupCopies(
+        _folder.where((f) {
+          final e = p.extension(f.name).toLowerCase();
+          return e == '.fit' || e == '.gpx' || e == '.tcx' || e == '.gz';
+        }),
+        (f) => _cache[_key(f)]?.start);
+    for (final g in groups) {
+      // a copy that cannot be read does not stand for the good one
+      final ok = _failed.isEmpty ? 0 : g.indexWhere((f) => !_failed.contains(_key(f)));
+      if (ok > 0) g.insert(0, g.removeAt(ok));
+    }
+    _copies = {for (final g in groups) g.first.uri: [for (final f in g) f.uri]};
+    return [for (final g in groups) g.first];
+  }
+
+  Map<String, List<String>> _copies = {}; // file shown -> all the files of that workout
+
+  bool _picked(FolderFile f) => (_copies[f.uri] ?? [f.uri]).any(_sel.contains);
 
   List<FolderFile> get _shown => _sport == 'all' ? _files : _files.where((f) => _catOf(f) == _sport).toList();
 
@@ -281,7 +309,7 @@ class _AnalysisViewState extends State<AnalysisView> {
     while (mounted) {
       FolderFile? next;
       for (final f in _shown) {
-        if (_sel.contains(f.uri) && _todo(f)) {
+        if (_picked(f) && _todo(f)) {
           next = f;
           break;
         }
@@ -319,19 +347,19 @@ class _AnalysisViewState extends State<AnalysisView> {
   }
 
   void _toggle(FolderFile f) {
-    setState(() {
-      if (!_sel.remove(f.uri)) _sel.add(f.uri);
-    });
+    _scroll.hold();
+    setState(() => _picked(f) ? _sel.removeAll(_copies[f.uri] ?? [f.uri]) : _sel.add(f.uri));
     _save();
     _work();
   }
 
   void _toggleAll() {
     final shown = _shown;
-    final allOn = shown.isNotEmpty && shown.every((f) => _sel.contains(f.uri));
+    final allOn = shown.isNotEmpty && shown.every(_picked);
+    _scroll.hold();
     setState(() {
       if (allOn) {
-        _sel.removeAll(shown.map((f) => f.uri));
+        _sel.removeAll(shown.expand((f) => _copies[f.uri] ?? [f.uri]));
       } else {
         _sel.addAll(shown.map((f) => f.uri));
       }
@@ -374,14 +402,14 @@ class _AnalysisViewState extends State<AnalysisView> {
     // chosen and worked out, oldest first (left to right)
     final items = <(FolderFile, AnItem)>[
       for (final f in shown)
-        if (_sel.contains(f.uri) && _cache[_key(f)] != null) (f, _cache[_key(f)]!),
+        if (_picked(f) && _cache[_key(f)] != null) (f, _cache[_key(f)]!),
     ]..sort((a, b) => (a.$2.start ?? FolderStore.whenOf(a.$1).millisecondsSinceEpoch)
         .compareTo(b.$2.start ?? FolderStore.whenOf(b.$1).millisecondsSinceEpoch));
     final present = {for (final f in _files) _catOf(f)};
     final cats = ['all', ..._cats.where(present.contains)];
-    final waiting = shown.where((f) => _sel.contains(f.uri) && _missing(f)).length;
+    final waiting = shown.where((f) => _picked(f) && _missing(f)).length;
     final unknown = _files.where(_missing).length;
-    final allOn = shown.isNotEmpty && shown.every((f) => _sel.contains(f.uri));
+    final allOn = shown.isNotEmpty && shown.every(_picked);
     final ts = TextStyle(fontSize: 12.5, color: pal.text);
     // common stretches: workouts of one kind with a track (all kinds: runs, else the first with GPS)
     final segCat = _sport != 'all'
@@ -389,7 +417,9 @@ class _AnalysisViewState extends State<AnalysisView> {
         : (present.contains('run') ? 'run' : _cats.firstWhere((c) => present.contains(c) && c != 'swim', orElse: () => 'other'));
     final segFiles = segCat == 'swim' || segCat == 'other' ? <FolderFile>[] : _files.where((f) => _catOf(f) == segCat).toList();
 
-    return CustomScrollView(slivers: [
+    return Listener(
+      onPointerDown: (_) => _scroll.release(),
+      child: CustomScrollView(controller: _scroll, slivers: [
       SliverToBoxAdapter(
         child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -444,18 +474,20 @@ class _AnalysisViewState extends State<AnalysisView> {
         _title(tr('Дрейф пульса, %', 'Heart-rate drift, %'),
             tr('Насколько упала скорость на удар сердца во второй половине. До 5 % — хорошо.',
                 'How much speed per heart beat fell in the second half. Up to 5 % is good.')),
-        SliverToBoxAdapter(child: _chart(items, (v, sel) => _DriftPainter(items, pal, v, sel))),
+        SliverToBoxAdapter(key: const ValueKey('drift'), child: _chart(items, (v, sel) => _DriftPainter(items, pal, v, sel))),
         _title(tr('Время в зонах пульса', 'Time in heart-rate zones'),
             tr('Доля рабочего времени в каждой зоне.', 'Share of the working time in each zone.')),
-        SliverToBoxAdapter(child: _chart(items, (v, sel) => _ZonesPainter(items, pal, v, sel))),
+        SliverToBoxAdapter(key: const ValueKey('zones'), child: _chart(items, (v, sel) => _ZonesPainter(items, pal, v, sel))),
         _title(tr('Темп на пульсе, м/уд', 'Pace on the pulse, m/beat'),
             tr('Метров за один удар сердца на бегу. Выше — экономичнее.',
                 'Metres per heart beat while running. Higher is more economical.')),
-        SliverToBoxAdapter(child: _chart(items, (v, sel) => _EffPainter(items, pal, v, sel))),
+        SliverToBoxAdapter(key: const ValueKey('eff'), child: _chart(items, (v, sel) => _EffPainter(items, pal, v, sel))),
       ],
       if (segFiles.isNotEmpty)
-        SliverToBoxAdapter(child: SegmentsBlock(files: segFiles, label: _catName(segCat), pal: pal)),
+        // a key: the search does not start over when the charts above come or go
+        SliverToBoxAdapter(key: const ValueKey('segments'), child: SegmentsBlock(files: segFiles, label: _catName(segCat), pal: pal)),
       SliverToBoxAdapter(
+        key: _listTop,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(6, 10, 10, 0),
           child: Row(children: [
@@ -483,7 +515,7 @@ class _AnalysisViewState extends State<AnalysisView> {
         itemCount: shown.length,
         itemBuilder: (_, k) {
           final f = shown[k];
-          final on = _sel.contains(f.uri);
+          final on = _picked(f);
           final it = _cache[_key(f)];
           final name = p.basenameWithoutExtension(f.name);
           return InkWell(
@@ -526,7 +558,7 @@ class _AnalysisViewState extends State<AnalysisView> {
         },
       ),
       const SliverToBoxAdapter(child: SizedBox(height: 16)),
-    ]);
+    ]));
   }
 
   Color get _on => pal.dark ? const Color(0xFF81C784) : const Color(0xFF2E7D32);
@@ -547,7 +579,74 @@ class _AnalysisViewState extends State<AnalysisView> {
       );
 }
 
-/// One chart with a window of its own; a tap opens the card of the nearest workout.
+/// Files of one workout together: the same start to the minute, by the figures ([startOf], ms)
+/// or by the date in the file name. The newest file goes first in its group; the groups keep
+/// the order of [files]. A file with neither stands alone.
+List<List<FolderFile>> groupCopies(Iterable<FolderFile> files, int? Function(FolderFile) startOf) {
+  final groups = <Object, List<FolderFile>>{};
+  for (final f in files) {
+    final ms = startOf(f);
+    (groups[ms != null ? ms ~/ 60000 : FolderStore.minuteOf(f) ?? f.uri] ??= []).add(f);
+  }
+  for (final g in groups.values) {
+    if (g.length > 1) g.sort((a, b) => b.modified.compareTo(a.modified));
+  }
+  return groups.values.toList();
+}
+
+/// Scrolls as usual, but keeps the sliver under [mark] in its place on the screen when the
+/// slivers above it grow or shrink: always once it is scrolled past the top, and after [hold]
+/// also while it is in view, until the next touch.
+class KeepPlaceController extends ScrollController {
+  final GlobalKey mark;
+  bool _held = false;
+  KeepPlaceController(this.mark);
+
+  void hold() => _held = true;
+  void release() => _held = false;
+
+  /// Distance from the start of the page to the marked sliver.
+  double? _offset() {
+    final r = mark.currentContext?.findRenderObject();
+    if (r is! RenderSliver) return null;
+    var sum = 0.0;
+    RenderSliver? s = r;
+    while (s != null) {
+      final d = s.parentData;
+      if (d is! SliverPhysicalContainerParentData) return null;
+      s = d.previousSibling;
+      if (s != null) sum += s.geometry?.scrollExtent ?? 0;
+    }
+    return sum;
+  }
+
+  @override
+  ScrollPosition createScrollPosition(ScrollPhysics physics, ScrollContext context, ScrollPosition? oldPosition) =>
+      _KeepPlacePosition(this, physics: physics, context: context, oldPosition: oldPosition);
+}
+
+class _KeepPlacePosition extends ScrollPositionWithSingleContext {
+  final KeepPlaceController owner;
+  double? _last;
+  _KeepPlacePosition(this.owner, {required super.physics, required super.context, super.oldPosition});
+
+  @override
+  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    final now = owner._offset(), was = _last;
+    _last = now;
+    if (now != null && was != null && hasPixels && (now - was).abs() > 0.5 && (owner._held || was <= pixels)) {
+      final to = (pixels + now - was).clamp(minScrollExtent, maxScrollExtent).toDouble();
+      if ((to - pixels).abs() > 0.5) {
+        correctPixels(to);
+        return false; // lay the page out again from there
+      }
+    }
+    return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
+  }
+}
+
+/// One chart with a window of its own; a tap opens the card of the nearest workout, a held
+/// finger then goes from workout to workout.
 class _AnChart extends StatefulWidget {
   final List<(FolderFile, AnItem)> items;
   final Palette pal;
@@ -559,12 +658,12 @@ class _AnChart extends StatefulWidget {
 }
 
 class _AnChartState extends State<_AnChart> {
-  static const _h = 130.0;
+  static const _h = 130.0, _gap = 4.0;
   final _link = LayerLink();
   final _card = OverlayPortalController();
   String? _sel; // uri
-  bool _right = false; // the card at the right edge (the tapped workout is on the left)
-  double _dy = 10;
+  bool _left = false; // the card lies on the chart: away from the finger
+  double? _dy; // no room for the card above the chart: its top, from the top of the chart
 
   int? get _k {
     final k = widget.items.indexWhere((e) => e.$1.uri == _sel);
@@ -580,16 +679,34 @@ class _AnChartState extends State<_AnChart> {
   void _tap(Offset at, Size size, ZoomView v) {
     final k = widget.painter(v, null).nearest(size, at.dx);
     final uri = widget.items[k].$1.uri;
-    if (uri == _sel) return _close();
-    // near the bottom of the screen the card goes up, to be seen whole
+    uri == _sel ? _close() : _show(uri, at.dx > size.width / 2);
+  }
+
+  void _scrub(Offset at, Size size, ZoomView v) {
+    final uri = widget.items[widget.painter(v, null).nearest(size, at.dx)].$1.uri;
+    if (uri != _sel) _show(uri, at.dx > size.width / 2);
+  }
+
+  /// The card stands right above the chart, so that neither it nor the hand hides the bars;
+  /// under the chart when there is no room above; on a low screen (landscape) as it fits.
+  void _show(String uri, bool fingerRight) {
     final box = context.findRenderObject() as RenderBox;
     final top = box.localToGlobal(Offset.zero).dy;
-    final mq = MediaQuery.of(context);
-    final cardH = 8 * mq.textScaler.scale(12.5) * 1.5 + 40;
+    final view = View.of(context);
+    final k = widget.items.indexWhere((e) => e.$1.uri == uri);
+    final scale = MediaQuery.textScalerOf(context);
+    final cardH = 8 * scale.scale(12.5) * 1.5 + 40 + (k >= 0 && widget.items[k].$2.part ? scale.scale(11) * 1.5 : 0);
+    final r = view.devicePixelRatio;
+    final hi = view.padding.top / r, lo = (view.physicalSize.height - view.padding.bottom) / r;
     setState(() {
       _sel = uri;
-      _right = at.dx < size.width / 2;
-      _dy = math.min(10.0, mq.size.height - mq.padding.bottom - 8 - cardH - top);
+      final over = top - _gap - cardH < hi && top + _h + _gap + cardH > lo;
+      _left = over && fingerRight;
+      _dy = over
+          ? math.max(hi, lo - _gap - cardH) - top
+          : top - _gap - cardH >= hi
+              ? null
+              : _h + _gap;
     });
     _card.show();
   }
@@ -609,9 +726,14 @@ class _AnChartState extends State<_AnChart> {
                 alignment: Alignment.topLeft,
                 child: CompositedTransformFollower(
                   link: _link,
-                  targetAnchor: _right ? Alignment.topRight : Alignment.topLeft,
-                  followerAnchor: _right ? Alignment.topRight : Alignment.topLeft,
-                  offset: Offset(_right ? -4 : _AnPainter.left, _dy),
+                  showWhenUnlinked: false, // the chart is scrolled away
+                  targetAnchor: _left ? Alignment.topLeft : Alignment.topRight,
+                  followerAnchor: _left
+                      ? Alignment.topLeft
+                      : _dy != null
+                          ? Alignment.topRight
+                          : Alignment.bottomRight,
+                  offset: Offset(_left ? _AnPainter.left : -_AnPainter.right, _dy ?? -_gap),
                   child: TapRegion(
                     groupId: this,
                     child: GestureDetector(onTap: _close, child: _WorkoutCard(widget.items[k], widget.pal)),
@@ -625,6 +747,7 @@ class _AnChartState extends State<_AnChart> {
               plotRight: _AnPainter.right,
               maxZoom: math.max(4.0, widget.items.length / 4),
               onTap: _tap,
+              onScrub: _scrub,
               onMove: _close,
               builder: (_, v) => CustomPaint(painter: widget.painter(v, _k), size: Size.infinite),
             ),
@@ -853,6 +976,16 @@ class _ZonesPainter extends _AnPainter {
               Rect.fromLTRB(x - w / 2, y - h, x + w / 2, y), Paint()..color = zoneColorOf(_solidZones, i, z.length));
           y -= h;
         }
+      }
+      // the bars fill the whole height and hide the line of the chosen workout: a frame instead
+      if (sel != null) {
+        final x = xOf(r, sel!);
+        c.drawRect(
+            Rect.fromLTRB(x - w / 2 - 0.5, r.top - 0.5, x + w / 2 + 0.5, r.bottom),
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.5
+              ..color = pal.text);
       }
     });
     dates(c, r);

@@ -137,6 +137,12 @@ class FolderStore {
 
   static final _dateRe = RegExp(r'(\d{4})-(\d{2})-(\d{2})[ _T-](\d{2})[-:.]?(\d{2})');
 
+  static final Map<String, int?> _minutes = {};
+
+  /// Start minute (since epoch) from the date in the file name; null if it has none.
+  static int? minuteOf(FolderFile f) => _minutes.putIfAbsent(
+      f.name, () => _dateRe.hasMatch(f.name) ? whenOf(f).millisecondsSinceEpoch ~/ 60000 : null);
+
   /// Workout time from the file name, or the file's own time.
   static DateTime whenOf(FolderFile f) {
     final m = _dateRe.firstMatch(f.name);

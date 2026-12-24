@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 
 /// Horizontal window of a chart: [zoom] times wider than the plot, [shift] = the share of
 /// the whole width hidden on the left.
@@ -24,6 +26,7 @@ class ZoomView {
 
 /// Lets a chart be stretched sideways with two fingers and moved with one; every chart has a
 /// window of its own. While it is not stretched, one finger scrolls the page as usual.
+/// A finger held down for a moment then goes along the points instead ([onScrub]).
 class ZoomPan extends StatefulWidget {
   final double height;
   final double plotLeft, plotRight; // margins beside the plot
@@ -31,6 +34,10 @@ class ZoomPan extends StatefulWidget {
   final Widget Function(BuildContext, ZoomView) builder;
   final void Function(Offset at, Size size, ZoomView view)? onTap;
   final VoidCallback? onMove;
+
+  /// The finger was held down and is now at this place; at the edge of a stretched chart the
+  /// window goes on by itself and this is called again.
+  final void Function(Offset at, Size size, ZoomView view)? onScrub;
   const ZoomPan(
       {super.key,
       required this.height,
@@ -39,7 +46,8 @@ class ZoomPan extends StatefulWidget {
       required this.builder,
       this.maxZoom = 8,
       this.onTap,
-      this.onMove});
+      this.onMove,
+      this.onScrub});
 
   @override
   State<ZoomPan> createState() => _ZoomPanState();
@@ -59,6 +67,53 @@ class _ZoomPanState extends State<ZoomPan> {
     final z = zoom.clamp(1.0, math.max(1.0, widget.maxZoom)).toDouble();
     final v = ZoomView(z, shift.clamp(0.0, 1 - 1 / z).toDouble());
     if (v != _v) setState(() => _v = v);
+  }
+
+  // ---- held finger: from point to point ----
+  Offset? _held;
+  Timer? _run;
+
+  void _scrub(Offset at) {
+    _held = at;
+    final r = _plot;
+    widget.onScrub?.call(Offset(at.dx.clamp(r.left, r.right).toDouble(), at.dy), Size(_w, widget.height), _v);
+    // near an edge of a stretched chart: the window moves on
+    if (_push(at.dx) == 0) {
+      _run?.cancel();
+      _run = null;
+    } else {
+      _run ??= Timer.periodic(const Duration(milliseconds: 16), (_) => _step());
+    }
+  }
+
+  /// How fast the window goes on, -1..1: only within 28 px of an edge that hides something.
+  double _push(double x) {
+    const near = 28.0;
+    if (_v.zoom <= 1.001) return 0;
+    final r = _plot;
+    if (x < r.left + near && _v.shift > 0) return -((r.left + near - x) / near).clamp(0.0, 1.0).toDouble();
+    if (x > r.right - near && _v.shift < 1 - 1 / _v.zoom) return ((x - r.right + near) / near).clamp(0.0, 1.0).toDouble();
+    return 0;
+  }
+
+  void _step() {
+    final at = _held;
+    if (!mounted || at == null) return _release();
+    // at the very edge the whole width of the plot goes by in 1.2 s
+    _set(_v.zoom, _v.shift + _push(at.dx) / _v.zoom * 0.016 / 1.2);
+    _scrub(at);
+  }
+
+  void _release() {
+    _run?.cancel();
+    _run = null;
+    _held = null;
+  }
+
+  @override
+  void dispose() {
+    _run?.cancel();
+    super.dispose();
   }
 
   void _start(ScaleStartDetails d) {
@@ -99,6 +154,18 @@ class _ZoomPanState extends State<ZoomPan> {
                 () => TapGestureRecognizer(),
                 (r) => r.onTapUp = (d) => widget.onTap?.call(d.localPosition, Size(_w, widget.height), _v),
               ),
+              if (widget.onScrub != null)
+                LongPressGestureRecognizer: GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+                  () => LongPressGestureRecognizer(duration: const Duration(milliseconds: 400)),
+                  (r) => r
+                    ..onLongPressStart = (d) {
+                      HapticFeedback.mediumImpact();
+                      _scrub(d.localPosition);
+                    }
+                    ..onLongPressMoveUpdate = ((d) => _scrub(d.localPosition))
+                    ..onLongPressEnd = ((_) => _release())
+                    ..onLongPressCancel = _release,
+                ),
             },
             child: widget.builder(ctx, _v),
           );

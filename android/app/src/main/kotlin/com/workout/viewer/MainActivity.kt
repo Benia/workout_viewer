@@ -71,6 +71,7 @@ class MainActivity : FlutterActivity() {
     private var zipStack = ArrayList<ZipInputStream>()
     private var zipRead = 0L
     private var zipSeq = 0
+    private var zipStrava = false // activities.csv met: only its activities folder counts
 
     private inner class Counting(i: InputStream) : FilterInputStream(i) {
         override fun read(): Int {
@@ -104,6 +105,12 @@ class MainActivity : FlutterActivity() {
             }
             if (e.isDirectory) continue
             val n = e.name.lowercase()
+            // Strava: planned routes lie beside the workouts, as the same GPX
+            if (Regex("(^|.*/)routes/.*").matches(n)) continue
+            if (zipStack.size == 1) { // an archive inside another one says nothing about its neighbours
+                if (File(n).name == "activities.csv") zipStrava = true
+                else if (zipStrava && !Regex("(^|.*/)activities/.*").matches(n)) continue
+            }
             if (n.endsWith(".zip")) {
                 zipStack.add(ZipInputStream(z))
             } else if (Regex(".*\\.(fit|gpx|tcx)(\\.gz)?$").matches(n) ||
@@ -312,6 +319,7 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                         zipRead = 0
+                        zipStrava = false
                         val raw = Counting(contentResolver.openInputStream(uri)!!.buffered(1 shl 16))
                         zipRaw = raw
                         zipStack = arrayListOf(ZipInputStream(raw))

@@ -367,14 +367,14 @@ class _ViewerScreenState extends State<ViewerScreen>
       final dir = await getTemporaryDirectory();
       final f = File(p.join(dir.path, 'sample_run.fit'));
       await f.writeAsBytes(bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes), flush: true);
-      await _openPath(f.path, remember: false, name: tr('Пример тренировки', 'Sample workout'));
+      await _openPath(f.path, remember: false, sample: true, name: tr('Пример тренировки', 'Sample workout'));
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     }
   }
 
   Future<void> _openPath(String path,
-      {bool remember = true, String? name, bool fromFolder = false}) async {
+      {bool remember = true, String? name, bool fromFolder = false, bool sample = false}) async {
     if (!mounted) return;
     final ext = p.extension(path).toLowerCase();
     if (_imageExts.contains(ext)) {
@@ -416,7 +416,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       setState(() {
         _data = r.data;
         speedMode = r.data.sport == 2; // a ride: speed in km/h instead of pace
-        if (r.data.watchZones.length >= 4) {
+        if (r.data.watchZones.length >= 4 && !sample) {
           SettingsStore.saveLastWatch(r.data.watchZones,
               max: r.data.watchMax, lthr: r.data.watchLthr, rest: r.data.watchRest);
         }
@@ -433,7 +433,8 @@ class _ViewerScreenState extends State<ViewerScreen>
       });
       _loadWeather(r.data, r.series);
       if (remember) _remember(path, r.data, r.series);
-      if (!fromFolder && FolderStore.uri != null) {
+      // the sample is someone else's run: not into the user's folder, analysis and VO₂max history
+      if (!fromFolder && !sample && FolderStore.uri != null) {
         _saveToFolder(path, r.data, r.series);
       }
     } catch (e) {
@@ -479,6 +480,17 @@ class _ViewerScreenState extends State<ViewerScreen>
         if (n == 0 || inner == null || bytes == null) return;
         final tmp = p.join((await getTemporaryDirectory()).path, inner);
         await File(tmp).writeAsBytes(bytes);
+        path = tmp;
+      } catch (_) {
+        return;
+      }
+    }
+    if (p.extension(path).toLowerCase() == '.gz') {
+      // unpacked too: other apps do not read .fit.gz
+      try {
+        final b = await File(path).readAsBytes();
+        final tmp = p.join((await getTemporaryDirectory()).path, p.basenameWithoutExtension(path));
+        await File(tmp).writeAsBytes(tidyFile(b, '', null) ?? b);
         path = tmp;
       } catch (_) {
         return;

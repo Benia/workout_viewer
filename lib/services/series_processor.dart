@@ -71,6 +71,27 @@ class ProcessedSeries {
   bool get hasPower => power.any((e) => e != null && e > 0);
   late final bool hasCadence = cad.any((e) => e.isFinite);
   late final bool hasEffAny = eff.any((e) => e.isFinite);
+
+  /// Slope of the ground, %, over 25 m of the way on each side (up +, down -).
+  late final List<double> slope = _slope();
+  List<double> _slope() {
+    final n = dist.length;
+    final out = List<double>.filled(n, 0);
+    var l = 0, r = 0;
+    for (var i = 0; i < n; i++) {
+      while (l < i && dist[i] - dist[l + 1] >= 25) {
+        l++;
+      }
+      if (r < i) r = i;
+      while (r < n - 1 && dist[r] - dist[i] < 25) {
+        r++;
+      }
+      final d = dist[r] - dist[l], e = ele[r] - ele[l];
+      if (d >= 10 && e.isFinite) out[i] = e / d * 100;
+    }
+    return out;
+  }
+
   final List<double?> lat;
   final List<double?> lon;
   final List<double> hrRaw; // NaN where missing

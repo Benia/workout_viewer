@@ -1151,11 +1151,11 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
             if (widget.colorMode == 'none')
               PolylineLayer(polylines: _plain(seg, sat))
             else ...[
-              // the selected stretch: a thin contour round the coloured track, like the
-              // white rim of the red stretch (white at night and on the satellite, grey by day)
-              PolylineLayer(polylines: _contour(seg, dark || sat)),
               // same list instance every frame: the layer can reuse its work
               PolylineLayer(polylines: _colored()),
+              // the selected stretch over the other passes of the same road, with a thin contour
+              // like the rim of the red stretch (white at night and on the satellite, grey by day)
+              PolylineLayer(polylines: _active(seg, dark || sat)),
             ],
             MarkerLayer(markers: _flags()),
             MarkerLayer(
@@ -1314,8 +1314,9 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       for (var k = 1; k < up.length; k++) (up[k - 1] + up[k]) / 2,
       up.last + 8.0,
     ];
+    final hr = fillShortGaps(s.hr, s.t);
     return (i) {
-      final v = s.hr[i];
+      final v = hr[i];
       if (v.isNaN) return null;
       if (v <= mids.first) return 0;
       final m = mids.length - 1;
@@ -1383,50 +1384,90 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   Object? _markKey, _markSeries;
   List<List<LatLng>> _markPts = const [];
 
-  List<Polyline>? _contourCache;
-  Object? _contourSeg, _contourMarks;
-  bool? _contourLight;
+  List<Polyline>? _activeCache;
+  Object? _activeSeg, _activeMarks, _activeRuns;
+  bool? _activeLight;
 
-  /// Contour under the coloured track: the same thinned line (~1 point per 4 m)
-  /// as the track itself, so it hugs it evenly, 1.5 px on each side.
-  List<Polyline> _contour(List<LatLng> seg, bool light) {
-    final hit = _contourCache;
+  /// The selected stretch, or the picked laps, a later one over an earlier one: a contour 1.5 px wide on
+  /// each side and the colours of the track on top, on the same thinned points as the track.
+  List<Polyline> _active(List<LatLng> seg, bool light) {
+    _colored();
+    final hit = _activeCache;
     final marks = widget.marks;
-    if (hit != null && identical(_contourSeg, seg) && identical(_contourMarks, marks) && _contourLight == light) {
+    if (hit != null &&
+        identical(_activeSeg, seg) &&
+        identical(_activeMarks, marks) &&
+        identical(_activeRuns, _runs) &&
+        _activeLight == light) {
       return hit;
     }
-    _contourSeg = seg;
-    _contourMarks = marks;
-    _contourLight = light;
+    _activeSeg = seg;
+    _activeMarks = marks;
+    _activeRuns = _runs;
+    _activeLight = light;
     final out = <Polyline>[];
-    for (final pts in _marked(seg)) {
-      final thin = <LatLng>[pts.first];
-      for (var k = 1; k < pts.length - 1; k++) {
-        if (_dM(thin.last, pts[k]) >= 4) thin.add(pts[k]);
+    if (marks.isEmpty) {
+      if (seg.length >= 2) _addStretch(out, widget.segT0, widget.segT1, light);
+    } else {
+      // in time order: the later lap lies over the earlier one
+      for (final m in [...marks]..sort((a, b) => a.t0.compareTo(b.t0))) {
+        _addStretch(out, m.t0, m.t1, light);
       }
-      thin.add(pts.last);
-      out.add(Polyline(
-        points: thin,
-        color: light ? Colors.white : const Color(0xFF616161),
-        strokeWidth: 4.5 + 2 * 1.5,
-      ));
     }
-    return _contourCache = out;
+    return _activeCache = out;
   }
+
+  void _addStretch(List<Polyline> out, double t0, double t1, bool light) {
+    double tOf(int n) => widget.series.t[_idx[_keep[n]]];
+    final p0 = _pointAt(t0), p1 = _pointAt(t1);
+    final whole = <LatLng>[if (p0 != null) p0];
+    final parts = <Polyline>[];
+    for (final r in _runs) {
+      if (tOf(r.b) <= t0) continue;
+      if (tOf(r.a) >= t1) break;
+      final pts = <LatLng>[if (tOf(r.a) <= t0 && p0 != null) p0];
+      for (var n = r.a; n <= r.b; n++) {
+        final t = tOf(n);
+        if (t <= t0 || t >= t1) continue;
+        final p = _all[_keep[n]];
+        pts.add(p);
+        if (n > r.a || whole.isEmpty) whole.add(p); // a run starts on the last point of the one before
+      }
+      if (tOf(r.b) >= t1 && p1 != null) pts.add(p1);
+      if (pts.length >= 2) parts.add(Polyline(points: pts, color: r.c, strokeWidth: 4.5));
+    }
+    if (p1 != null) whole.add(p1);
+    if (whole.length < 2 || parts.isEmpty) return;
+    out.add(Polyline(
+      points: whole,
+      color: light ? Colors.white : const Color(0xFF616161),
+      strokeWidth: 4.5 + 2 * 1.5,
+    ));
+    out.addAll(parts);
+  }
+
+  List<int> _keep = const []; // points of the thinned track, in _all
+  List<({int a, int b, Color c})> _runs = const []; // stretches of one colour, in _keep
 
   List<Polyline> _colored() {
     final key = Object.hash(
         widget.series, widget.colorMode, widget.run, widget.zones.uppers.join(','), widget.zones.paceBoundsSec.join(','));
     if (key == _coloredKey && _coloredCache != null) return _coloredCache!;
     _coloredKey = key;
-    return _coloredCache = _buildColored();
+    _buildRuns();
+    return _coloredCache = [
+      for (final r in _runs)
+        Polyline(points: [for (var n = r.a; n <= r.b; n++) _all[_keep[n]]], color: r.c, strokeWidth: 4.5),
+    ];
   }
 
   /// Few long polylines instead of hundreds of short ones: colours are
   /// rounded to 10 steps and neighbours of the same colour are merged, and
   /// the points are thinned to ~1 per 4 m. Much lighter to draw each frame.
-  List<Polyline> _buildColored() {
-    if (widget.colorMode == 'none' || _all.length < 2) return const [];
+  void _buildRuns() {
+    _keep = const [];
+    _runs = const [];
+    if (widget.colorMode == 'none' || _all.length < 2) return;
     final f = _scale();
     // thin: keep a point every ~4 m of track
     final keep = <int>[0];
@@ -1436,27 +1477,25 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     keep.add(_all.length - 1);
     // colour level (0..9) of a point
     int? level(int k) {
-      final i = _idx[k];
-      final u = f(i);
+      final u = f(_idx[k]);
       return u == null ? null : (u * 9).round();
     }
 
-    final out = <Polyline>[];
-    var pts = <LatLng>[_all[keep.first]];
-    int? cur = level(keep.first);
     Color colOf(int? l) => l == null ? Colors.grey : _rampAt(l / 9);
+    final runs = <({int a, int b, Color c})>[];
+    var a = 0;
+    int? cur = level(keep.first);
     for (var n = 1; n < keep.length; n++) {
-      final k = keep[n];
-      final l = level(k);
-      pts.add(_all[k]);
-      if (l != cur && pts.length >= 6) {
-        out.add(Polyline(points: pts, color: colOf(cur), strokeWidth: 4.5));
-        pts = <LatLng>[_all[k]];
+      final l = level(keep[n]);
+      if (l != cur && n - a >= 5) {
+        runs.add((a: a, b: n, c: colOf(cur)));
+        a = n;
         cur = l;
       }
     }
-    if (pts.length >= 2) out.add(Polyline(points: pts, color: colOf(cur), strokeWidth: 4.5));
-    return out;
+    if (keep.length - 1 > a) runs.add((a: a, b: keep.length - 1, c: colOf(cur)));
+    _keep = keep;
+    _runs = runs;
   }
 
   String get _nextMode => switch (widget.colorMode) {
@@ -2622,4 +2661,21 @@ double paceRamp(List<int> bounds, double sec) {
     if (sec >= mids[k + 1]) return (k + (mids[k] - sec) / (mids[k] - mids[k + 1])) / n;
   }
   return 1;
+}
+
+/// Heart rate for the track colour: a gap of up to [maxS] seconds takes the nearer neighbour,
+/// a longer one stays empty (grey on the map).
+List<double> fillShortGaps(List<double> v, List<double> t, {double maxS = 10}) {
+  final out = List<double>.of(v);
+  var last = -1;
+  for (var i = 0; i < v.length; i++) {
+    if (v[i].isNaN) continue;
+    if (last >= 0 && i - last > 1 && t[i] - t[last] <= maxS) {
+      for (var k = last + 1; k < i; k++) {
+        out[k] = t[k] - t[last] <= t[i] - t[k] ? v[last] : v[i];
+      }
+    }
+    last = i;
+  }
+  return out;
 }
