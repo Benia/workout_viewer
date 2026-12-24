@@ -12,6 +12,7 @@ import '../l10n.dart';
 import '../models/palette.dart';
 import '../services/folder_store.dart';
 import '../services/vo2max.dart';
+import '../widgets/change_span.dart';
 import '../widgets/zoom_pan.dart';
 import '../widgets/summary_view.dart' show SummaryCard, blockDeco, blockGap, blockListPad;
 
@@ -441,7 +442,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
                         TextSpan(
                             text: 'VO₂max ${_f1(pts[_sel!].v)}',
                             style: TextStyle(color: cV, fontWeight: FontWeight.w800)),
-                        if (_sel! > 0) _change(pts[_sel! - 1].v, pts[_sel!].v, pal),
+                        if (_sel! > 0) changeSpan(pts[_sel! - 1].v, pts[_sel!].v, pal),
                         const TextSpan(text: ' · '),
                         TextSpan(
                             text: '${tr('оценка', 'score')} ${pts[_sel!].s}',
@@ -467,15 +468,6 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
         ]),
       ),
     );
-  }
-
-  /// Change since the point before, of the figures as they are shown: green up, red down.
-  TextSpan _change(double before, double now, Palette pal) {
-    final d = (now * 10).round() - (before * 10).round();
-    return TextSpan(
-        text: ' ${d > 0 ? '+' : d < 0 ? '−' : ''}${_f1(d.abs() / 10)}',
-        style: TextStyle(
-            color: d == 0 ? pal.muted : (d > 0 ? pal.down : pal.up), fontWeight: FontWeight.w800)); // pal.down = green
   }
 
   Widget _fitness(Palette pal, double v, double age) {

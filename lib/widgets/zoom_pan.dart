@@ -159,7 +159,7 @@ class _ZoomPanState extends State<ZoomPan> {
                   () => LongPressGestureRecognizer(duration: const Duration(milliseconds: 400)),
                   (r) => r
                     ..onLongPressStart = (d) {
-                      HapticFeedback.mediumImpact();
+                      HapticFeedback.vibrate(); // the phone's own "long press"
                       _scrub(d.localPosition);
                     }
                     ..onLongPressMoveUpdate = ((d) => _scrub(d.localPosition))

@@ -16,6 +16,7 @@ import '../services/series_processor.dart';
 import '../services/workout_loader.dart';
 import '../services/workout_naming.dart';
 import '../services/workout_stats.dart';
+import 'change_span.dart';
 import 'segments_block.dart';
 import 'workout_chart.dart' show fmtHms;
 import 'zoom_pan.dart';
@@ -274,6 +275,8 @@ class _AnalysisViewState extends State<AnalysisView> {
     return [for (final g in groups) g.first];
   }
 
+  Map<String, double> _before = {}; // by uri: VO₂max of the workout before, ticked or not
+
   Map<String, List<String>> _copies = {}; // file shown -> all the files of that workout
 
   bool _picked(FolderFile f) => (_copies[f.uri] ?? [f.uri]).any(_sel.contains);
@@ -405,6 +408,10 @@ class _AnalysisViewState extends State<AnalysisView> {
         if (_picked(f) && _cache[_key(f)] != null) (f, _cache[_key(f)]!),
     ]..sort((a, b) => (a.$2.start ?? FolderStore.whenOf(a.$1).millisecondsSinceEpoch)
         .compareTo(b.$2.start ?? FolderStore.whenOf(b.$1).millisecondsSinceEpoch));
+    _before = vo2Before([
+      for (final f in _files)
+        if (_cache[_key(f)] case final it?) (f.uri, _catOf(f), it.start ?? FolderStore.whenOf(f).millisecondsSinceEpoch, it.vo2),
+    ]);
     final present = {for (final f in _files) _catOf(f)};
     final cats = ['all', ..._cats.where(present.contains)];
     final waiting = shown.where((f) => _picked(f) && _missing(f)).length;
@@ -575,7 +582,7 @@ class _AnalysisViewState extends State<AnalysisView> {
 
   Widget _chart(List<(FolderFile, AnItem)> items, _AnPainter Function(ZoomView, int?) painter) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: _AnChart(items: items, pal: pal, painter: painter),
+        child: _AnChart(items: items, before: _before, pal: pal, painter: painter),
       );
 }
 
@@ -592,6 +599,20 @@ List<List<FolderFile>> groupCopies(Iterable<FolderFile> files, int? Function(Fol
     if (g.length > 1) g.sort((a, b) => b.modified.compareTo(a.modified));
   }
   return groups.values.toList();
+}
+
+/// VO₂max of the workout before, by key, from (key, kind, start in ms, VO₂max): of the same kind
+/// (the watch keeps running and cycling apart), the ones without a value passed over.
+Map<String, double> vo2Before(List<(String, String, int, double?)> all) {
+  final last = <String, double>{};
+  final out = <String, double>{};
+  for (final (key, kind, _, v) in [...all]..sort((a, b) => a.$3.compareTo(b.$3))) {
+    if (v == null) continue;
+    final b = last[kind];
+    if (b != null) out[key] = b;
+    last[kind] = v;
+  }
+  return out;
 }
 
 /// Scrolls as usual, but keeps the sliver under [mark] in its place on the screen when the
@@ -649,9 +670,10 @@ class _KeepPlacePosition extends ScrollPositionWithSingleContext {
 /// finger then goes from workout to workout.
 class _AnChart extends StatefulWidget {
   final List<(FolderFile, AnItem)> items;
+  final Map<String, double> before;
   final Palette pal;
   final _AnPainter Function(ZoomView, int?) painter;
-  const _AnChart({required this.items, required this.pal, required this.painter});
+  const _AnChart({required this.items, required this.before, required this.pal, required this.painter});
 
   @override
   State<_AnChart> createState() => _AnChartState();
@@ -736,7 +758,7 @@ class _AnChartState extends State<_AnChart> {
                   offset: Offset(_left ? _AnPainter.left : -_AnPainter.right, _dy ?? -_gap),
                   child: TapRegion(
                     groupId: this,
-                    child: GestureDetector(onTap: _close, child: _WorkoutCard(widget.items[k], widget.pal)),
+                    child: GestureDetector(onTap: _close, child: _WorkoutCard(widget.items[k], widget.before[widget.items[k].$1.uri], widget.pal)),
                   ),
                 ),
               );
@@ -759,8 +781,9 @@ class _AnChartState extends State<_AnChart> {
 /// What a tapped workout was: date, distance, time, pulse, pace, VO₂max, kind, effect.
 class _WorkoutCard extends StatelessWidget {
   final (FolderFile, AnItem) item;
+  final double? before; // VO₂max of the workout before
   final Palette pal;
-  const _WorkoutCard(this.item, this.pal);
+  const _WorkoutCard(this.item, this.before, this.pal);
 
   @override
   Widget build(BuildContext context) {
@@ -809,7 +832,10 @@ class _WorkoutCard extends StatelessWidget {
                   ),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 1.5),
-                    child: Text(r.$2,
+                    child: Text.rich(
+                        TextSpan(text: r.$2, children: [
+                          if (r.$1 == 'VO₂max' && it.vo2 != null && before != null) changeSpan(before!, it.vo2!, pal),
+                        ]),
                         maxLines: 1,
                         softWrap: false,
                         style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: pal.text)),

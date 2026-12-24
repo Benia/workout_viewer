@@ -71,6 +71,18 @@ void main() {
     expect(g[1].first.name, '25290417743_ACTIVITY.fit'); // the newest file
   });
 
+  test('VO2max before: the last one of the same kind, in time order', () {
+    expect(
+        vo2Before([
+          ('d', 'run', 40, 44.5),
+          ('a', 'run', 10, 44.0),
+          ('ride', 'bike', 20, 50.0),
+          ('b', 'run', 30, null),
+          ('ride2', 'bike', 50, 49.0),
+        ]),
+        {'d': 44.0, 'ride2': 50.0});
+  });
+
   testWidgets('the list keeps its place when the blocks above it come and go', (t) async {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(400, 600);

@@ -1095,9 +1095,9 @@ class _ChartPainter extends CustomPainter {
     if (showPower) _powerLine(canvas);
     if (showCadence) _cadence(canvas);
     _line(canvas, series.paceMin, yPace, paceColor, 2.0,
-        gapColor: paceColor, keep: series.paceExt.map((e) => e.abs() - 1).toSet());
+        gapColor: paceColor, keep: series.paceExtSet);
     _line(canvas, series.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), hrColor, 2.2,
-        keep: series.hrExt.map((e) => e.abs() - 1).toSet(),
+        keep: series.hrExtSet,
         gapColor: pal.hrGap);
     _selection(canvas);
     _excludedLaps(canvas);
@@ -1105,6 +1105,7 @@ class _ChartPainter extends CustomPainter {
     _cursor(canvas);
     _selHandles(canvas);
     canvas.restore();
+    _lastPps = pps;
 
     _axes(canvas, size);
     if (outlined) {
@@ -1112,6 +1113,10 @@ class _ChartPainter extends CustomPainter {
       paintBandOutline(canvas, Rect.fromLTRB(0, plot.bottom + 2, size.width, size.height), pal.outline, pal.gap);
     }
   }
+
+  TextPainter _pauseText(Pause p) => _tp('${tr('пауза', 'pause')} ${_fmtHms(p.len)}', pal.text, 10, true);
+  Rect _pauseBox(double cx, TextPainter lbl) => Rect.fromCenter(
+      center: Offset(cx, plot.top + plot.height * 0.45), width: lbl.width + 8, height: lbl.height + 4);
 
   /// Squeezed pauses: hatched band with the real pause length.
   void _pauses(Canvas c) {
@@ -1132,12 +1137,8 @@ class _ChartPainter extends CustomPainter {
       }
       c.restore();
       final cx = r.center.dx;
-      const hrTxt = '';
-      final lbl = _tp('${tr('пауза', 'pause')} ${_fmtHms(p.len)}$hrTxt', pal.text, 10, true);
-      final box = Rect.fromCenter(
-          center: Offset(cx, plot.top + plot.height * 0.45),
-          width: lbl.width + 8,
-          height: lbl.height + 4);
+      final lbl = _pauseText(p);
+      final box = _pauseBox(cx, lbl);
       c.drawRRect(RRect.fromRectAndRadius(box, const Radius.circular(4)),
           Paint()..color = pal.tagBg.withOpacity(0.9));
       lbl.paint(c, box.topLeft + const Offset(4, 2));
@@ -1170,13 +1171,19 @@ class _ChartPainter extends CustomPainter {
     }
   }
 
+  static final _ranges95 = Expando<(double, double)>();
+
+  /// 5th and 95th percentile, sorted out once per workout and not in every frame.
+  static (double, double) _range(List<double> v, bool Function(double) ok) => _ranges95[v] ??= () {
+        final fin = v.where(ok).toList()..sort();
+        return fin.length < 20 ? (0.0, 0.0) : (fin[(fin.length * 0.05).floor()], fin[(fin.length * 0.95).floor()]);
+      }();
+
   /// Efficiency: metres per heartbeat, own scale (5th..95th percentile).
   void _effLine(Canvas c) {
     final v = series.eff;
     if (v.isEmpty) return;
-    final fin = v.where((x) => x.isFinite).toList()..sort();
-    if (fin.length < 20) return;
-    final lo = fin[(fin.length * 0.05).floor()], hi = fin[(fin.length * 0.95).floor()];
+    final (lo, hi) = _range(v, (x) => x.isFinite);
     if (hi - lo < 1e-6) return;
     const col = Color(0xFFE0A800); // dark yellow by day, orange at night: purple is the distance axis
     final color = pal.dark ? const Color(0xFFFFA726) : col;
@@ -1193,9 +1200,7 @@ class _ChartPainter extends CustomPainter {
   void _powerLine(Canvas c) {
     final v = series.pow;
     if (v.isEmpty) return;
-    final fin = v.where((x) => x.isFinite && x > 0).toList()..sort();
-    if (fin.length < 20) return;
-    final lo = fin[(fin.length * 0.05).floor()], hi = fin[(fin.length * 0.95).floor()];
+    final (lo, hi) = _range(v, (x) => x.isFinite && x > 0);
     if (hi - lo < 1e-6) return;
     final color = pal.dark ? const Color(0xFF66BB6A) : const Color(0xFF2E7D32);
     _line(
@@ -1391,90 +1396,31 @@ class _ChartPainter extends CustomPainter {
     }
   }
 
-  double _eLo = 0, _eHi = 1;
-  double _eleY(double e) => plot.bottom - 2 - (e - _eLo) / (_eHi - _eLo) * plot.height * 0.22;
-
-  void _elevation(Canvas c) {
-    final (a, b) = _vis();
-    var lo = double.infinity, hi = -double.infinity;
-    for (final e in series.ele) {
-      if (e.isNaN) continue;
-      lo = math.min(lo, e);
-      hi = math.max(hi, e);
-    }
-    if (!lo.isFinite || hi - lo < 1) {
-      lo = (lo.isFinite ? lo : 0) - 5;
-      hi = lo + 10;
-    }
-    _eLo = lo;
-    _eHi = hi;
-    double y(double e) => _eleY(e);
-    final path = Path()..moveTo(xT(series.t[a]), plot.bottom);
-    for (var i = a; i <= b; i++) {
-      path.lineTo(xT(series.t[i]), y(series.ele[i]));
-    }
-    path
-      ..lineTo(xT(series.t[b]), plot.bottom)
-      ..close();
-    c.drawPath(path, Paint()..color = eleFill.withOpacity(0.18));
-    _slopeBand(c, a, b);
-    final edge = Path();
-    for (var i = a; i <= b; i++) {
-      final p = Offset(xT(series.t[i]), y(series.ele[i]));
-      i == a ? edge.moveTo(p.dx, p.dy) : edge.lineTo(p.dx, p.dy);
-    }
-    c.drawPath(
-        edge,
-        Paint()
-          ..color = eleFill
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5);
+  double _eleY(double e) {
+    final (lo, hi) = series.eleRange;
+    return plot.bottom - 2 - (e - lo) / (hi - lo) * plot.height * 0.22;
   }
 
-  /// Depth of the coloured band under the elevation line, and how it dissolves downwards.
-  static const _bandH = 34.0;
-  static const _bandFade = [(0.0, 0.51), (0.25, 0.3), (0.6, 0.1), (1.0, 0.0)];
+  /// Same zoom as in the frame before (or as good as): what is laid out then can be kept.
+  static bool _samePps(double a, double b) => (a - b).abs() <= b * 1e-6;
+  static double _lastPps = 0; // of the frame before
+  static _EleShape? _ele;
 
-  /// Under the elevation line: red uphill, green downhill, the steeper the stronger (the same
-  /// in every workout, see [slopeShare]), dense at the line and gone [_bandH] px below.
-  void _slopeBand(Canvas c, int a, int b) {
-    if (b <= a) return;
-    final slope = series.slope;
-    // a power of two, counted from the start of the workout: the same points are taken while the
-    // chart moves, so the band does not shimmer
-    var every = 1;
-    while (every * 2 <= (b - a) / (plot.width / 1.5)) {
-      every *= 2;
+  void _elevation(Canvas c) {
+    final x0 = d0 * pps, w = plot.width; // place on the endless strip of the whole workout, px
+    final total = series.toD(series.t.last) * pps;
+    var e = _ele;
+    if (e == null || !e.fits(this, math.max(0.0, x0), math.min(total, x0 + w))) {
+      e?.dispose();
+      // while the zoom changes, only what is seen; else a width more on each side, so that
+      // scrolling and playback just move the ready shape
+      final more = _samePps(pps, _lastPps) ? w : 2.0;
+      e = _ele = _EleShape(this, math.max(0.0, x0 - more), math.min(total, x0 + w + more));
     }
-    final pos = <Offset>[], cols = <Color>[], tri = <int>[];
-    var n = 0;
-    void column(int i) {
-      final e = series.ele[i];
-      if (e.isNaN) return;
-      final x = xT(series.t[i]), y0 = _eleY(e);
-      final col = Color.lerp(eleFill, slope[i] > 0 ? pal.up : pal.down, slopeShare(slope[i]))!;
-      for (final (f, o) in _bandFade) {
-        pos.add(Offset(x, y0 + _bandH * f));
-        cols.add(col.withOpacity(o));
-      }
-      if (n > 0) {
-        for (var m = 0; m < 3; m++) {
-          final q = (n - 1) * 4 + m;
-          tri.addAll([q, q + 1, q + 4, q + 1, q + 5, q + 4]);
-        }
-      }
-      n++;
-    }
-
-    column(a);
-    for (var i = (a ~/ every + 1) * every; i < b; i += every) {
-      column(i);
-    }
-    column(b);
-    if (n < 2) return;
-    final v = ui.Vertices(ui.VertexMode.triangles, pos, colors: cols, indices: tri);
-    c.drawVertices(v, BlendMode.dst, Paint());
-    v.dispose();
+    c.save();
+    c.translate(plot.left + e.from - x0, 0);
+    e.draw(c);
+    c.restore();
   }
 
   void _laps(Canvas c) {
@@ -1686,85 +1632,51 @@ class _ChartPainter extends CustomPainter {
     }
   }
 
+  static _Labels? _labels;
+
+  /// Values at the lines. Which ones are shown, and on which side of the line, is worked out for
+  /// the whole workout at once: they used to depend on the edge of the window and flashed while
+  /// the chart moved.
   void _valueLabels(Canvas c) {
-    const steps = [10.0, 20.0, 30.0, 60.0, 120.0, 300.0, 600.0];
-    var step = steps.last;
-    for (final s in steps) {
-      if (s * pps >= 46) {
-        step = s;
-        break;
-      }
+    final x0 = d0 * pps, w = plot.width;
+    var l = _labels;
+    if (l == null || !l.fits(this, x0, x0 + w)) {
+      final all = _samePps(pps, _lastPps);
+      l = _labels = _Labels(this, all ? double.negativeInfinity : x0 - 60, all ? double.infinity : x0 + w + 60);
     }
-    // zoomed in to 30 s or less: a tag every 5 s (elevation too)
-    if (t1 - t0 <= 30) step = 5.0;
-
-    // peaks and troughs first; grid labels avoid them
-    final hrX = _extremaLabels(c, series.hrExt, series.hr,
-        (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), hrColor, (v) => '${v.round()}',
-        invert: false);
-    final paceX = _extremaLabels(c, series.paceExt, series.paceMin, yPace, paceColor, _fmtPace,
-        invert: true, skip: (v) => v >= paceHi);
-    bool near(List<double> xs, double x) => xs.any((e) => (e - x).abs() < 40);
-
-    var eleRight = -1e9; // right edge of the last elevation digits drawn
-    for (var t = (t0 / step).ceil() * step; t <= t1; t += step) {
-      final i = series.indexNearTime(t);
-      if ((series.t[i] - t).abs() > 5) continue;
-      final x = xT(t);
-      final h = series.hr[i];
-      if (!h.isNaN && !near(hrX, x)) {
-        final y = yHr(h.clamp(hrLo, hrHi).toDouble());
-        _tag(c, '${h.round()}', x, y, hrColor, pal.tagBg, above: true);
-      }
-      final p = series.paceMin[i];
-      if (p.isFinite && p < paceHi && !near(paceX, x)) {
-        _tag(c, _fmtPace(p), x, yPace(p), paceColor, pal.tagBg, above: false);
-      }
-      if (showCadence) {
-        final cd = series.cad[i];
-        if (!cd.isNaN) {
-          _tag(c, '${cd.round()}', x, yCad(cd), cadColor, pal.tagBg, above: true);
-        }
-      }
-      final e = series.ele[i];
-      if (!e.isNaN) {
-        final dig = _tp('${e.round()}', pal.eleText, 10, false);
-        final w = dig.width;
-        // a stop (distance axis) or tight zoom: skip digits that would cover the previous ones
-        if (x - w / 2 >= eleRight + 4) {
-          eleRight = x + w / 2;
-          // just under the elevation line, kept inside the plot
-          final y0 = math.min(_eleY(e) + 2, plot.bottom - dig.height);
-          dig.paint(c, Offset(x - w / 2, y0));
-        }
-      }
+    final dx = plot.left - x0;
+    void draw(_Tag t, Rect box) {
+      final r = RRect.fromRectAndRadius(box, const Radius.circular(3));
+      c.drawRRect(r, _fill..color = pal.tagBg.withOpacity(0.9));
+      c.drawRRect(
+          r,
+          _stroke
+            ..color = t.color
+            ..strokeWidth = 0.7);
+      t.tp.paint(c, Offset(box.left + 3, box.top + 1));
     }
-  }
 
-  /// Labels at local extrema in view. Returns their x positions.
-  /// [invert]: for pace a minimum value is drawn higher (faster).
-  List<double> _extremaLabels(Canvas c, List<int> ext, List<double> v,
-      double Function(double) y, Color col, String Function(double) fmt,
-      {required bool invert, bool Function(double)? skip}) {
-    final xs = <double>[];
-    final lastX = <bool, double>{};
-    for (final e in ext) {
-      final i = e.abs() - 1;
-      final t = series.t[i];
-      if (t < t0 || t > t1) continue;
-      final val = v[i];
-      if (val.isNaN || (skip != null && skip(val))) continue;
-      final x = xT(t);
-      final peak = e > 0;
-      final up = invert ? !peak : peak; // drawn on the upper side of the line
-      final prev = lastX[up];
-      if (prev != null && x - prev < 34) continue; // too dense at this zoom
-      lastX[up] = x;
-      final yy = y(val);
-      _tag(c, fmt(val), x, yy, col, pal.tagBg, above: up, force: true);
-      xs.add(x);
+    // tags at the very edge are held back to be seen whole, unless another one stands there
+    final near = <Rect>[], held = <(_Tag, Rect)>[];
+    for (final t in l.tags) {
+      if (t.x < x0 || t.x > x0 + w) continue;
+      final box = t.box.translate(dx, 0);
+      final left = box.left.clamp(plot.left + 1, math.max(plot.left + 1, plot.right - box.width - 1)).toDouble();
+      if (left != box.left) {
+        held.add((t, Rect.fromLTWH(left, box.top, box.width, box.height)));
+        continue;
+      }
+      if (box.left < plot.left + 60 || box.right > plot.right - 60) near.add(box);
+      draw(t, box);
     }
-    return xs;
+    for (final (t, box) in held) {
+      if (near.any((r) => r.overlaps(box))) continue;
+      near.add(box);
+      draw(t, box);
+    }
+    for (final (at, tp) in l.digits) {
+      if (at.dx + tp.width > x0 && at.dx < x0 + w) tp.paint(c, at.translate(dx, 0));
+    }
   }
 
   void _cursor(Canvas c) {
@@ -1984,50 +1896,6 @@ class _ChartPainter extends CustomPainter {
     tp.paint(c, Offset(dx, dy));
   }
 
-  /// Value tag. Tags never overlap: a tag that would cover an earlier one is
-  /// moved up or down; if no free place is found it is skipped (unless [force]).
-  /// Value tag next to its line at height [lineY]. Tags never overlap.
-  /// Placement order stays tight around the line: preferred side, the other
-  /// side, then one step further out on each side. If nothing is free the tag
-  /// is skipped (or drawn at the preferred place when [force]).
-  void _tag(Canvas c, String s, double cx, double lineY, Color fg, Color bg,
-      {bool above = true, bool force = false}) {
-    final tp = _tp(s, fg, 9.5, false);
-    final w = tp.width + 6, h = tp.height + 2;
-    var x = cx - w / 2;
-    // keep the whole tag inside the plot
-    x = x.clamp(plot.left + 1, math.max(plot.left + 1, plot.right - w - 1)).toDouble();
-    const gap = 3.0;
-    final up0 = lineY - gap - h; // just above the line
-    final dn0 = lineY + gap; // just below the line
-    final step = h + 2;
-    final tops = above
-        ? [up0, dn0, up0 - step, dn0 + step]
-        : [dn0, up0, dn0 + step, up0 - step];
-    Rect? box;
-    for (final top in tops) {
-      final cand = Rect.fromLTWH(x, top, w, h);
-      if (cand.top < plot.top || cand.bottom > plot.bottom) continue;
-      if (_placed.every((p) => !p.overlaps(cand))) {
-        box = cand;
-        break;
-      }
-    }
-    if (box == null) {
-      if (!force) return;
-      box = Rect.fromLTWH(x, tops.first.clamp(plot.top, plot.bottom - h).toDouble(), w, h);
-    }
-    _placed.add(box.inflate(1));
-    final r = RRect.fromRectAndRadius(box, const Radius.circular(3));
-    c.drawRRect(r, _fill..color = bg.withOpacity(0.9));
-    c.drawRRect(
-        r,
-        _stroke
-          ..color = fg
-          ..strokeWidth = 0.7);
-    tp.paint(c, Offset(box.left + 3, box.top + 1));
-  }
-
   @override
   bool shouldRepaint(covariant _ChartPainter old) =>
       old.plotTop != plotTop ||
@@ -2054,6 +1922,258 @@ class _ChartPainter extends CustomPainter {
       old.showEff != showEff ||
       old.showPower != showPower ||
       old.curve != curve;
+}
+
+/// The ground under a stretch of the workout: pale fill, slope colours, line. In px from [from],
+/// on the strip of the whole workout at one zoom.
+class _EleShape {
+  final double from, to;
+  final double pps, bottom, height;
+  final ProcessedSeries series;
+  final bool byDistance;
+  final Palette pal;
+  final Path _fill = Path(), _edge = Path();
+  ui.Vertices? _band;
+
+  /// Depth of the coloured band under the elevation line, and how it dissolves downwards.
+  static const _bandH = 34.0;
+  static const _bandFade = [(0.0, 0.51), (0.25, 0.3), (0.6, 0.1), (1.0, 0.0)];
+
+  _EleShape(_ChartPainter p, this.from, this.to)
+      : pps = p.pps,
+        bottom = p.plot.bottom,
+        height = p.plot.height,
+        series = p.series,
+        byDistance = p.series.byDistance,
+        pal = p.pal {
+    final s = series;
+    final a = math.max(0, s.lowerBound(s.fromD(from / pps)) - 1);
+    final b = math.min(s.length - 1, s.lowerBound(s.fromD(to / pps)) + 1);
+    if (b <= a || s.ele[a].isNaN) return;
+    double x(int i) => s.toD(s.t[i]) * pps - from;
+    final xa = x(a), xb = x(b);
+    _fill.moveTo(xa, bottom);
+    for (var i = a; i <= b; i++) {
+      final px = x(i), y = p._eleY(s.ele[i]);
+      _fill.lineTo(px, y);
+      i == a ? _edge.moveTo(px, y) : _edge.lineTo(px, y);
+    }
+    _fill
+      ..lineTo(xb, bottom)
+      ..close();
+
+    // Under the line: red uphill, green downhill, the steeper the stronger (the same in every
+    // workout, see [slopeShare]), dense at the line and gone [_bandH] px below. A column about
+    // every 3 px, always at the same points of the workout.
+    var every = 1;
+    while (every * 2 <= (b - a) * 3 / math.max(1.0, xb - xa)) {
+      every *= 2;
+    }
+    final pos = <Offset>[], cols = <Color>[], tri = <int>[];
+    void column(int i) {
+      final n = pos.length;
+      final px = x(i), y = p._eleY(s.ele[i]), g = s.slope[i];
+      final col = Color.lerp(pal.ele, g > 0 ? pal.up : pal.down, slopeShare(g))!;
+      for (final (f, o) in _bandFade) {
+        pos.add(Offset(px, y + _bandH * f));
+        cols.add(col.withOpacity(o));
+      }
+      if (n > 0) {
+        for (var q = n - 4; q < n - 1; q++) {
+          tri.addAll([q, q + 1, q + 4, q + 1, q + 5, q + 4]);
+        }
+      }
+    }
+
+    column(a);
+    for (var i = (a ~/ every + 1) * every; i < b; i += every) {
+      column(i);
+    }
+    column(b);
+    _band = ui.Vertices(ui.VertexMode.triangles, pos, colors: cols, indices: tri);
+  }
+
+  bool fits(_ChartPainter p, double a, double b) =>
+      identical(series, p.series) &&
+      identical(pal, p.pal) &&
+      byDistance == p.series.byDistance &&
+      bottom == p.plot.bottom &&
+      height == p.plot.height &&
+      _ChartPainter._samePps(p.pps, pps) &&
+      a >= from - 1 &&
+      b <= to + 1;
+
+  void draw(Canvas c) {
+    c.drawPath(_fill, Paint()..color = pal.ele.withOpacity(0.18));
+    final v = _band;
+    if (v != null) c.drawVertices(v, BlendMode.dst, Paint());
+    c.drawPath(
+        _edge,
+        Paint()
+          ..color = pal.ele
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5);
+  }
+
+  void dispose() {
+    _band?.dispose();
+    _band = null;
+  }
+}
+
+class _Tag {
+  final double x; // of the value itself
+  final Rect box;
+  final TextPainter tp;
+  final Color color;
+  const _Tag(this.x, this.box, this.tp, this.color);
+}
+
+/// Values shown at the lines, placed on the strip of the whole workout at one zoom (px): the
+/// choice and the places do not depend on what part of it is on the screen.
+class _Labels {
+  final double from, to;
+  final List<Object?> key;
+  final double pps;
+  final List<_Tag> tags = [];
+  final List<(Offset, TextPainter)> digits = []; // elevation
+  final Map<int, List<Rect>> _placed = {}; // by 64 px of the strip
+
+  static List<Object?> _keyOf(_ChartPainter p) => [
+        p.series, p.series.byDistance, p.pal, p.lang, p.plot.top, p.plot.bottom, p.plot.width, //
+        p.hrLo, p.hrHi, p.paceLo, p.paceHi, p.speedTop, speedMode, p.showCadence, p.lapFlags,
+      ];
+
+  bool fits(_ChartPainter p, double a, double b) {
+    if (a < from || b > to || !_ChartPainter._samePps(p.pps, pps)) return false;
+    final k = _keyOf(p);
+    for (var i = 0; i < k.length; i++) {
+      if (k[i] != key[i]) return false;
+    }
+    return true;
+  }
+
+  void _occupy(Rect r) {
+    for (var k = (r.left / 64).floor(); k <= (r.right / 64).floor(); k++) {
+      (_placed[k] ??= []).add(r);
+    }
+  }
+
+  bool _free(Rect r) {
+    for (var k = (r.left / 64).floor(); k <= (r.right / 64).floor(); k++) {
+      if (_placed[k]?.any((q) => q.overlaps(r)) ?? false) return false;
+    }
+    return true;
+  }
+
+  _Labels(_ChartPainter p, this.from, this.to)
+      : key = _keyOf(p),
+        pps = p.pps {
+    final s = p.series, plot = p.plot, pal = p.pal;
+    double xOf(double t) => s.toD(t) * pps;
+
+    /// Value tag next to its line at height [lineY]. Tags never overlap: the preferred side, the
+    /// other side, then one step further out on each side. If nothing is free the tag is
+    /// skipped (or stands at the preferred place when [force]).
+    void tag(String text, double x, double lineY, Color col, {bool above = true, bool force = false}) {
+      if (x < from || x > to) return;
+      final tp = _ChartPainter._tp(text, col, 9.5, false);
+      final w = tp.width + 6, h = tp.height + 2, left = x - w / 2;
+      const gap = 3.0;
+      final up0 = lineY - gap - h, dn0 = lineY + gap, step = h + 2;
+      final tops = above ? [up0, dn0, up0 - step, dn0 + step] : [dn0, up0, dn0 + step, up0 - step];
+      Rect? box;
+      for (final top in tops) {
+        final cand = Rect.fromLTWH(left, top, w, h);
+        if (cand.top < plot.top || cand.bottom > plot.bottom) continue;
+        if (_free(cand)) {
+          box = cand;
+          break;
+        }
+      }
+      if (box == null) {
+        if (!force) return;
+        box = Rect.fromLTWH(left, tops.first.clamp(plot.top, plot.bottom - h).toDouble(), w, h);
+      }
+      _occupy(box.inflate(1));
+      tags.add(_Tag(x, box, tp, col));
+    }
+
+    // what stands there already: pause lengths and lap flags
+    for (final q in s.pauses) {
+      final a = xOf(q.start), b = xOf(q.end);
+      if (b - a >= 3) _occupy(p._pauseBox((a + b) / 2, p._pauseText(q)));
+    }
+    if (p.lapFlags) {
+      for (final l in s.laps) {
+        final x = xOf(l.startSec);
+        _occupy(Rect.fromLTRB(x - 2, plot.top + 2, x + 18, plot.top + 27));
+      }
+    }
+
+    /// Peaks and troughs, those that have room. Returns their x positions, in order.
+    /// [invert]: for pace a minimum value is drawn higher (faster).
+    List<double> extrema(List<int> ext, List<double> v, double Function(double) y, Color col, String Function(double) fmt,
+        {required bool invert, bool Function(double)? skip}) {
+      final xs = <double>[];
+      final lastX = <bool, double>{};
+      for (final e in ext) {
+        final i = e.abs() - 1;
+        final val = v[i];
+        if (val.isNaN || (skip != null && skip(val))) continue;
+        final x = xOf(s.t[i]);
+        final up = invert ? e < 0 : e > 0; // drawn on the upper side of the line
+        final prev = lastX[up];
+        if (prev != null && x - prev < 34) continue; // too dense at this zoom
+        lastX[up] = x;
+        tag(fmt(val), x, y(val), col, above: up, force: true);
+        xs.add(x);
+      }
+      return xs;
+    }
+
+    double yHr(double v) => p.yHr(v.clamp(p.hrLo, p.hrHi).toDouble());
+    // peaks and troughs first; grid labels avoid them
+    final hrX = extrema(s.hrExt, s.hr, yHr, p.hrColor, (v) => '${v.round()}', invert: false);
+    final paceX = extrema(s.paceExt, s.paceMin, p.yPace, p.paceColor, _fmtPace, invert: true, skip: (v) => v >= p.paceHi);
+    bool near(List<double> xs, double x) {
+      var lo = 0, hi = xs.length;
+      while (lo < hi) {
+        final m = (lo + hi) >> 1;
+        xs[m] <= x - 40 ? lo = m + 1 : hi = m;
+      }
+      return lo < xs.length && xs[lo] < x + 40;
+    }
+
+    const steps = [10.0, 20.0, 30.0, 60.0, 120.0, 300.0, 600.0];
+    // zoomed in to 30 s or less: a tag every 5 s (elevation too)
+    final step = plot.width / pps <= 30 ? 5.0 : steps.firstWhere((v) => v * pps >= 46, orElse: () => steps.last);
+    var eleRight = double.negativeInfinity; // right edge of the last elevation digits
+    for (var t = (s.t.first / step).ceil() * step; t <= s.t.last; t += step) {
+      final x = xOf(t);
+      if (x > to) break;
+      final i = s.indexNearTime(t);
+      if ((s.t[i] - t).abs() > 5) continue;
+      final e = s.ele[i];
+      if (!e.isNaN) {
+        final dig = _ChartPainter._tp('${e.round()}', pal.eleText, 10, false);
+        // a stop (distance axis) or tight zoom: skip digits that would cover the previous ones
+        if (x - dig.width / 2 >= eleRight + 4) {
+          eleRight = x + dig.width / 2;
+          // just under the elevation line, kept inside the plot
+          if (x >= from) {
+            digits.add((Offset(x - dig.width / 2, math.min(p._eleY(e) + 2, plot.bottom - dig.height)), dig));
+          }
+        }
+      }
+      if (x < from) continue;
+      final h = s.hr[i];
+      if (!h.isNaN && !near(hrX, x)) tag('${h.round()}', x, yHr(h), p.hrColor);
+      final v = s.paceMin[i];
+      if (v.isFinite && v < p.paceHi && !near(paceX, x)) tag(_fmtPace(v), x, p.yPace(v), p.paceColor, above: false);
+      if (p.showCadence && !s.cad[i].isNaN) tag('${s.cad[i].round()}', x, p.yCad(s.cad[i]), p.cadColor);
+    }
+  }
 }
 
 String _fmtHms(double s) {

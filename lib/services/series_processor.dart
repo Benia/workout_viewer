@@ -72,6 +72,22 @@ class ProcessedSeries {
   late final bool hasCadence = cad.any((e) => e.isFinite);
   late final bool hasEffAny = eff.any((e) => e.isFinite);
 
+  /// Indices of the peaks and troughs.
+  late final Set<int> hrExtSet = {for (final e in hrExt) e.abs() - 1};
+  late final Set<int> paceExtSet = {for (final e in paceExt) e.abs() - 1};
+
+  /// Lowest and highest ground for the chart; a flat one gets a range of its own.
+  late final (double, double) eleRange = () {
+    var lo = double.infinity, hi = -double.infinity;
+    for (final e in ele) {
+      if (e < lo) lo = e;
+      if (e > hi) hi = e;
+    }
+    if (lo.isFinite && hi - lo >= 1) return (lo, hi);
+    lo = (lo.isFinite ? lo : 0) - 5;
+    return (lo, lo + 10);
+  }();
+
   /// Slope of the ground, %, over 25 m of the way on each side (up +, down -).
   late final List<double> slope = _slope();
   List<double> _slope() {
