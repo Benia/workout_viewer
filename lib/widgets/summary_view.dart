@@ -10,25 +10,33 @@ import '../models/palette.dart';
 import '../models/workout_point.dart';
 import '../services/series_processor.dart';
 import '../services/weather.dart';
+import 'wind.dart';
 import 'workout_chart.dart' show speedMode;
 
 String _num(double v, [int digits = 1]) => Lang.num(v.toStringAsFixed(digits));
 
-/// Weather emoji for a moment.
+/// Weather emoji for a moment; empty when the sky is not known.
 String weatherIcon(WeatherPoint w) {
-  if (w.precip > 0.2) return w.temp <= 0 ? '🌨' : '🌧';
-  if (w.cloud > 70) return '☁';
-  if (w.cloud > 30) return '⛅';
-  return '☀';
-}
-
-/// Compass point of a direction in degrees.
-String compass(double deg) {
-  const ru = ['С', 'СВ', 'В', 'ЮВ', 'Ю', 'ЮЗ', 'З', 'СЗ'];
-  const en = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-  const de = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
-  final i = (((deg % 360) + 22.5) ~/ 45) % 8;
-  return switch (Lang.code.value) { 'ru' => ru[i], 'de' => de[i], _ => en[i] };
+  switch (w.condition) {
+    case 0:
+      return '☀';
+    case 1:
+      return '⛅';
+    case 2 || 22:
+      return '☁';
+    case 3 || 13 || 15 || 16 || 17:
+      return '🌧';
+    case 4 || 7 || 12 || 18 || 19 || 20 || 21:
+      return '🌨';
+    case 6 || 14:
+      return '⛈';
+    case 8 || 11:
+      return '🌫';
+  }
+  if ((w.precip ?? 0) > 0.2) return w.temp <= 0 ? '🌨' : '🌧';
+  final c = w.cloud;
+  if (c == null) return '';
+  return c > 70 ? '☁' : (c > 30 ? '⛅' : '☀');
 }
 
 /// Block look of the cards: the old soft cards, or (switch «Outlined blocks», on by
@@ -113,59 +121,84 @@ Widget summaryRow(Palette pal, String label, String value, {Color? color}) => Pa
       ]),
     );
 
-/// Weather details: start and end of the workout.
+/// The weather window: start and end of the workout side by side, a line for each thing the
+/// source knows.
 class WeatherCard extends StatelessWidget {
   final WorkoutWeather w;
+  final DateTime from, to; // start and end of the workout, local time
   final Palette pal;
-  const WeatherCard({super.key, required this.w, required this.pal});
+  const WeatherCard({super.key, required this.w, required this.from, required this.to, required this.pal});
+
+  static Widget _line(String s, TextStyle st) => Text(s, style: st, maxLines: 1, softWrap: false);
 
   @override
   Widget build(BuildContext context) {
     final vs = TextStyle(color: pal.text, fontSize: 14, fontWeight: FontWeight.w600);
     final ls = TextStyle(color: pal.muted, fontSize: 13.5);
     final hs = TextStyle(color: pal.muted, fontSize: 12, fontWeight: FontWeight.w700);
-    TableRow row(String name, String a, String b) => TableRow(children: [
-          Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Text(name, style: ls)),
-          Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
-              child: Text(a, style: vs, textAlign: TextAlign.right)),
-          Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
-              child: Text(b, style: vs, textAlign: TextAlign.right)),
+    final ts = TextStyle(color: pal.text, fontSize: 18, fontWeight: FontWeight.w700);
+    Widget cell(Widget c, [double pad = 5]) => Padding(
+        padding: EdgeInsets.symmetric(vertical: pad), child: Align(alignment: Alignment.centerRight, child: c));
+    TableRow? line(String name, Object? a, Object? b, Widget Function(WeatherPoint) value) => a == null && b == null
+        ? null
+        : TableRow(children: [
+            Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: _line(name, ls)),
+            cell(a == null ? _line('—', vs) : value(w.start)),
+            cell(b == null ? _line('—', vs) : value(w.end)),
+          ]);
+    TableRow? row(String name, double? Function(WeatherPoint) of, {String unit = '', int digits = 1}) =>
+        line(name, of(w.start), of(w.end), (p) => _line('${_num(of(p)!, digits)}$unit', vs));
+    // "← E 0.8": where the wind blows to, where it comes from, how strong
+    Widget wind(WeatherPoint p) => Row(mainAxisSize: MainAxisSize.min, children: [
+          if (p.windFrom != null) ...[
+            Transform.rotate(
+                angle: (p.windFrom! + 180) * math.pi / 180,
+                child: const SizedBox(width: 15, height: 15, child: CustomPaint(painter: WindArrow()))),
+            const SizedBox(width: 3),
+          ],
+          _line('${p.windFrom == null ? '' : '${compass(p.windFrom!)} '}${_num(p.wind!, p.wind! < 9.95 ? 1 : 0)}', vs),
         ]);
-    String wind(WeatherPoint p) => '${_num(p.wind)} (${_num(p.gusts)}) ${compass(p.windFrom)}';
-    return Table(
-      columnWidths: const {0: FlexColumnWidth(1.3), 1: FlexColumnWidth(1), 2: FlexColumnWidth(1)},
-      children: [
-        TableRow(children: [
-          const SizedBox(),
-          Text(tr('Начало', 'Start'), style: hs, textAlign: TextAlign.right),
-          Text(tr('Конец', 'End'), style: hs, textAlign: TextAlign.right),
-        ]),
-        row(tr('Температура', 'Temperature'), '${weatherIcon(w.start)} ${_num(w.start.temp)}°',
-            '${weatherIcon(w.end)} ${_num(w.end.temp)}°'),
-        row(tr('Ощущается', 'Feels like'), '${_num(w.start.feels)}°', '${_num(w.end.feels)}°'),
-        row(tr('Влажность', 'Humidity'), '${w.start.humidity.round()} %', '${w.end.humidity.round()} %'),
-        row('${tr('Ветер (порывы)', 'Wind (gusts)')}, ${tr('м/с', 'm/s')}', wind(w.start), wind(w.end)),
-        row('${tr('Осадки', 'Precipitation')}, ${tr('мм', 'mm')}', _num(w.start.precip),
-            _num(w.end.precip)),
-        row(tr('Облачность', 'Cloud cover'), '${w.start.cloud.round()} %', '${w.end.cloud.round()} %'),
-        TableRow(children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-                switch (w.source) {
-                  'watch' => tr('Из часов', 'From the watch'),
-                  'visualcrossing' => 'Weather data by Visual Crossing',
-                  _ => 'Weather data by Open-Meteo.com',
-                },
-                style: TextStyle(color: pal.muted, fontSize: 11)),
-          ),
-          const SizedBox(),
-          const SizedBox(),
-        ]),
-      ],
-    );
+    Widget temp(WeatherPoint p) => _line('${weatherIcon(p)} ${_num(p.temp)}°'.trim(), ts);
+    Widget head(String name, DateTime t) => Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          _line(name, hs),
+          _line('${'${t.hour}'.padLeft(2, '0')}:${'${t.minute}'.padLeft(2, '0')}', hs.copyWith(color: pal.text)),
+        ]);
+    final ms = tr('м/с', 'm/s');
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Table(
+        columnWidths: const {0: FlexColumnWidth(1.27), 1: FlexColumnWidth(1), 2: FlexColumnWidth(1)},
+        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+        children: [
+          TableRow(children: [
+            const SizedBox(),
+            head(tr('Начало', 'Start'), from),
+            head(tr('Конец', 'End'), to),
+          ]),
+          TableRow(
+              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: pal.muted.withOpacity(0.25)))),
+              children: [const SizedBox(), cell(temp(w.start), 7), cell(temp(w.end), 7)]),
+          const TableRow(children: [SizedBox(height: 5), SizedBox(), SizedBox()]),
+          ...[
+            row(tr('Ощущается', 'Feels like'), (p) => p.feels, unit: '°'),
+            line('${tr('Ветер', 'Wind')}, $ms', w.start.wind, w.end.wind, wind),
+            row('${tr('Порывы', 'Gusts')}, $ms', (p) => p.gusts),
+            row('${tr('Осадки', 'Precip.')}, ${tr('мм', 'mm')}', (p) => p.precip),
+            row(tr('Влажность', 'Humidity'), (p) => p.humidity, unit: ' %', digits: 0),
+            row(tr('Облачность', 'Cloud cover'), (p) => p.cloud, unit: ' %', digits: 0),
+          ].nonNulls,
+        ],
+      ),
+      Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: _line(
+            switch (w.source) {
+              'watch' => tr('Из часов', 'From the watch'),
+              'visualcrossing' => 'Weather data by Visual Crossing',
+              _ => 'Weather data by Open-Meteo.com',
+            },
+            TextStyle(color: pal.muted, fontSize: 11)),
+      ),
+    ]);
   }
 }
 

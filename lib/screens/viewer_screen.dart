@@ -656,15 +656,22 @@ class _ViewerScreenState extends State<ViewerScreen>
   }
 
   void _showWeather() {
-    final w = _weather;
-    if (w == null) return;
+    final w = _weather, d = _data;
+    final from = d?.startTime ?? (d == null ? null : _firstTime(d)), to = d?.points.last.timestamp;
+    if (w == null || from == null || to == null) return;
     if (!_gate()) return;
+    // wide enough for «🌨 -16,3°» twice, on a narrow phone too
+    final width = 345 * math.max(1.0, MediaQuery.textScalerOf(context).scale(1) / 1.15);
+    final side = ((MediaQuery.sizeOf(context).width - width) / 2).clamp(8.0, 40.0);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _pal.surface,
+        insetPadding: EdgeInsets.symmetric(horizontal: side, vertical: 24),
+        scrollable: true, // a phone on its side
         title: Text(tr('Погода', 'Weather'), style: TextStyle(color: _pal.title)),
-        content: SizedBox(width: 420, child: WeatherCard(w: w, pal: _pal)),
+        content: SizedBox(
+            width: 420, child: WeatherCard(w: w, from: from.toLocal(), to: to.toLocal(), pal: _pal)),
       ),
     );
   }

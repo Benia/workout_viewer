@@ -1,7 +1,7 @@
 name: workout_viewer
 description: Trail workout viewer — HR, pace, elevation, zones, map track sync (Android).
 publish_to: "none"
-version: 1.0.0+66
+version: 1.0.0+67
 
 environment:
   sdk: ">=3.3.0 <4.0.0"

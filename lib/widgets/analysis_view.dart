@@ -582,7 +582,7 @@ class _AnalysisViewState extends State<AnalysisView> {
 
   Widget _chart(List<(FolderFile, AnItem)> items, _AnPainter Function(ZoomView, int?) painter) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: _AnChart(items: items, before: _before, pal: pal, painter: painter),
+        child: _AnChart(items: items, before: _before, pal: pal, painter: painter, onOpen: widget.onOpen),
       );
 }
 
@@ -673,7 +673,9 @@ class _AnChart extends StatefulWidget {
   final Map<String, double> before;
   final Palette pal;
   final _AnPainter Function(ZoomView, int?) painter;
-  const _AnChart({required this.items, required this.before, required this.pal, required this.painter});
+  final ValueChanged<FolderFile> onOpen;
+  const _AnChart(
+      {required this.items, required this.before, required this.pal, required this.painter, required this.onOpen});
 
   @override
   State<_AnChart> createState() => _AnChartState();
@@ -758,7 +760,14 @@ class _AnChartState extends State<_AnChart> {
                   offset: Offset(_left ? _AnPainter.left : -_AnPainter.right, _dy ?? -_gap),
                   child: TapRegion(
                     groupId: this,
-                    child: GestureDetector(onTap: _close, child: _WorkoutCard(widget.items[k], widget.before[widget.items[k].$1.uri], widget.pal)),
+                    child: GestureDetector(
+                      onTap: _close,
+                      child: _WorkoutCard(widget.items[k], widget.before[widget.items[k].$1.uri], widget.pal, () {
+                        final f = widget.items[k].$1;
+                        _close();
+                        widget.onOpen(f);
+                      }),
+                    ),
                   ),
                 ),
               );
@@ -778,12 +787,14 @@ class _AnChartState extends State<_AnChart> {
       );
 }
 
-/// What a tapped workout was: date, distance, time, pulse, pace, VO₂max, kind, effect.
+/// What a tapped workout was: date, distance, time, pulse, pace, VO₂max, kind, effect; and a
+/// button that opens it.
 class _WorkoutCard extends StatelessWidget {
   final (FolderFile, AnItem) item;
   final double? before; // VO₂max of the workout before
   final Palette pal;
-  const _WorkoutCard(this.item, this.before, this.pal);
+  final VoidCallback onOpen;
+  const _WorkoutCard(this.item, this.before, this.pal, this.onOpen);
 
   @override
   Widget build(BuildContext context) {
@@ -813,44 +824,76 @@ class _WorkoutCard extends StatelessWidget {
       (tr('Нагрузка', 'Type'), it.kind == null ? '—' : WorkoutNaming.kindName(it.kind)),
       (tr('Эффект', 'Effect'), effect.isEmpty ? '—' : effect),
     ];
+    final go = tr('Перейти к\nтренировке', 'Go to\nworkout');
+    final gs = TextStyle(fontSize: 11, height: 1.2, color: pal.pace, fontWeight: FontWeight.w700);
+    final tp = TextPainter(
+        text: TextSpan(text: go, style: DefaultTextStyle.of(context).style.merge(gs)),
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context))
+      ..layout();
+    final room = tp.width + 14 + 12; // the button and a gap before it
+    tp.dispose();
     return Material(
       color: pal.dark ? const Color(0xFF303030) : Colors.white,
       elevation: 6,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8), side: BorderSide(color: pal.muted.withOpacity(0.6), width: 0.8)),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(9, 7, 12, 8),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Table(
-            defaultColumnWidth: const IntrinsicColumnWidth(),
-            children: [
-              for (final r in rows)
-                TableRow(children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 1.5, bottom: 1.5, right: 12),
-                    child: Text(r.$1, maxLines: 1, softWrap: false, style: TextStyle(fontSize: 12.5, color: pal.muted)),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 1.5),
-                    child: Text.rich(
-                        TextSpan(text: r.$2, children: [
-                          if (r.$1 == 'VO₂max' && it.vo2 != null && before != null) changeSpan(before!, it.vo2!, pal),
-                        ]),
-                        maxLines: 1,
-                        softWrap: false,
-                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: pal.text)),
-                  ),
-                ]),
-            ],
-          ),
-          if (it.part)
-            Padding(
-              padding: const EdgeInsets.only(top: 3),
-              child: Text(tr('Пульс и темп — по рабочим кругам', 'HR and pace: working laps only'),
-                  style: TextStyle(fontSize: 11, color: pal.muted)),
+      child: Stack(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(9, 7, 12, 8),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Table(
+              defaultColumnWidth: const IntrinsicColumnWidth(),
+              children: [
+                for (final (n, r) in rows.indexed)
+                  TableRow(children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1.5, bottom: 1.5, right: 12),
+                      child: Text(r.$1, maxLines: 1, softWrap: false, style: TextStyle(fontSize: 12.5, color: pal.muted)),
+                    ),
+                    Padding(
+                      // the button stands beside the first two lines
+                      padding: EdgeInsets.only(top: 1.5, bottom: 1.5, right: n < 2 ? room : 0),
+                      child: Text.rich(
+                          TextSpan(text: r.$2, children: [
+                            if (r.$1 == 'VO₂max' && it.vo2 != null && before != null) changeSpan(before!, it.vo2!, pal),
+                          ]),
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: pal.text)),
+                    ),
+                  ]),
+              ],
             ),
-        ]),
-      ),
+            if (it.part)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Text(tr('Пульс и темп — по рабочим кругам', 'HR and pace: working laps only'),
+                    style: TextStyle(fontSize: 11, color: pal.muted)),
+              ),
+          ]),
+        ),
+        Positioned(
+          top: 0,
+          right: 0,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onOpen,
+            child: Padding(
+              // a finger may land beside the frame
+              padding: const EdgeInsets.fromLTRB(10, 9, 12, 14),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                decoration: BoxDecoration(
+                    color: pal.pace.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: pal.pace)),
+                child: Text(go, textAlign: TextAlign.center, style: gs),
+              ),
+            ),
+          ),
+        ),
+      ]),
     );
   }
 }

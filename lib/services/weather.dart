@@ -5,39 +5,49 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/workout_point.dart';
 
-/// Weather at one moment.
+/// Weather at one moment. What the source does not give is null and is not shown.
 class WeatherPoint {
   final double temp; // °C
-  final double feels; // °C
-  final double humidity; // %
-  final double precip; // mm/h
-  final double cloud; // %
-  final double wind; // m/s
-  final double gusts; // m/s
-  final double windFrom; // degrees, where the wind comes from
-  const WeatherPoint(this.temp, this.feels, this.humidity, this.precip, this.cloud, this.wind,
-      this.gusts, this.windFrom);
+  final double? feels; // °C
+  final double? humidity; // %
+  final double? precip; // mm/h
+  final double? cloud; // %
+  final double? wind; // m/s
+  final double? gusts; // m/s
+  final double? windFrom; // degrees, where the wind comes from
+  final int? condition; // the watch's own word for the sky, FIT weather_status
+  const WeatherPoint(this.temp,
+      {this.feels,
+      this.humidity,
+      this.precip,
+      this.cloud,
+      this.wind,
+      this.gusts,
+      this.windFrom,
+      this.condition});
 
   Map<String, double> toJson() => {
         't': temp,
-        'f': feels,
-        'h': humidity,
-        'p': precip,
-        'c': cloud,
-        'w': wind,
-        'g': gusts,
-        'd': windFrom,
+        if (feels != null) 'f': feels!,
+        if (humidity != null) 'h': humidity!,
+        if (precip != null) 'p': precip!,
+        if (cloud != null) 'c': cloud!,
+        if (wind != null) 'w': wind!,
+        if (gusts != null) 'g': gusts!,
+        if (windFrom != null) 'd': windFrom!,
       };
-  factory WeatherPoint.fromJson(Map<String, dynamic> j) => WeatherPoint(
-        (j['t'] as num).toDouble(),
-        (j['f'] as num).toDouble(),
-        (j['h'] as num).toDouble(),
-        (j['p'] as num).toDouble(),
-        (j['c'] as num).toDouble(),
-        (j['w'] as num).toDouble(),
-        (j['g'] as num).toDouble(),
-        (j['d'] as num).toDouble(),
-      );
+  factory WeatherPoint.fromJson(Map<String, dynamic> j) {
+    double? n(String k) => (j[k] as num?)?.toDouble();
+    return WeatherPoint(n('t')!,
+        feels: n('f'),
+        humidity: n('h'),
+        precip: n('p'),
+        cloud: n('c'),
+        wind: n('w'),
+        // before Build 67 missing gusts were saved as the wind itself
+        gusts: n('g') == n('w') ? null : n('g'),
+        windFrom: n('d'));
+  }
 }
 
 /// Weather at the start and at the end of a workout.
@@ -64,12 +74,13 @@ class WeatherService {
       for (final o in obs) {
         if ((o.time.difference(t)).abs() < (best.time.difference(t)).abs()) best = o;
       }
-      final c = best.condition ?? 0;
-      const cloudOf = {0: 0.0, 1: 40.0, 2: 75.0, 5: 100.0, 8: 60.0, 9: 50.0, 13: 20.0, 14: 50.0, 15: 85.0, 16: 85.0};
-      const wet = {3, 4, 6, 7, 10, 11, 12, 17, 18, 19, 20, 21, 22};
-      final w = best.windMps ?? 0;
-      return WeatherPoint(best.temp, best.feels ?? best.temp, best.humidity ?? 0,
-          wet.contains(c) ? 1.0 : 0.0, wet.contains(c) ? 90.0 : (cloudOf[c] ?? 50.0), w, w, best.windFrom ?? 0);
+      // the watch writes no gusts, millimetres or share of clouds
+      return WeatherPoint(best.temp,
+          feels: best.feels,
+          humidity: best.humidity,
+          wind: best.windMps,
+          windFrom: best.windFrom,
+          condition: best.condition);
     }
 
     return WorkoutWeather(at(startUtc), at(endUtc), 'watch');
@@ -131,19 +142,25 @@ class WeatherService {
           hours.add(h as Map<String, dynamic>);
         }
       }
+      double? n(Map<String, dynamic> h, String k) => (h[k] as num?)?.toDouble();
+      hours.removeWhere((h) => n(h, 'datetimeEpoch') == null || n(h, 'temp') == null);
       if (hours.isEmpty) return null;
-      double n(Map<String, dynamic> h, String k) => (h[k] as num?)?.toDouble() ?? 0;
       WeatherPoint at(DateTime t) {
         var best = hours.first;
         for (final h in hours) {
-          final ht = DateTime.fromMillisecondsSinceEpoch((n(h, 'datetimeEpoch') * 1000).round(), isUtc: true);
-          final bt = DateTime.fromMillisecondsSinceEpoch((n(best, 'datetimeEpoch') * 1000).round(), isUtc: true);
+          final ht = DateTime.fromMillisecondsSinceEpoch((n(h, 'datetimeEpoch')! * 1000).round(), isUtc: true);
+          final bt = DateTime.fromMillisecondsSinceEpoch((n(best, 'datetimeEpoch')! * 1000).round(), isUtc: true);
           if (ht.difference(t).abs() < bt.difference(t).abs()) best = h;
         }
-        final wind = n(best, 'windspeed') / 3.6; // km/h -> m/s
-        final gust = best['windgust'] == null ? wind : n(best, 'windgust') / 3.6;
-        return WeatherPoint(n(best, 'temp'), n(best, 'feelslike'), n(best, 'humidity'),
-            n(best, 'precip'), n(best, 'cloudcover'), wind, gust, n(best, 'winddir'));
+        double? ms(String k) => n(best, k) == null ? null : n(best, k)! / 3.6; // km/h -> m/s
+        return WeatherPoint(n(best, 'temp')!,
+            feels: n(best, 'feelslike'),
+            humidity: n(best, 'humidity'),
+            precip: n(best, 'precip'),
+            cloud: n(best, 'cloudcover'),
+            wind: ms('windspeed'),
+            gusts: ms('windgust'),
+            windFrom: n(best, 'winddir'));
       }
 
       return WorkoutWeather(at(s), at(e), 'visualcrossing');
@@ -180,8 +197,8 @@ class WeatherService {
       if (res.statusCode != 200) return null;
       final h = (jsonDecode(body) as Map<String, dynamic>)['hourly'] as Map<String, dynamic>;
       final times = (h['time'] as List).map((x) => DateTime.parse('${x}Z')).toList();
-      List<double> col(String k) =>
-          (h[k] as List).map((x) => (x as num?)?.toDouble() ?? 0).toList();
+      List<double?> col(String k) =>
+          (h[k] as List? ?? List.filled(times.length, null)).map((x) => (x as num?)?.toDouble()).toList();
       final cols = [
         col('temperature_2m'),
         col('apparent_temperature'),
@@ -192,21 +209,29 @@ class WeatherService {
         col('wind_gusts_10m'),
         col('wind_direction_10m'),
       ];
-      WeatherPoint at(DateTime t) {
+      WeatherPoint? at(DateTime t) {
         // linear interpolation between the two neighbouring hours
         var i = times.lastIndexWhere((x) => !x.isAfter(t));
         if (i < 0) i = 0;
         final j = (i + 1).clamp(0, times.length - 1);
         final span = times[j].difference(times[i]).inSeconds;
         final u = span == 0 ? 0.0 : t.difference(times[i]).inSeconds / span;
-        double v(int c) => cols[c][i] + (cols[c][j] - cols[c][i]) * u.clamp(0.0, 1.0);
+        double? v(int c) {
+          final a = cols[c][i], b = cols[c][j];
+          return a == null || b == null ? a ?? b : a + (b - a) * u.clamp(0.0, 1.0);
+        }
+
         // wind direction: take the nearer hour (angles do not average linearly)
         final dir = u < 0.5 ? cols[7][i] : cols[7][j];
-        return WeatherPoint(v(0), v(1), v(2), v(3), v(4), v(5), v(6), dir);
+        final temp = v(0);
+        if (temp == null) return null;
+        return WeatherPoint(temp,
+            feels: v(1), humidity: v(2), precip: v(3), cloud: v(4), wind: v(5), gusts: v(6), windFrom: dir);
       }
 
       if (times.isEmpty) return null;
-      return WorkoutWeather(at(s), at(e));
+      final a = at(s), b = at(e);
+      return a == null || b == null ? null : WorkoutWeather(a, b);
     } finally {
       client.close();
     }
