@@ -536,8 +536,10 @@ const _de = <String, String>{
   'If you move them all, the next files from this watch go to the {f} folder too.': 'Wenn du alle verschiebst, landen auch die nächsten Dateien dieser Uhr im Ordner {f}.',
   'Could not move': 'Verschieben fehlgeschlagen',
   'Moved to the folder': 'Verschoben in den Ordner',
-  'Not my workout': 'Fremdes Training',
-  'My workout': 'Mein Training',
+  'Move to not mine': 'Als fremd ablegen',
+  'Move to mine': 'Zu meinen verschieben',
+  '{n} is a folder inside the Runkee folder. Choose the one it lies in.': '{n} ist ein Ordner innerhalb des Runkee-Ordners. Wähle den Ordner, in dem er liegt.',
+  '{n} is a folder Runkee keeps for itself. Choose the one with your workouts.': '{n} ist ein interner Ordner von Runkee. Wähle den Ordner mit deinen Trainings.',
   'Moving…': 'Verschiebe …',
 };
 
@@ -1013,7 +1015,9 @@ const _ro = <String, String>{
   'If you move them all, the next files from this watch go to the {f} folder too.': 'Dacă le muți pe toate, și următoarele fișiere de la acest ceas ajung în dosarul {f}.',
   'Could not move': 'Nu s-a putut muta',
   'Moved to the folder': 'Mutat în dosarul',
-  'Not my workout': 'Antrenamentul altcuiva',
-  'My workout': 'Antrenamentul meu',
+  'Move to not mine': 'Mută la ale altora',
+  'Move to mine': 'Mută la ale mele',
+  '{n} is a folder inside the Runkee folder. Choose the one it lies in.': '{n} este un dosar din interiorul dosarului Runkee. Alege dosarul în care se află.',
+  '{n} is a folder Runkee keeps for itself. Choose the one with your workouts.': '{n} este un dosar intern Runkee. Alege dosarul cu antrenamentele tale.',
   'Moving…': 'Se mută…',
 };

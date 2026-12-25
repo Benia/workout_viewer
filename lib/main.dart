@@ -5,6 +5,7 @@ import 'flavor.dart';
 import 'models/palette.dart';
 import 'l10n.dart';
 import 'screens/viewer_screen.dart';
+import 'widgets/window_frame.dart';
 import 'services/premium.dart';
 import 'services/settings_store.dart';
 
@@ -35,18 +36,18 @@ class RunkeeApp extends StatelessWidget {
         title: appTitle,
         debugShowCheckedModeBanner: false,
         themeMode: dark ? ThemeMode.dark : ThemeMode.light,
-        theme: ThemeData(
+        theme: withWindowRims(ThemeData(
           colorScheme: ColorScheme.fromSeed(seedColor: seed),
           useMaterial3: true,
           appBarTheme: const AppBarTheme(centerTitle: false),
-        ),
-        darkTheme: ThemeData(
+        )),
+        darkTheme: withWindowRims(ThemeData(
           colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.dark)
               .copyWith(surface: Palette.of(true).surface),
           scaffoldBackgroundColor: Palette.of(true).bg,
           useMaterial3: true,
           appBarTheme: const AppBarTheme(centerTitle: false),
-        ),
+        )),
         // non-const on purpose: rebuilds the screen when the language changes
         home: ViewerScreen(),
     );

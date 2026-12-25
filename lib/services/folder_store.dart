@@ -67,14 +67,25 @@ class FolderStore {
     return true;
   }
 
+  /// The folder just picked was not taken: it is one of those Runkee makes itself. As the
+  /// Runkee folder it would get an empty Tracks of its own, and the workouts would seem gone.
+  static String? refused;
+
+  static bool _inner(String? name, List<String> own) {
+    refused = own.any((o) => o.toLowerCase() == name?.toLowerCase()) ? name : null;
+    return refused != null;
+  }
+
   /// Picks the Runkee folder and makes Tracks/ and Settings/ inside it.
   static Future<bool> pickRoot() async {
+    refused = null;
     final u = await _ch.invokeMethod<String>('pick');
     if (u == null) return false;
     String? n;
     try {
       n = await _ch.invokeMethod<String>('name', {'uri': u});
     } catch (_) {}
+    if (_inner(n, const [tracksDir, settingsDir, guestsDir])) return false;
     final p = await SharedPreferences.getInstance();
     final old = rootName;
     rootName = n ?? u;
@@ -97,12 +108,14 @@ class FolderStore {
 
   /// Opens the system folder picker. Returns false if cancelled.
   static Future<bool> pick() async {
+    refused = null;
     final u = await _ch.invokeMethod<String>('pick');
     if (u == null) return false;
     String? n;
     try {
       n = await _ch.invokeMethod<String>('name', {'uri': u});
     } catch (_) {}
+    if (_inner(n, const [settingsDir, guestsDir])) return false;
     uri = u;
     name = n ?? u;
     final p = await SharedPreferences.getInstance();

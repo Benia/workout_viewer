@@ -11,6 +11,7 @@ import '../models/workout_point.dart';
 import '../services/series_processor.dart';
 import '../services/weather.dart';
 import 'wind.dart';
+import 'window_frame.dart';
 import 'workout_chart.dart' show speedMode;
 
 String _num(double v, [int digits = 1]) => Lang.num(v.toStringAsFixed(digits));
@@ -70,7 +71,7 @@ ShapeBorder? blockSheetShape(Palette pal) => _outlined
 /// Dialog: [old] corner radius, or the outlined 4 px block.
 ShapeBorder blockDialogShape(Palette pal, double old) => RoundedRectangleBorder(
     borderRadius: BorderRadius.circular(_outlined ? 4 : old),
-    side: _outlined ? BorderSide(color: pal.outline, width: 1) : BorderSide.none);
+    side: _outlined ? BorderSide(color: pal.outline, width: 1) : windowRim(pal.dark));
 EdgeInsets blockListPad(double top, double bottom) =>
     _outlined ? EdgeInsets.fromLTRB(2, 2, 2, bottom) : EdgeInsets.fromLTRB(12, top, 12, bottom);
 

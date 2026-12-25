@@ -278,7 +278,7 @@ void main() {
     expect(disk[tracks]!.length, 2);
 
     // only this one: the watch stays a guest's, the workout stays own
-    await menu('Моя тренировка');
+    await menu('Перенести в мои');
     expect(find.text('С этих часов есть ещё тренировки: 1'), findsOneWidget);
     await t.tap(find.text('Только эту'));
     await settle();
@@ -290,14 +290,14 @@ void main() {
 
     // the other one: the last of this watch in Guests, so the watch goes over too
     await open(2, 1);
-    await menu('Моя тренировка');
+    await menu('Перенести в мои');
     expect(find.textContaining('есть ещё'), findsNothing);
     expect(disk[guests], isEmpty);
     expect(disk[tracks]!.length, 4);
     await t.runAsync(() async => expect(await Owners.ofWatch(watch(2)), isTrue));
 
     // all of them back
-    await menu('Чужая тренировка');
+    await menu('Перенести в чужие');
     await t.tap(find.text('Перенести все'));
     await settle();
     expect(disk[guests]!.length, 2);
@@ -306,7 +306,7 @@ void main() {
 
     // the folder refused: nothing changes
     noMove = true;
-    await menu('Моя тренировка');
+    await menu('Перенести в мои');
     await t.tap(find.text('Перенести все'));
     await settle();
     expect(find.textContaining('Не удалось'), findsOneWidget);

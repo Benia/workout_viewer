@@ -13,6 +13,7 @@ import '../services/premium.dart';
 import '../services/settings_store.dart';
 import '../services/updater.dart';
 import '../version.dart';
+import '../widgets/folder_pick.dart';
 import '../widgets/summary_view.dart' show SummaryCard, blockListPad;
 import '../widgets/update_ui.dart';
 import 'import_screen.dart';
@@ -29,8 +30,8 @@ Future<bool> writeSettingsBackup() async {
 
 /// Picks the Runkee folder; the settings go into its Settings folder at once, unless a copy
 /// from before is there. The same as in the settings, for the other screens.
-Future<bool> pickRunkeeFolder() async {
-  if (!await FolderStore.pickRoot()) return false;
+Future<bool> pickRunkeeFolder(BuildContext context) async {
+  if (!await pickFolder(context)) return false;
   if (FolderStore.keysUri != null &&
       await FolderStore.find(SettingsStore.backupName, dir: FolderStore.keysUri) == null) {
     await writeSettingsBackup();
@@ -168,7 +169,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _backup() async {
     if (!await needPro(context)) return;
     if (FolderStore.backupUri == null) {
-      if (!await FolderStore.pickRoot()) return;
+      if (!await pickFolder(context)) return;
       if (mounted) setState(() {});
     }
     final ok = await _writeBackup();
@@ -205,7 +206,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _restore() async {
     if (!await needPro(context)) return;
     if (FolderStore.backupUri == null) {
-      if (!await FolderStore.pickRoot()) return;
+      if (!await pickFolder(context)) return;
       if (mounted) setState(() {});
     }
     final f = await FolderStore.find(SettingsStore.backupName, dir: FolderStore.backupUri);
@@ -323,7 +324,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _row(Icons.folder_outlined, tr('Папка Runkee', 'Runkee folder'),
               value: FolderStore.rootName ?? tr('Не выбрана', 'Not selected'), onTap: () async {
             // free: Tracks keeps the workouts, Settings a copy of the settings
-            if (!await FolderStore.pickRoot()) return;
+            if (!await pickFolder(context)) return;
             if (mounted) setState(() {});
             await _afterRoot();
           }),
@@ -333,7 +334,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: FolderStore.name ?? tr('Не выбрана', 'Not selected'), onTap: () async {
             // free too: the point is to let people open their own exported archive;
             // the folder view itself caps the free list (see _FolderList)
-            await FolderStore.pick();
+            await pickFolder(context, workouts: true);
             if (mounted) setState(() {});
           }),
           FutureBuilder<bool>(

@@ -73,8 +73,8 @@ class _ImportScreenState extends State<ImportScreen> {
         ],
       ),
     );
-    if (ok != true) return false;
-    return pickRunkeeFolder();
+    if (ok != true || !mounted) return false;
+    return pickRunkeeFolder(context);
   }
 
   static const _urlCh = MethodChannel('runkee/url');

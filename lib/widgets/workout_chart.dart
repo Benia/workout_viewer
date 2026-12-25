@@ -13,6 +13,7 @@ import '../models/hr_zones.dart';
 import '../models/palette.dart';
 import '../services/series_processor.dart';
 import '../services/settings_store.dart';
+import 'grain.dart';
 
 typedef TimeCallback = void Function(double elapsedSec);
 
@@ -272,6 +273,11 @@ class WorkoutChartState extends State<WorkoutChart>
   @override
   void initState() {
     super.initState();
+    if (GrainFade.now == null) {
+      GrainFade.prepare(ui.PlatformDispatcher.instance.views.first.devicePixelRatio).then((_) {
+        if (mounted) setState(() {});
+      }, onError: (_) {});
+    }
     _fling = AnimationController.unbounded(vsync: this)
       ..addListener(() {
         _tLeft = _fling.value;
@@ -2012,9 +2018,7 @@ class _EleShape {
   final Path _edge = Path();
   ui.Vertices? _band;
 
-  /// Depth of the coloured band under the elevation line, and how it dissolves downwards.
-  static const _bandH = 34.0;
-  static const _bandFade = [(0.0, 0.51), (0.25, 0.3), (0.6, 0.1), (1.0, 0.0)];
+  final GrainFade? _grain = GrainFade.now;
 
   _EleShape(_ChartPainter p, this.from, this.to)
       : pps = p.pps,
@@ -2035,24 +2039,28 @@ class _EleShape {
     }
 
     // Under the line: red uphill, green downhill, the steeper the stronger (the same in every
-    // workout, see [slopeShare]), dense at the line and gone [_bandH] px below. A column about
+    // workout, see [slopeShare]), dense at the line and gone below, see [GrainFade]. A column about
     // every 3 px, always at the same points of the workout.
     var every = 1;
     while (every * 2 <= (b - a) * 3 / math.max(1.0, xb - xa)) {
       every *= 2;
     }
-    final pos = <Offset>[], cols = <Color>[], tri = <int>[];
+    final pos = <Offset>[], tex = <Offset>[], cols = <Color>[], tri = <int>[];
+    final gr = _grain;
+    final steps = gr == null ? 8 : 1; // with the grain the fade is in its picture
     void column(int i) {
       final n = pos.length;
       final px = x(i), y = p._eleY(s.ele[i]), g = s.slope[i];
       final col = Color.lerp(pal.ele, g > 0 ? pal.up : pal.down, slopeShare(g))!;
-      for (final (f, o) in _bandFade) {
-        pos.add(Offset(px, y + _bandH * f));
-        cols.add(col.withOpacity(o));
+      for (var k = 0; k <= steps; k++) {
+        final f = k / steps;
+        pos.add(Offset(px, y + GrainFade.height * f));
+        cols.add(gr == null ? col.withOpacity(GrainFade.at(f)) : col);
+        if (gr != null) tex.add(Offset(px * gr.dpr, GrainFade.height * gr.dpr * f));
       }
       if (n > 0) {
-        for (var q = n - 4; q < n - 1; q++) {
-          tri.addAll([q, q + 1, q + 4, q + 1, q + 5, q + 4]);
+        for (var q = n - steps - 1; q < n - 1; q++) {
+          tri.addAll([q, q + 1, q + steps + 1, q + 1, q + steps + 2, q + steps + 1]);
         }
       }
     }
@@ -2062,12 +2070,14 @@ class _EleShape {
       column(i);
     }
     column(b);
-    _band = ui.Vertices(ui.VertexMode.triangles, pos, colors: cols, indices: tri);
+    _band = ui.Vertices(ui.VertexMode.triangles, pos,
+        colors: cols, textureCoordinates: gr == null ? null : tex, indices: tri);
   }
 
   bool fits(_ChartPainter p, double a, double b) =>
       identical(series, p.series) &&
       identical(pal, p.pal) &&
+      identical(_grain, GrainFade.now) &&
       byDistance == p.series.byDistance &&
       bottom == p.plot.bottom &&
       height == p.plot.height &&
@@ -2077,7 +2087,12 @@ class _EleShape {
 
   void draw(Canvas c) {
     final v = _band;
-    if (v != null) c.drawVertices(v, BlendMode.dst, Paint());
+    final gr = _grain;
+    if (v != null) {
+      gr == null
+          ? c.drawVertices(v, BlendMode.dst, Paint())
+          : c.drawVertices(v, BlendMode.modulate, Paint()..shader = gr.shader);
+    }
     c.drawPath(
         _edge,
         Paint()

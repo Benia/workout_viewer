@@ -1509,7 +1509,7 @@ class _ViewerScreenState extends State<ViewerScreen>
 
   /// The folder row of the start page: the same choice as in the settings.
   Future<void> _pickFolder() async {
-    if (!await pickRunkeeFolder() || !mounted) return;
+    if (!await pickRunkeeFolder(context) || !mounted) return;
     setState(() {});
     _loadFolder();
     Vo2History.refresh();
@@ -1774,8 +1774,8 @@ class _ViewerScreenState extends State<ViewerScreen>
                     child: ListTile(
                         leading: Icon(_own! ? Icons.group_outlined : Icons.person_outline, color: _Ic.sky),
                         title: Text(_own!
-                            ? tr('Чужая тренировка', 'Not my workout')
-                            : tr('Моя тренировка', 'My workout')))),
+                            ? tr('Перенести в чужие', 'Move to not mine')
+                            : tr('Перенести в мои', 'Move to mine')))),
               if (isLab)
                 PopupMenuItem(
                   value: 9,

@@ -430,8 +430,10 @@ const trEs = <String, String>{
   'If you move them all, the next files from this watch go to the {f} folder too.': 'Si los mueves todos, los próximos archivos de este reloj también irán a la carpeta {f}.',
   'Could not move': 'No se pudo mover',
   'Moved to the folder': 'Movido a la carpeta',
-  'Not my workout': 'No es mi entrenamiento',
-  'My workout': 'Es mi entrenamiento',
+  'Move to not mine': 'Mover a los de otros',
+  'Move to mine': 'Mover a los míos',
+  '{n} is a folder inside the Runkee folder. Choose the one it lies in.': '{n} es una carpeta dentro de la carpeta Runkee. Elige la que la contiene.',
+  '{n} is a folder Runkee keeps for itself. Choose the one with your workouts.': '{n} es una carpeta interna de Runkee. Elige la que tiene tus entrenamientos.',
   'Moving…': 'Moviendo…',
 };
 
@@ -865,8 +867,10 @@ const trFr = <String, String>{
   'If you move them all, the next files from this watch go to the {f} folder too.': 'Si tu déplaces tout, les prochains fichiers de cette montre iront aussi dans le dossier {f}.',
   'Could not move': 'Déplacement impossible',
   'Moved to the folder': 'Déplacé dans le dossier',
-  'Not my workout': 'Pas ma séance',
-  'My workout': 'Ma séance',
+  'Move to not mine': 'Déplacer vers « À un autre »',
+  'Move to mine': 'Déplacer vers les miennes',
+  '{n} is a folder inside the Runkee folder. Choose the one it lies in.': '{n} est un dossier à l’intérieur du dossier Runkee. Choisis celui qui le contient.',
+  '{n} is a folder Runkee keeps for itself. Choose the one with your workouts.': '{n} est un dossier interne de Runkee. Choisis celui qui contient tes séances.',
   'Moving…': 'Déplacement…',
 };
 
@@ -1300,8 +1304,10 @@ const trIt = <String, String>{
   'If you move them all, the next files from this watch go to the {f} folder too.': 'Se li sposti tutti, anche i prossimi file di questo orologio andranno nella cartella {f}.',
   'Could not move': 'Impossibile spostare',
   'Moved to the folder': 'Spostato nella cartella',
-  'Not my workout': 'Non è il mio allenamento',
-  'My workout': 'È il mio allenamento',
+  'Move to not mine': 'Sposta tra quelli di altri',
+  'Move to mine': 'Sposta tra i miei',
+  '{n} is a folder inside the Runkee folder. Choose the one it lies in.': '{n} è una cartella dentro la cartella Runkee. Scegli quella che la contiene.',
+  '{n} is a folder Runkee keeps for itself. Choose the one with your workouts.': '{n} è una cartella interna di Runkee. Scegli quella con i tuoi allenamenti.',
   'Moving…': 'Spostamento…',
 };
 
@@ -1735,8 +1741,10 @@ const trPl = <String, String>{
   'If you move them all, the next files from this watch go to the {f} folder too.': 'Jeśli przeniesiesz wszystkie, kolejne pliki z tego zegarka też trafią do folderu {f}.',
   'Could not move': 'Nie udało się przenieść',
   'Moved to the folder': 'Przeniesiono do folderu',
-  'Not my workout': 'To nie mój trening',
-  'My workout': 'To mój trening',
+  'Move to not mine': 'Przenieś do cudzych',
+  'Move to mine': 'Przenieś do moich',
+  '{n} is a folder inside the Runkee folder. Choose the one it lies in.': '{n} to folder wewnątrz folderu Runkee. Wybierz ten, w którym się znajduje.',
+  '{n} is a folder Runkee keeps for itself. Choose the one with your workouts.': '{n} to wewnętrzny folder Runkee. Wybierz folder ze swoimi treningami.',
   'Moving…': 'Przenoszę…',
 };
 
@@ -2170,8 +2178,10 @@ const trPt = <String, String>{
   'If you move them all, the next files from this watch go to the {f} folder too.': 'Se mover todos, os próximos arquivos deste relógio também vão para a pasta {f}.',
   'Could not move': 'Não foi possível mover',
   'Moved to the folder': 'Movido para a pasta',
-  'Not my workout': 'Não é meu treino',
-  'My workout': 'É meu treino',
+  'Move to not mine': 'Mover para os de outros',
+  'Move to mine': 'Mover para os meus',
+  '{n} is a folder inside the Runkee folder. Choose the one it lies in.': '{n} é uma pasta dentro da pasta Runkee. Escolha a que a contém.',
+  '{n} is a folder Runkee keeps for itself. Choose the one with your workouts.': '{n} é uma pasta interna do Runkee. Escolha a que tem seus treinos.',
   'Moving…': 'Movendo…',
 };
 
@@ -2605,8 +2615,10 @@ const trJa = <String, String>{
   'If you move them all, the next files from this watch go to the {f} folder too.': 'すべて移動すると、この時計の次のファイルも {f} フォルダに入ります。',
   'Could not move': '移動できませんでした',
   'Moved to the folder': '移動先フォルダ:',
-  'Not my workout': '自分のものではない',
-  'My workout': '自分のワークアウト',
+  'Move to not mine': 'ほかの人のものに移動',
+  'Move to mine': '自分のものに移動',
+  '{n} is a folder inside the Runkee folder. Choose the one it lies in.': '{n} は Runkee フォルダの中のフォルダです。それが入っているフォルダを選んでください。',
+  '{n} is a folder Runkee keeps for itself. Choose the one with your workouts.': '{n} は Runkee 内部用のフォルダです。自分のワークアウトのフォルダを選んでください。',
   'Moving…': '移動しています…',
 };
 
@@ -3040,8 +3052,10 @@ const trUk = <String, String>{
   'If you move them all, the next files from this watch go to the {f} folder too.': 'Якщо перенести всі, наступні файли з цього годинника теж потраплять у папку {f}.',
   'Could not move': 'Не вдалося перенести',
   'Moved to the folder': 'Перенесено в папку',
-  'Not my workout': 'Чуже тренування',
-  'My workout': 'Моє тренування',
+  'Move to not mine': 'Перенести до чужих',
+  'Move to mine': 'Перенести до моїх',
+  '{n} is a folder inside the Runkee folder. Choose the one it lies in.': '{n} — внутрішня папка Runkee. Вибери ту, у якій вона лежить.',
+  '{n} is a folder Runkee keeps for itself. Choose the one with your workouts.': '{n} — службова папка Runkee. Вибери папку зі своїми тренуваннями.',
   'Moving…': 'Переношу…',
 };
 
@@ -3475,8 +3489,10 @@ const trNl = <String, String>{
   'If you move them all, the next files from this watch go to the {f} folder too.': 'Als je alles verplaatst, gaan ook de volgende bestanden van dit horloge naar de map {f}.',
   'Could not move': 'Verplaatsen mislukt',
   'Moved to the folder': 'Verplaatst naar de map',
-  'Not my workout': 'Niet mijn training',
-  'My workout': 'Mijn training',
+  'Move to not mine': 'Naar ‘niet van mij’',
+  'Move to mine': 'Naar mijn trainingen',
+  '{n} is a folder inside the Runkee folder. Choose the one it lies in.': '{n} is een map binnen de Runkee-map. Kies de map waar deze in staat.',
+  '{n} is a folder Runkee keeps for itself. Choose the one with your workouts.': '{n} is een interne map van Runkee. Kies de map met je trainingen.',
   'Moving…': 'Verplaatsen…',
 };
 
