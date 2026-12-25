@@ -11,8 +11,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n.dart';
 import '../models/hr_zones.dart';
+import 'fit_parser.dart';
 import 'folder_store.dart';
 import 'garmin_client.dart';
+import 'owners.dart';
 import 'series_processor.dart';
 import 'settings_store.dart';
 import 'workout_loader.dart';
@@ -25,6 +27,7 @@ class ImportStats {
   double progress = 0; // 0..1
   String? error;
   bool done = false;
+  bool guests = false; // someone else's archive: into the Guests folder
 }
 
 /// What one file turned out to be.
@@ -37,8 +40,18 @@ class _Info {
   final bool skip; // a planned route, not a workout
   final bool defer; // GPX/TCX without a sport: wait for Strava's activities.csv
   final double km;
+  final String? device; // the watch
+  final DateTime? start;
   const _Info(this.path,
-      {this.name, this.stamp, this.cat = 'other', this.bad = false, this.skip = false, this.defer = false, this.km = 0});
+      {this.name,
+      this.stamp,
+      this.cat = 'other',
+      this.bad = false,
+      this.skip = false,
+      this.defer = false,
+      this.km = 0,
+      this.device,
+      this.start});
 }
 
 /// Workouts already in the folder: start minute -> distances, km (0 = not known).
@@ -119,7 +132,7 @@ List<_Info> _inspect(List<(String, String?)> files, Map<String, dynamic> zonesJs
       }
       final km = d.totalDistanceM / 1000;
       if (isKnown(known, stampMinute(stamp), km, loose: loose)) {
-        out.add(_Info(path, cat: cat, stamp: stamp, km: km)); // already in the folder
+        out.add(_Info(path, cat: cat, stamp: stamp, km: km, device: d.device)); // already in the folder
         continue;
       }
       if (title != null && title.trim().isNotEmpty && (d.name ?? '').isEmpty) {
@@ -134,7 +147,7 @@ List<_Info> _inspect(List<(String, String?)> files, Map<String, dynamic> zonesJs
       final name = WorkoutNaming.folderName('x$e', d, s, WorkoutNaming.zonesFor(d, mine), const {});
       final tidy = tidyFile(bytes, e, told);
       if (tidy != null) File(path).writeAsBytesSync(tidy);
-      out.add(_Info(path, name: name, stamp: stamp, cat: cat, km: km));
+      out.add(_Info(path, name: name, stamp: stamp, cat: cat, km: km, device: d.device, start: d.startTime));
     } catch (_) {
       out.add(_Info(path, bad: true));
     }
@@ -280,12 +293,20 @@ class ArchiveImport {
   final void Function(ImportStats) onProgress;
   final stats = ImportStats();
   bool _cancel = false;
-  late KnownWorkouts _known;
+  KnownWorkouts _known = {};
   late Map<String, dynamic> _zones;
   Map<String, List<String>> _meta = {};
   final List<String> _deferred = [];
 
-  ArchiveImport({required this.cats, required this.onProgress});
+  /// Asks whose the archive is, by its name: true = own, false = someone else's, null = not
+  /// told, nothing is taken. Without it the workouts are own.
+  final Future<bool?> Function(String archive)? ask;
+  bool? own; // null = not decided yet
+  final Set<String> _watches = {};
+
+  ArchiveImport({required this.cats, required this.onProgress, this.ask});
+
+  String? get _dir => own == false ? FolderStore.guestsUri : FolderStore.uri;
 
   void cancel() => _cancel = true;
 
@@ -308,7 +329,7 @@ class ArchiveImport {
       final raw = (await SharedPreferences.getInstance()).getString('an_cache');
       if (raw != null) learned = jsonDecode(raw) as Map<String, dynamic>;
     } catch (_) {}
-    for (final f in await FolderStore.list(all: true)) {
+    for (final f in await FolderStore.list(all: true, dir: _dir)) {
       final m = _stampRe.firstMatch(f.name);
       if (m != null) {
         final km = _kmRe.firstMatch(f.name)?.group(1);
@@ -321,6 +342,33 @@ class ArchiveImport {
       }
     }
     _zones = (await SettingsStore.loadZones()).toJson();
+  }
+
+  /// Whose is it? A watch already known decides at once; otherwise the person is asked, as soon
+  /// as something that may be a workout comes. False = not told.
+  Future<bool> _decide(List<(String, String?)> files, String archive) async {
+    var workout = false;
+    for (final (path, _) in files) {
+      var b = await File(path).readAsBytes();
+      while (b.length > 2 && b[0] == 0x1f && b[1] == 0x8b) {
+        try {
+          b = Uint8List.fromList(gzip.decode(b));
+        } catch (_) {
+          break;
+        }
+      }
+      final id = FitParser.idOf(b);
+      own = await Owners.ofWatch(id.device);
+      if (own != null) break;
+      if (id.type == null || id.type == 4 || id.type == 6) workout = true;
+    }
+    if (own == null && workout) {
+      own = await ask!(archive);
+      if (own == null) return false;
+    }
+    if (own != null) await _prepare();
+    stats.guests = own == false;
+    return true;
   }
 
   /// Inspects a batch in the background and saves what is new.
@@ -345,13 +393,17 @@ class ArchiveImport {
         continue;
       }
       stats.seen++;
+      if (i.device != null) _watches.add(i.device!);
       if (i.bad) {
         stats.failed++;
       } else if (cs.isNotEmpty && !cs.contains(i.cat)) {
         stats.otherSport++;
-      } else if (i.name == null || isKnown(_known, stampMinute(i.stamp), i.km, loose: loose)) {
+      } else if (i.name == null ||
+          isKnown(_known, stampMinute(i.stamp), i.km, loose: loose) ||
+          // moved to the other folder by hand: not brought back
+          await Owners.movedByHand(i.start, i.device) == !own!) {
         stats.duplicate++;
-      } else if (await _saveUnpacked(i.path, i.name!)) {
+      } else if (await _saveUnpacked(i.path, i.name!, _dir)) {
         stats.saved++;
         addKnown(_known, stampMinute(i.stamp), i.km);
       } else {
@@ -366,7 +418,7 @@ class ArchiveImport {
 
   /// Into the workouts folder unpacked: a ZIP with one workout (Garmin's
   /// original download) goes in as that workout file, not as the ZIP.
-  static Future<bool> _saveUnpacked(String path, String name) async {
+  static Future<bool> _saveUnpacked(String path, String name, String? dir) async {
     if (p.extension(path).toLowerCase() == '.zip') {
       try {
         final (n, inner, bytes) = WorkoutLoader.zipContent(await File(path).readAsBytes());
@@ -375,7 +427,7 @@ class ArchiveImport {
           await File(tmp).writeAsBytes(tidyFile(bytes, '', null) ?? bytes);
           var e = p.extension(inner).toLowerCase();
           if (e == '.gz') e = p.extension(p.withoutExtension(inner)).toLowerCase();
-          final ok = await FolderStore.save(tmp, '${p.withoutExtension(name)}$e');
+          final ok = await FolderStore.save(tmp, '${p.withoutExtension(name)}$e', dir: dir);
           try {
             await File(tmp).delete();
           } catch (_) {}
@@ -383,7 +435,7 @@ class ArchiveImport {
         }
       } catch (_) {}
     }
-    return FolderStore.save(path, name);
+    return FolderStore.save(path, name, dir: dir);
   }
 
   /// Any export ZIP: Garmin (FIT inside nested ZIPs), Strava (activities/
@@ -392,13 +444,21 @@ class ArchiveImport {
   /// to storage as a whole.
   Future<void> fromZip(String uri) async {
     await keepScreenOn(true);
+    var held = <(String, String?)>[]; // nothing tells yet whose they are
     try {
-      await _prepare();
+      if (ask == null) {
+        own = true;
+        await _prepare();
+      } else {
+        await Owners.learn();
+      }
       final info = Map<String, dynamic>.from(await _zip.invokeMethod('open', {'uri': uri}) as Map);
       final size = (info['size'] as num?)?.toDouble() ?? -1;
+      var archive = info['name'] as String? ?? '';
+      if (archive.isEmpty) archive = p.basename(Uri.decodeFull(uri));
       while (!_cancel) {
         final r = Map<String, dynamic>.from(await _zip.invokeMethod('next', {'max': 12}) as Map);
-        final files = <(String, String?)>[];
+        var files = <(String, String?)>[];
         for (final f in (r['files'] as List).cast<String>()) {
           if (f.toLowerCase().endsWith('activities.csv')) {
             try {
@@ -410,12 +470,30 @@ class ArchiveImport {
           }
         }
         if (size > 0) stats.progress = ((r['read'] as num).toDouble() / size).clamp(0.0, 1.0);
+        if (own == null) {
+          if (!await _decide(files, archive)) {
+            held.addAll(files);
+            break;
+          }
+          held.addAll(files);
+          if (own == null) {
+            if (r['done'] == true) {
+              own = true; // no workouts in it at all: only counted
+              await _prepare();
+            } else {
+              onProgress(stats);
+              continue;
+            }
+          }
+          files = held;
+          held = [];
+        }
         // GPX/TCX without a sport wait until activities.csv is read (or the end)
         await _take(files, '', canDefer: _meta.isEmpty);
         if (_meta.isNotEmpty && _deferred.isNotEmpty) await _flushDeferred();
         if (r['done'] == true) break;
       }
-      await _flushDeferred();
+      if (own != null) await _flushDeferred();
       if (!_cancel) stats.progress = 1;
     } catch (e) {
       stats.error = '$e';
@@ -423,7 +501,8 @@ class ArchiveImport {
       try {
         await _zip.invokeMethod('close');
       } catch (_) {}
-      for (final f in _deferred) {
+      if (own != null) await Owners.mark(_watches, mine: own!, onlyNew: true);
+      for (final f in [..._deferred, for (final h in held) h.$1]) {
         try {
           await File(f).delete();
         } catch (_) {}
@@ -439,6 +518,7 @@ class ArchiveImport {
   /// one at a time with a pause so Garmin does not block the account.
   Future<void> fromConnect(GarminClient gc) async {
     await keepScreenOn(true);
+    own = true; // the person's own account
     try {
       await _prepare();
       final dir = (await getTemporaryDirectory()).path;
@@ -476,6 +556,7 @@ class ArchiveImport {
     } catch (e) {
       stats.error = '$e';
     } finally {
+      await Owners.mark(_watches, mine: true, onlyNew: true);
       await keepScreenOn(false);
       stats.done = true;
       onProgress(stats);

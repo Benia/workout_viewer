@@ -19,6 +19,7 @@ import '../models/workout_point.dart';
 import '../services/archive_import.dart';
 import '../services/folder_store.dart';
 import '../services/series_processor.dart';
+import '../services/owners.dart';
 import '../services/premium.dart';
 import 'paywall_screen.dart';
 import '../services/settings_store.dart';
@@ -28,6 +29,7 @@ import '../services/weather.dart';
 import '../services/workout_loader.dart';
 import '../services/workout_naming.dart';
 import '../widgets/laps_table.dart';
+import '../widgets/owner_dialog.dart';
 import '../widgets/lap_flag.dart';
 import '../widgets/analysis_view.dart';
 import '../widgets/summary_view.dart';
@@ -171,13 +173,18 @@ class _ViewerScreenState extends State<ViewerScreen>
   double _slideW = 60; // width of the sliding selection in seconds (time axis)
   double _slideD = 100; // ... and in metres (distance axis)
   List<FolderFile> _folder = [];
+  Future<void>? _ready; // settings read, the folder known
+
+  /// Whose the open workout is (null = not told, or a sample) and its name in the folder.
+  bool? _own;
+  String? _ownName;
 
   Palette get _pal => Palette.of(Theme.of(context).brightness == Brightness.dark);
 
   @override
   void initState() {
     super.initState();
-    _loadSettings();
+    _ready = _loadSettings();
     Premium.pro.addListener(_onPro);
     SettingsStore.apple.addListener(_onApple);
     SettingsStore.flag('apple_style').then((v) => SettingsStore.apple.value = v);
@@ -352,7 +359,10 @@ class _ViewerScreenState extends State<ViewerScreen>
       _recent = rec.where((r) => File(r.path).existsSync()).toList();
     });
     // new workouts for the VO₂max history: once, quietly, when the start page is up
-    Future.delayed(const Duration(seconds: 2), Vo2History.refresh);
+    Future.delayed(const Duration(seconds: 2), () async {
+      await Owners.learn(); // the watches of the workouts in Tracks
+      Vo2History.refresh();
+    });
   }
 
   // ---- opening files -------------------------------------------------------
@@ -378,7 +388,7 @@ class _ViewerScreenState extends State<ViewerScreen>
   }
 
   Future<void> _openPath(String path,
-      {bool remember = true, String? name, bool fromFolder = false, bool sample = false}) async {
+      {bool remember = true, String? name, bool? own, String? inFolder, bool sample = false}) async {
     if (!mounted) return;
     final ext = p.extension(path).toLowerCase();
     if (_imageExts.contains(ext)) {
@@ -393,25 +403,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       var r = await _loadInIsolate(path, 0); // raw data; smoothness is drawing only
       r.series.byDistance = _byDistance;
       if (name != null && name.trim().isNotEmpty) {
-        final d = r.data;
-        r = _Loaded(
-            WorkoutData(
-              sourceName: d.sourceName,
-              name: name.trim(),
-              points: d.points,
-              startTime: d.startTime,
-              laps: d.laps,
-              garmin: d.garmin,
-              weatherObs: d.weatherObs,
-              watchZones: d.watchZones,
-              watchMax: d.watchMax,
-              watchRest: d.watchRest,
-              watchLthr: d.watchLthr,
-              sport: d.sport,
-              subSport: d.subSport,
-              female: d.female,
-            ),
-            r.series);
+        r = _Loaded(r.data.withMeta(name: name.trim()), r.series);
       }
       final key = _keyOf(r.data);
       final saved = await SettingsStore.loadExcluded(key);
@@ -420,10 +412,8 @@ class _ViewerScreenState extends State<ViewerScreen>
       setState(() {
         _data = r.data;
         speedMode = r.data.sport == 2; // a ride: speed in km/h instead of pace
-        if (r.data.watchZones.length >= 4 && !sample) {
-          SettingsStore.saveLastWatch(r.data.watchZones,
-              max: r.data.watchMax, lthr: r.data.watchLthr, rest: r.data.watchRest);
-        }
+        _own = null;
+        _ownName = null;
         _series = r.series;
         _cursorT = null;
         _selLap = null;
@@ -438,9 +428,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       _loadWeather(r.data, r.series);
       if (remember) _remember(path, r.data, r.series);
       // the sample is someone else's run: not into the user's folder, analysis and VO₂max history
-      if (!fromFolder && !sample && FolderStore.uri != null) {
-        _saveToFolder(path, r.data, r.series);
-      }
+      if (!sample) _settle(path, r.data, r.series, own: own, inFolder: inFolder);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -465,28 +453,140 @@ class _ViewerScreenState extends State<ViewerScreen>
     return out;
   }
 
-  /// Saves an opened workout into the folder under a readable name, once:
+  /// Whose workout it is, and so what becomes of it: an own one goes into Tracks, someone
+  /// else's into Guests. Asked when the watch is not known; closed without an answer, the
+  /// workout is only shown. [own]: known already (a file of the folder, the person's Garmin).
+  Future<void> _settle(String path, WorkoutData d, ProcessedSeries s, {bool? own, String? inFolder}) async {
+    bool here() => mounted && identical(_data, d);
+    try {
+      await _ready; // a file that started the app comes before the settings
+    } catch (_) {}
+    final folder = FolderStore.uri != null;
+    if (folder && inFolder == null && own == null && p.extension(path).toLowerCase() == '.zip') {
+      // an export of many: every workout in it goes into the folder, one question for all
+      try {
+        if (WorkoutLoader.zipContent(await File(path).readAsBytes()).$1 > 1) {
+          final job = ArchiveImport(
+              cats: const {},
+              onProgress: (_) {},
+              ask: (_) async => here() ? askOwner(context, info: p.basename(path), archive: true) : null);
+          await job.fromZip(Uri.file(path).toString());
+          if (here()) setState(() => _own = job.own);
+          if (mounted) _loadFolder();
+          if (job.own == true) Vo2History.refresh();
+          return;
+        }
+      } catch (_) {
+        return;
+      }
+    }
+    if (own == true && inFolder == null && d.device != null) await Owners.mark([d.device!], mine: true);
+    own ??= await Owners.of(d);
+    if (own == null && !folder) own = true; // nothing is kept or counted
+    if (own == null) {
+      final looked = await Owners.learn();
+      own = await Owners.of(d);
+      if (own == null && looked && !await Owners.knowsAny()) own = true; // the very first watch
+      if (own == null) {
+        if (!here()) return;
+        own = await askOwner(context, info: '${_dateOf(d)} · ${fmtKm(d.totalDistanceM)} ${tr('км', 'km')} · ${fmtHms(d.durationSec)}');
+        if (own == null) return;
+      }
+      if (d.device != null) await Owners.mark([d.device!], mine: own);
+    }
+    if (own && d.watchZones.length >= 4) {
+      SettingsStore.saveLastWatch(d.watchZones, max: d.watchMax, lthr: d.watchLthr, rest: d.watchRest);
+    }
+    if (here()) {
+      setState(() {
+        _own = own;
+        _ownName = inFolder;
+      });
+    }
+    if (inFolder != null || !folder) return;
+    final name = await _saveToFolder(path, d, s, own: own);
+    if (here()) setState(() => _ownName = name);
+  }
+
+  /// Menu: the open workout is someone else's after all, or the person's own.
+  Future<void> _changeOwner() async {
+    final d = _data, was = _own, name = _ownName;
+    if (d == null || was == null || name == null) return;
+    final from = was ? FolderStore.uri : FolderStore.guestsUri, to = was ? FolderStore.guestsUri : FolderStore.uri;
+    void say(String t, [Duration time = const Duration(seconds: 4)]) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(t), duration: time));
+    }
+
+    final failed = tr('Не удалось перенести', 'Could not move');
+    if (from == null || to == null) return;
+    try {
+      final files = await FolderStore.list(dir: from);
+      final f = files.where((x) => x.name == name).firstOrNull;
+      if (f == null) return say(failed);
+      var move = [f];
+      var all = true;
+      if (d.device != null) {
+        final w = await Owners.watchesOf(files);
+        final same = [for (final x in files) if (x.uri != f.uri && w[x.uri] == d.device) x];
+        if (same.isNotEmpty) {
+          if (!mounted) return;
+          final a = await askMoveAll(context, same.length, toGuests: was);
+          if (a == null) return;
+          all = a;
+          if (a) move = [f, ...same];
+        }
+      }
+      if (move.length > 10) say(tr('Переношу…', 'Moving…'), const Duration(minutes: 5));
+      String? now;
+      var n = 0;
+      for (final x in move) {
+        final moved = await FolderStore.move(x, to);
+        if (moved == null) continue;
+        n++;
+        if (x.uri == f.uri) now = moved;
+      }
+      if (now == null && n == 0) return say(failed);
+      if (all && d.device != null) {
+        await Owners.mark([d.device!], mine: !was);
+        await Owners.setByHand(d, null);
+      } else {
+        await Owners.setByHand(d, !was); // this one goes against its watch
+      }
+      if (mounted && identical(_data, d) && now != null) {
+        setState(() {
+          _own = !was;
+          _ownName = now;
+        });
+      }
+      say(n < move.length
+          ? '$failed: ${move.length - n}'
+          : '${tr('Перенесено в папку', 'Moved to the folder')} ${was ? FolderStore.guestsDir : FolderStore.tracksDir}${n > 1 ? ': $n' : ''}');
+      _loadFolder();
+      Vo2History.refresh();
+    } catch (_) {
+      say(failed);
+    }
+  }
+
+  /// Saves an opened workout into the folder under a readable name, once; returns the name:
   /// "2026-12-08 15-36 Порог 13,77 км · Chisinau Бег по пересеченной местности.zip".
-  Future<void> _saveToFolder(String path, WorkoutData d, ProcessedSeries s) async {
+  Future<String?> _saveToFolder(String path, WorkoutData d, ProcessedSeries s, {required bool own}) async {
+    final dir = own ? FolderStore.uri : FolderStore.guestsUri;
     // free too: the folder fills up for everyone; seeing the whole history (past the
     // latest 25) and the Analysis are what Premium adds
-    // an archive goes into the folder unpacked: the workout file itself (or, for an
-    // export of many, every workout in it), never the ZIP
+    // an archive goes into the folder unpacked: the workout file itself never the ZIP
     if (p.extension(path).toLowerCase() == '.zip') {
       try {
         final (n, inner, bytes) = WorkoutLoader.zipContent(await File(path).readAsBytes());
-        if (n > 1) {
-          await ArchiveImport(cats: const {}, onProgress: (_) {}).fromZip(Uri.file(path).toString());
-          _loadFolder();
-          Vo2History.refresh();
-          return;
-        }
-        if (n == 0 || inner == null || bytes == null) return;
+        if (n != 1 || inner == null || bytes == null) return null; // many: see [_settle]
         final tmp = p.join((await getTemporaryDirectory()).path, inner);
         await File(tmp).writeAsBytes(bytes);
         path = tmp;
       } catch (_) {
-        return;
+        return null;
       }
     }
     if (p.extension(path).toLowerCase() == '.gz') {
@@ -497,16 +597,18 @@ class _ViewerScreenState extends State<ViewerScreen>
         await File(tmp).writeAsBytes(tidyFile(b, '', null) ?? b);
         path = tmp;
       } catch (_) {
-        return;
+        return null;
       }
     }
     final rename = await SettingsStore.flag('rename_files');
     final name = rename ? _folderName(path, d, s) : p.basename(path);
-    if (await FolderStore.find(name) != null) return;
-    if (await FolderStore.save(path, name)) {
+    if (await FolderStore.find(name, dir: dir) != null) return name;
+    if (!await FolderStore.save(path, name, dir: dir)) return null;
+    if (own) {
       _loadFolder();
       Vo2History.refresh();
     }
+    return name;
   }
 
   String _folderName(String path, WorkoutData d, ProcessedSeries s) =>
@@ -563,7 +665,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     }
   }
 
-  Future<void> _openFolderFile(FolderFile f) async {
+  Future<void> _openFolderFile(FolderFile f, {bool own = true}) async {
     setState(() => _loading = true);
     String? path;
     try {
@@ -577,12 +679,16 @@ class _ViewerScreenState extends State<ViewerScreen>
       });
       return;
     }
-    _openPath(path, fromFolder: true);
+    _openPath(path, own: own, inFolder: f.name);
   }
 
   Future<void> _showFolder() async {
     // free too: the list itself caps at the recent workouts (see _FolderList)
     await _loadFolder();
+    var guests = <FolderFile>[];
+    try {
+      guests = await FolderStore.guests();
+    } catch (_) {}
     if (!mounted) return;
     showModalBottomSheet(
       sheetAnimationStyle: AnimationStyle.noAnimation,
@@ -597,9 +703,11 @@ class _ViewerScreenState extends State<ViewerScreen>
       builder: (ctx) => _FolderList(
         pal: _pal,
         files: _folder,
-        onOpen: (f) {
+        guests: guests,
+        showGuests: _own == false,
+        onOpen: (f, own) {
           Navigator.pop(ctx);
-          _openFolderFile(f);
+          _openFolderFile(f, own: own);
         },
         onPick: () async {
           Navigator.pop(ctx);
@@ -1410,7 +1518,7 @@ class _ViewerScreenState extends State<ViewerScreen>
   Future<void> _openGarmin() async {
     final pick = await Navigator.push<GarminPick>(
         context, MaterialPageRoute(builder: (_) => const GarminScreen()));
-    if (pick != null) _openPath(pick.path, name: pick.name);
+    if (pick != null) _openPath(pick.path, name: pick.name, own: true);
   }
 
   void _setFull(bool v) {
@@ -1629,6 +1737,7 @@ class _ViewerScreenState extends State<ViewerScreen>
               if (v == 7) _openSettings();
               if (v == 8) SettingsStore.setDark(!SettingsStore.darkMode.value);
               if (v == 10) _openVo2();
+              if (v == 12) _changeOwner();
               if (isLab && v == 9) _openImport();
             },
             itemBuilder: (_) => [
@@ -1659,6 +1768,14 @@ class _ViewerScreenState extends State<ViewerScreen>
                       subtitle: FolderStore.uri == null
                           ? Text(tr('Выберите папку в Настройках', 'Choose the folder in Settings'))
                           : null)),
+              if (_own != null && _ownName != null)
+                PopupMenuItem(
+                    value: 12,
+                    child: ListTile(
+                        leading: Icon(_own! ? Icons.group_outlined : Icons.person_outline, color: _Ic.sky),
+                        title: Text(_own!
+                            ? tr('Чужая тренировка', 'Not my workout')
+                            : tr('Моя тренировка', 'My workout')))),
               if (isLab)
                 PopupMenuItem(
                   value: 9,
@@ -2861,16 +2978,30 @@ Widget _folderTile(FolderFile f, Palette pal, VoidCallback onTap) {
   );
 }
 
-class _FolderList extends StatelessWidget {
+class _FolderList extends StatefulWidget {
   final Palette pal;
-  final List<FolderFile> files;
-  final ValueChanged<FolderFile> onOpen;
+  final List<FolderFile> files, guests; // Tracks and Guests
+  final bool showGuests;
+  final void Function(FolderFile f, bool own) onOpen;
   final VoidCallback onPick;
   const _FolderList(
-      {required this.pal, required this.files, required this.onOpen, required this.onPick});
+      {required this.pal,
+      required this.files,
+      required this.guests,
+      required this.showGuests,
+      required this.onOpen,
+      required this.onPick});
+
+  @override
+  State<_FolderList> createState() => _FolderListState();
+}
+
+class _FolderListState extends State<_FolderList> {
+  late bool _guests = widget.showGuests && widget.guests.isNotEmpty;
 
   @override
   Widget build(BuildContext context) {
+    final pal = widget.pal;
     if (FolderStore.uri == null) {
       return Padding(
         padding: const EdgeInsets.all(24),
@@ -2880,7 +3011,7 @@ class _FolderList extends StatelessWidget {
               style: TextStyle(color: pal.text)),
           const SizedBox(height: 16),
           FilledButton.icon(
-            onPressed: onPick,
+            onPressed: widget.onPick,
             icon: const Icon(Icons.settings_outlined),
             label: Text(tr('Настройки', 'Settings')),
           ),
@@ -2890,14 +3021,33 @@ class _FolderList extends StatelessWidget {
     // free: the most recent ones only (newest first already) -- full history is Premium
     const freeCap = 25;
     final pro = Premium.pro.value;
+    final files = _guests ? widget.guests : widget.files;
     final shown = pro ? files : files.take(freeCap).toList();
     final hidden = files.length - shown.length;
     return Column(mainAxisSize: MainAxisSize.min, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-        child: Text('${tr('Папка', 'Folder')}: ${FolderStore.name}',
+        child: Text(
+            '${tr('Папка', 'Folder')}: ${_guests ? '${FolderStore.rootName ?? FolderStore.name}/${FolderStore.guestsDir}' : FolderStore.name}',
             style: TextStyle(fontWeight: FontWeight.w800, color: pal.title, fontSize: 15)),
       ),
+      if (widget.guests.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+          child: Row(children: [
+            for (final g in [false, true])
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  label: Text('${g ? tr('Чужие', 'Not mine') : tr('Мои', 'Mine')}: '
+                      '${(g ? widget.guests : widget.files).length}'),
+                  selected: _guests == g,
+                  onSelected: (_) => setState(() => _guests = g),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+          ]),
+        ),
       if (files.isEmpty)
         Padding(
           padding: const EdgeInsets.all(24),
@@ -2908,7 +3058,7 @@ class _FolderList extends StatelessWidget {
           child: ListView(
             shrinkWrap: true,
             children: [
-              for (final f in shown) _folderTile(f, pal, () => onOpen(f)),
+              for (final f in shown) _folderTile(f, pal, () => widget.onOpen(f, !_guests)),
               if (hidden > 0)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),

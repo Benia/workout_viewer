@@ -30,6 +30,7 @@ import android.view.WindowManager
 import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
+import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
 
 /** Receives files from "Open with" / "Share", copies them to cache and hands the path to Dart. */
@@ -362,7 +363,10 @@ class MainActivity : FlutterActivity() {
                     }
                     "list" -> background(result) {
                         // an unreachable folder is an error, never "empty": the caller keeps what it knew
-                        val dir = dirOf(call.argument<String>("uri")!!) ?: throw Exception("no folder")
+                        val at = call.argument<String>("uri")!!
+                        if (call.argument<Boolean>("make") == false && !subExists(at))
+                            return@background emptyList<Any>()
+                        val dir = dirOf(at) ?: throw Exception("no folder")
                         childrenOf(dir).filter { !it.isDir }.map {
                             mapOf(
                                 "name" to it.name,
@@ -399,10 +403,28 @@ class MainActivity : FlutterActivity() {
                         val mime = if (name.lowercase().endsWith(".zip")) "application/zip"
                         else "application/octet-stream"
                         val f = dir.createFile(mime, name) ?: return@background false
-                        contentResolver.openOutputStream(f.uri)!!.use { out ->
-                            File(call.argument<String>("path")!!).inputStream().use { it.copyTo(out) }
+                        try {
+                            contentResolver.openOutputStream(f.uri)!!.use { out ->
+                                File(call.argument<String>("path")!!).inputStream().use { it.copyTo(out) }
+                            }
+                        } catch (e: Exception) {
+                            f.delete() // half a file is worse than none
+                            throw e
                         }
                         true
+                    }
+                    "heads" -> background(result) {
+                        val names = call.argument<List<String>>("names")!!
+                        call.argument<List<String>>("uris")!!.mapIndexed { i, u ->
+                            try { headOf(Uri.parse(u), names[i]) } catch (_: Exception) { null }
+                        }
+                    }
+                    "move" -> background(result) {
+                        moveFile(
+                            Uri.parse(call.argument<String>("uri")),
+                            call.argument<String>("name")!!,
+                            dirOf(call.argument<String>("tree")!!) ?: return@background null
+                        )
                     }
                     else -> result.notImplemented()
                 }
@@ -441,6 +463,66 @@ class MainActivity : FlutterActivity() {
             }
         }
         return out
+    }
+
+    /** The first bytes of a workout file; of the FIT inside when it is packed. */
+    private fun headOf(uri: Uri, name: String): ByteArray? {
+        contentResolver.openInputStream(uri)!!.buffered().use { raw ->
+            var s: InputStream = raw
+            var n = name.lowercase()
+            if (n.endsWith(".zip")) {
+                val z = ZipInputStream(raw)
+                while (true) {
+                    val e = z.nextEntry ?: return ByteArray(0)
+                    n = e.name.lowercase()
+                    if (!e.isDirectory && Regex(".*\\.fit(\\.gz)?$").matches(n)) break
+                }
+                s = z
+            }
+            if (n.endsWith(".gz")) s = GZIPInputStream(s)
+            val b = ByteArray(1024)
+            var got = 0
+            while (got < b.size) {
+                val r = s.read(b, got, b.size - got)
+                if (r < 0) break
+                got += r
+            }
+            return b.copyOf(got)
+        }
+    }
+
+    /** Copies the file into [dir] and only then, when every byte is there, deletes the old one.
+     *  A name already taken gets " (2)", unless it is the same file: then only the old one goes. */
+    private fun moveFile(from: Uri, name: String, dir: DocumentFile): String? {
+        val bytes = contentResolver.openInputStream(from)!!.use { it.readBytes() }
+        fun same(u: Uri) = contentResolver.openInputStream(u)?.use { it.readBytes().contentEquals(bytes) } == true
+        val there = childrenOf(dir)
+        val twin = there.firstOrNull { it.name == name && !it.isDir }
+        var free = name
+        if (twin == null || !same(twin.uri)) {
+            val dot = name.lastIndexOf('.').let { if (it < 0) name.length else it }
+            var k = 2
+            while (there.any { it.name.equals(free, ignoreCase = true) })
+                free = name.substring(0, dot) + " (" + k++ + ")" + name.substring(dot)
+            val mime = if (free.lowercase().endsWith(".zip")) "application/zip" else "application/octet-stream"
+            val f = dir.createFile(mime, free) ?: return null
+            try {
+                contentResolver.openOutputStream(f.uri)!!.use { it.write(bytes) }
+                if (!same(f.uri)) throw Exception("copy differs")
+            } catch (e: Exception) {
+                f.delete()
+                throw e
+            }
+        }
+        return if (DocumentsContract.deleteDocument(contentResolver, from)) free else null
+    }
+
+    /** Is the folder "<tree>#sub=<name>" there? A plain tree always counts as there. */
+    private fun subExists(s: String): Boolean {
+        val i = s.indexOf("#sub=")
+        if (i < 0) return true
+        val root = DocumentFile.fromTreeUri(this, Uri.parse(s.substring(0, i))) ?: throw Exception("no folder")
+        return childDir(root, s.substring(i + 5)) != null
     }
 
     /** A tree URI, or "<tree>#sub=<name>" for a folder inside it (created when missing). */

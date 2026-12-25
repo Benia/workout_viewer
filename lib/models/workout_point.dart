@@ -73,6 +73,7 @@ class WorkoutData {
   final List<WorkoutPoint> points;
   final List<Lap> laps;
   final String? name; // activity / workout name from the file
+  final String? device; // the watch that wrote it, see FitParser.idOf; null = not known
   /// What the watch itself computed: te, anaerobicTe, load, vo2max, recoveryMin.
   final Map<String, double> garmin;
   final List<WeatherObs> weatherObs;
@@ -91,6 +92,7 @@ class WorkoutData {
   const WorkoutData({
     required this.sourceName,
     this.name,
+    this.device,
     this.garmin = const {},
     this.weatherObs = const [],
     this.watchZones = const [],
@@ -108,6 +110,7 @@ class WorkoutData {
   WorkoutData withMeta({String? name, int? sport}) => WorkoutData(
         sourceName: sourceName,
         name: name ?? this.name,
+        device: device,
         garmin: garmin,
         weatherObs: weatherObs,
         watchZones: watchZones,

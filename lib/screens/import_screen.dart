@@ -8,6 +8,7 @@ import '../services/archive_import.dart';
 import '../services/folder_store.dart';
 import '../services/garmin_client.dart';
 import '../services/settings_store.dart';
+import '../widgets/owner_dialog.dart';
 import '../widgets/summary_view.dart' show blockDeco, blockMenuShape;
 import 'garmin_screen.dart';
 import 'settings_screen.dart' show pickRunkeeFolder;
@@ -112,6 +113,7 @@ class _ImportScreenState extends State<ImportScreen> {
         onProgress: (s) {
           if (mounted) setState(() => _stats = s);
         },
+        ask: (archive) async => mounted ? askOwner(context, info: archive, archive: true) : null,
       );
 
   Future<void> _zip() async {
@@ -189,7 +191,7 @@ class _ImportScreenState extends State<ImportScreen> {
           if (!s.done) LinearProgressIndicator(value: s.progress > 0 ? s.progress : null),
           const SizedBox(height: 10),
           row(tr('Просмотрено', 'Looked at'), s.seen),
-          row(tr('Сохранено в папку', 'Saved to the folder'), s.saved, Colors.green),
+          row('${tr('Сохранено в папку', 'Saved to the folder')}${s.guests ? ' ${FolderStore.guestsDir}' : ''}', s.saved, Colors.green),
           row(tr('Уже были в папке', 'Already in the folder'), s.duplicate),
           row(tr('Другой вид спорта', 'Other sport'), s.otherSport),
           if (s.failed > 0) row(tr('Не прочитались', 'Could not read'), s.failed, Colors.redAccent),

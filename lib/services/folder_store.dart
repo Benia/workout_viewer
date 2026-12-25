@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -38,7 +40,18 @@ class FolderStore {
     }
   }
 
-  static const tracksDir = 'Tracks', settingsDir = 'Settings';
+  static const tracksDir = 'Tracks', settingsDir = 'Settings', guestsDir = 'Guests';
+
+  /// Workouts of other people: a folder beside Tracks (inside a workouts folder chosen on its
+  /// own). Nothing is worked out from them. Made when the first one comes.
+  static String? get guestsUri {
+    final u = rootUri ?? uri;
+    return u == null ? null : '${u.split('#sub=').first}#sub=$guestsDir';
+  }
+
+  /// The guests' workouts, newest first; empty when there is no such folder (it is not made).
+  static Future<List<FolderFile>> guests() async =>
+      guestsUri == null ? <FolderFile>[] : await list(dir: guestsUri, make: false);
 
   /// Makes (or renames old files/keys into) Tracks and Settings and stores them.
   static Future<bool> _makeSubs(String u, SharedPreferences p) async {
@@ -114,10 +127,10 @@ class FolderStore {
   static String? get backupName => keysUri != null ? '$rootName/$settingsDir' : name;
 
   /// Workout files in the folder, newest first.
-  static Future<List<FolderFile>> list({bool all = false, String? dir}) async {
+  static Future<List<FolderFile>> list({bool all = false, String? dir, bool make = true}) async {
     final u = dir ?? uri;
     if (u == null) return [];
-    final raw = await _ch.invokeMethod<List<dynamic>>('list', {'uri': u}) ?? [];
+    final raw = await _ch.invokeMethod<List<dynamic>>('list', {'uri': u, 'make': make}) ?? [];
     final out = <FolderFile>[];
     for (final e in raw) {
       final m = Map<String, dynamic>.from(e as Map);
@@ -168,6 +181,21 @@ class FolderStore {
       return ok ?? false;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// The first bytes of the files (of the workout inside a .zip or .gz): enough to tell the watch.
+  static Future<List<Uint8List?>> heads(List<FolderFile> files) async => (await _ch.invokeMethod<List<dynamic>>(
+          'heads', {'uris': [for (final f in files) f.uri], 'names': [for (final f in files) f.name]}))!
+      .cast<Uint8List?>();
+
+  /// Moves a file into another folder. The old one goes away only when the copy is whole.
+  /// Returns its name there (" (2)" when another file had it); null = not moved.
+  static Future<String?> move(FolderFile f, String dir) async {
+    try {
+      return await _ch.invokeMethod<String>('move', {'uri': f.uri, 'name': f.name, 'tree': dir});
+    } catch (_) {
+      return null;
     }
   }
 

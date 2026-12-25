@@ -12,6 +12,64 @@ class FitParser {
   // base type number (low 5 bits) -> size in bytes
   static const _baseSize = [1, 1, 1, 2, 2, 4, 4, 1, 4, 8, 1, 2, 4, 1, 8, 8, 8];
 
+  /// What the file says about itself (file_id, the first message): the watch, as its maker and
+  /// a fingerprint of its serial number, and the kind of the file (4 = a workout, 6 = a course).
+  /// The first few hundred bytes are enough; null = the file does not say.
+  static ({String? device, int? type}) idOf(Uint8List b) {
+    try {
+      if (String.fromCharCodes(b.sublist(8, 12)) == '.FIT') {
+        final bd = ByteData.sublistView(b);
+        final defs = <int, _Def>{};
+        var pos = b[0];
+        while (pos < b.length) {
+          final h = b[pos++];
+          if (h & 0x80 == 0 && h & 0x40 != 0) {
+            pos++; // reserved
+            final endian = b[pos++] == 1 ? Endian.big : Endian.little;
+            final global = bd.getUint16(pos, endian);
+            pos += 2;
+            final n = b[pos++];
+            final fields = [for (var i = 0; i < n; i++) _Field(b[pos + i * 3], b[pos + i * 3 + 1], b[pos + i * 3 + 2])];
+            pos += n * 3;
+            var dev = 0;
+            if (h & 0x20 != 0) {
+              final m = b[pos++];
+              for (var i = 0; i < m; i++, pos += 3) {
+                dev += b[pos + 1];
+              }
+            }
+            defs[h & 0x0F] = _Def(global, endian, fields, dev);
+            continue;
+          }
+          final def = defs[h & 0x80 != 0 ? (h >> 5) & 0x03 : h & 0x0F];
+          if (def == null) break;
+          if (def.global == 0) {
+            if (pos + def.totalSize > b.length) break;
+            final v = _readData(bd, pos, def, {});
+            final serial = v[3]?.toInt();
+            return (
+              device: serial == null || serial == 0 || serial == 0xFFFFFFFF
+                  ? null
+                  : '${v[1]?.toInt() ?? 0}-${_print(serial)}',
+              type: v[0]?.toInt()
+            );
+          }
+          pos += def.totalSize;
+        }
+      }
+    } catch (_) {} // cut short or not a FIT
+    return (device: null, type: null);
+  }
+
+  /// A fingerprint (FNV-1a) in place of the serial number itself.
+  static String _print(int serial) {
+    var h = 0x811C9DC5;
+    for (final c in 'runkee:$serial'.codeUnits) {
+      h = ((h ^ c) * 0x01000193) & 0xFFFFFFFF;
+    }
+    return h.toRadixString(16).padLeft(8, '0');
+  }
+
   static WorkoutData parse(Uint8List bytes, String name) {
     if (bytes.length < 12) throw const FormatException('FIT: файл слишком короткий');
     final bd = ByteData.sublistView(bytes);
@@ -153,6 +211,7 @@ class FitParser {
       sourceName: name,
       name: (title == null || title.trim().isEmpty) ? null : title.trim(),
       garmin: _garmin(extra),
+      device: idOf(bytes).device,
       startTime: points.first.timestamp,
       points: points,
       laps: laps,
