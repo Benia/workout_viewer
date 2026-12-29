@@ -1117,18 +1117,16 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
             ] else if (_esri)
               // Esri static basemap tiles (licensed, Play build): 512 px tiles. By night the same
               // detailed map as by day, in other colours
-              nightMap(
-                dark,
-                TileLayer(
-                  key: const ValueKey('esri-outdoor'),
-                  urlTemplate: '$_esriBase/arcgis/outdoor/static/tile/{z}/{y}/{x}?token=$_arcgisKey',
-                  userAgentPackageName: 'app.runkee',
-                  tileSize: 512,
-                  zoomOffset: -1,
-                  maxNativeZoom: 19,
-                  panBuffer: 1,
-                  tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
-                ),
+              TileLayer(
+                key: const ValueKey('esri-outdoor'),
+                urlTemplate: '$_esriBase/arcgis/outdoor/static/tile/{z}/{y}/{x}?token=$_arcgisKey',
+                userAgentPackageName: 'app.runkee',
+                tileSize: 512,
+                zoomOffset: -1,
+                maxNativeZoom: 19,
+                panBuffer: 1,
+                tileBuilder: dark ? nightTile : null,
+                tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
               )
             else if (sat)
               TileLayer(
@@ -1140,15 +1138,13 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                 tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
               )
             else
-              nightMap(
-                dark,
-                TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.workout.viewer',
-                  maxNativeZoom: 19,
-                  panBuffer: 1,
-                  tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
-                ),
+              TileLayer(
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName: 'com.workout.viewer',
+                maxNativeZoom: 19,
+                panBuffer: 1,
+                tileBuilder: dark ? nightTile : null,
+                tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
               ),
             if (widget.colorMode == 'none')
               PolylineLayer(polylines: _plain(seg, sat))

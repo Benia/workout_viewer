@@ -48,6 +48,11 @@ class SegmentsBlock extends StatefulWidget {
 
 class _SegmentsBlockState extends State<SegmentsBlock> {
   static final Map<String, (List<String>, List<SegRaw>)> _memo = {};
+
+  /// The answer for the files looked through last: the same files need no second look.
+  static String? _seen;
+  static List<String> _seenPaths = [];
+  static List<SegRaw> _seenSegs = [];
   int _gen = 0;
   bool _busy = false;
   int _done = 0, _total = 0;
@@ -92,18 +97,37 @@ class _SegmentsBlockState extends State<SegmentsBlock> {
       });
       return;
     }
+    final key = use.map(SegService.keyOf).join('|');
+    if (key == _seen) {
+      setState(() {
+        _paths = _seenPaths;
+        _segs = _seenSegs;
+        _busy = false;
+      });
+      return;
+    }
     setState(() {
       _busy = true;
       _done = 0;
       _total = use.length;
     });
+    final shown = Stopwatch()..start(); // the count on the screen: not oftener than 5 times a second
+    var whole = true;
     final paths = <String>[];
     for (final f in use) {
       if (!mounted || id != _gen) return;
       final p = await SegService.ensure(f);
-      if (p != null) paths.add(p);
+      if (p != null) {
+        paths.add(p);
+      } else if (!await SegService.known(f)) {
+        whole = false; // could not be read: worth another try
+      }
       if (!mounted || id != _gen) return;
-      setState(() => _done++);
+      _done++;
+      if (shown.elapsedMilliseconds >= 200) {
+        shown.reset();
+        setState(() {});
+      }
     }
     final sig = paths.join('|');
     final cached = _memo[sig];
@@ -114,9 +138,16 @@ class _SegmentsBlockState extends State<SegmentsBlock> {
       var segs = <SegRaw>[];
       try {
         segs = paths.length < 2 ? <SegRaw>[] : await SegService.find(paths);
-      } catch (_) {}
+      } catch (_) {
+        whole = false;
+      }
       found = segs;
       _memo[sig] = (paths, segs);
+    }
+    if (whole) {
+      _seen = key;
+      _seenPaths = paths;
+      _seenSegs = found;
     }
     if (!mounted || id != _gen) return;
     setState(() {
@@ -681,22 +712,21 @@ class _SegMap extends StatelessWidget {
           interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
         ),
         children: [
-          nightMap(
-            pal.dark,
-            _esri
-                ? TileLayer(
-                    urlTemplate: '$_esriBase/arcgis/outdoor/static/tile/{z}/{y}/{x}?token=$_key',
-                    userAgentPackageName: 'app.runkee',
-                    tileSize: 512,
-                    zoomOffset: -1,
-                    maxNativeZoom: 19,
-                  )
-                : TileLayer(
-                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                    userAgentPackageName: 'com.workout.viewer',
-                    maxNativeZoom: 19,
-                  ),
-          ),
+          _esri
+              ? TileLayer(
+                  urlTemplate: '$_esriBase/arcgis/outdoor/static/tile/{z}/{y}/{x}?token=$_key',
+                  userAgentPackageName: 'app.runkee',
+                  tileSize: 512,
+                  zoomOffset: -1,
+                  maxNativeZoom: 19,
+                  tileBuilder: pal.dark ? nightTile : null,
+                )
+              : TileLayer(
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'com.workout.viewer',
+                  maxNativeZoom: 19,
+                  tileBuilder: pal.dark ? nightTile : null,
+                ),
           PolylineLayer(polylines: [
             Polyline(points: pts, strokeWidth: 6, color: Colors.white),
             Polyline(points: pts, strokeWidth: 3.5, color: pal.pace),

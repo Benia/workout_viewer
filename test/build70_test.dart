@@ -32,7 +32,7 @@ void main() {
       final k = GlobalKey();
       await t.pumpWidget(Center(
           child: RepaintBoundary(
-              key: k, child: SizedBox.square(dimension: 8, child: nightMap(true, ColoredBox(color: day))))));
+              key: k, child: SizedBox.square(dimension: 8, child: ColorFiltered(colorFilter: nightMapColors, child: ColoredBox(color: day))))));
       return (await t.runAsync(() async {
         final img = await (k.currentContext!.findRenderObject()! as dynamic).toImage() as ui.Image;
         final b = (await img.toByteData())!;

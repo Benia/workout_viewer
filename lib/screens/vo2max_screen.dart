@@ -537,18 +537,37 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
     ]);
   }
 
+  /// Scrolls [tile] up as soon as it has unfolded in full: while the page still grows there is
+  /// nowhere to scroll to.
+  Future<void> _bringUp(BuildContext tile) async {
+    var was = -1.0, still = 0;
+    for (var i = 0; i < 120 && still < 3; i++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!tile.mounted) return;
+      final now = tile.size?.height ?? 0;
+      still = now == was && i > 5 ? still + 1 : 0;
+      was = now;
+    }
+    if (!tile.mounted) return;
+    await Scrollable.ensureVisible(tile, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
+  }
+
   Widget _tile(Palette pal, IconData icon, String title, List<Widget> children) => _card(
         pal,
         child: Theme(
           data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-          child: ExpansionTile(
+          child: Builder(builder: (tile) => ExpansionTile(
+            // it lies at the end of the page: the text that unfolds comes up onto the screen
+            onExpansionChanged: (open) {
+              if (open) _bringUp(tile);
+            },
             tilePadding: const EdgeInsets.symmetric(horizontal: 14),
             childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
             expandedCrossAxisAlignment: CrossAxisAlignment.start,
             leading: Icon(icon, size: 18, color: pal.pace),
             title: Text(title, style: TextStyle(color: pal.title, fontWeight: FontWeight.w800, fontSize: 15)),
             children: children,
-          ),
+          )),
         ),
       );
 

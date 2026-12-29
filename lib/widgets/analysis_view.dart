@@ -167,6 +167,10 @@ class _AnalysisViewState extends State<AnalysisView> {
   static const _cats = ['run', 'bike', 'hike', 'walk', 'swim', 'other'];
 
   final Map<String, AnItem> _cache = {}; // by uri|modified
+
+  /// The saved figures as read last: opening the page again does not take them apart anew.
+  static String? _rawRead;
+  static Map<String, AnItem> _read = {};
   final Set<String> _failed = {};
   Set<String> _sel = {}; // uris
   String _sport = 'all';
@@ -208,8 +212,12 @@ class _AnalysisViewState extends State<AnalysisView> {
     try {
       final raw = pr.getString(_kCache);
       if (raw != null) {
-        final m = jsonDecode(raw) as Map<String, dynamic>;
-        m.forEach((k, v) => _cache[k] = AnItem.fromJson(Map<String, dynamic>.from(v as Map)));
+        if (raw != _rawRead) {
+          final m = jsonDecode(raw) as Map<String, dynamic>;
+          _read = {for (final e in m.entries) e.key: AnItem.fromJson(Map<String, dynamic>.from(e.value as Map))};
+          _rawRead = raw;
+        }
+        _cache.addAll(_read);
       }
     } catch (_) {}
     _sport = pr.getString(_kSport) ?? 'all';
@@ -574,7 +582,8 @@ class _AnalysisViewState extends State<AnalysisView> {
   /// A chart on a plate of its own, under its name and a line about it.
   Widget _card(String key, String title, String note, Widget chart) => SliverToBoxAdapter(
         key: ValueKey(key),
-        child: Container(
+        // painted once, then only moved while the page scrolls
+        child: RepaintBoundary(child: Container(
           margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
           padding: const EdgeInsets.only(bottom: 6),
           decoration: VolDeco.card(pal.dark),
@@ -588,8 +597,9 @@ class _AnalysisViewState extends State<AnalysisView> {
             ),
             chart,
           ]),
-        ),
+        )),
       );
+
   Widget _chart(List<(FolderFile, AnItem)> items, _AnPainter Function(ZoomView, int?) painter) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8),
         child: _AnChart(items: items, before: _before, pal: pal, painter: painter, onOpen: widget.onOpen),

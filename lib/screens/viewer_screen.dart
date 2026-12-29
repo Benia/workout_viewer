@@ -32,6 +32,7 @@ import '../widgets/laps_table.dart';
 import '../widgets/owner_dialog.dart';
 import '../widgets/lap_flag.dart';
 import '../widgets/analysis_view.dart';
+import '../widgets/keep_tab.dart';
 import '../widgets/vol.dart';
 import '../widgets/summary_view.dart';
 import '../widgets/update_ui.dart';
@@ -95,6 +96,10 @@ class _ViewerScreenState extends State<ViewerScreen>
   }
 
   static const _channel = MethodChannel('runkee/open');
+
+  /// On while the sheet with the laps covers the chart and the map: what lies behind is one still
+  /// picture then, not drawn anew in every frame of a swipe.
+  final _still = SnapshotController();
 
   final _chartKey = GlobalKey<WorkoutChartState>();
   final _viewport = ValueNotifier<ViewRange>(const ViewRange(0, 1));
@@ -216,6 +221,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     Premium.pro.removeListener(_onPro);
     WidgetsBinding.instance.removeObserver(this);
     _playTicker.dispose();
+    _still.dispose();
     _lagSel.dispose();
     _shakeSub?.cancel();
     _viewport.dispose();
@@ -1094,6 +1100,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     final s = _series;
     if (s == null) return;
     final h = MediaQuery.of(context).size.height * 0.9;
+    _still.allowSnapshotting = true;
     showModalBottomSheet(
       sheetAnimationStyle: AnimationStyle.noAnimation,
       context: context,
@@ -1140,7 +1147,7 @@ class _ViewerScreenState extends State<ViewerScreen>
           )),
           Expanded(
             child: TabBarView(children: [
-      StatefulBuilder(
+      KeepTab(child: StatefulBuilder(
         builder: (ctx, setSheet) => LapsTable(
           series: s,
           zones: _zonesNow,
@@ -1201,10 +1208,10 @@ class _ViewerScreenState extends State<ViewerScreen>
             });
           },
         ),
-      ),
+      )),
               // the summary of one workout is free; comparing several is Premium
-              SummaryView(data: _data!, series: s, pal: _pal, excluded: _excluded, zones: _zonesNow),
-              ValueListenableBuilder<bool>(
+              KeepTab(child: SummaryView(data: _data!, series: s, pal: _pal, excluded: _excluded, zones: _zonesNow)),
+              KeepTab(child: ValueListenableBuilder<bool>(
                 valueListenable: Premium.pro,
                 builder: (ctx, pro, _) => pro
                     ? AnalysisView(
@@ -1239,12 +1246,12 @@ class _ViewerScreenState extends State<ViewerScreen>
                           ]),
                         ),
                       ),
-              ),
+              )),
             ]),
           ),
         ]),
       ),
-    );
+    ).whenComplete(() => _still.allowSnapshotting = false);
   }
 
   void _showRecent() {
@@ -1812,7 +1819,18 @@ class _ViewerScreenState extends State<ViewerScreen>
               : ValueListenableBuilder<int>(
                   valueListenable: _moved,
                   child: _controls(context, s, pal),
-                  builder: (_, __, controls) => _body(context, s, pal, controls!),
+                  builder: (_, __, controls) {
+                    if (_still.allowSnapshotting && !_playing) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) _still.clear();
+                      });
+                    }
+                    return SnapshotWidget(
+                      controller: _still,
+                      mode: SnapshotMode.permissive,
+                      child: _body(context, s, pal, controls!),
+                    );
+                  },
                 ),
     );
     if (!hideBar) return scaffold;
@@ -2604,7 +2622,8 @@ class _Ic {
 
 /// A block of the main screen on a raised plate. [clip]: the corners cut what fills it.
 Widget _frame(Palette pal, Widget child, {bool clip = false}) => DecoratedBox(
-      decoration: VolDeco.panel(pal.dark),
+      // [clip]: the map, it hides the plate
+      decoration: clip ? VolDeco.panel(pal.dark).rimOnly : VolDeco.panel(pal.dark),
       child: Padding(
         padding: const EdgeInsets.all(1),
         child: clip ? ClipRRect(borderRadius: BorderRadius.circular(5), child: child) : child,

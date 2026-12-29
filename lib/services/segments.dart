@@ -100,6 +100,9 @@ class SegService {
 
   static String _name(String key) => md5.convert(utf8.encode(key)).toString();
 
+  /// The workout was looked into, with a track or without one.
+  static Future<bool> known(FolderFile f) async => File('${(await _dir()).path}/${_name(keyOf(f))}.json').exists();
+
   /// Path of the cached route of the workout (made on the first call); null if it has no track.
   static Future<String?> ensure(FolderFile f) async {
     final dir = await _dir();

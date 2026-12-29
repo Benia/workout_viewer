@@ -9,8 +9,9 @@ class VolDeco extends Decoration {
   final List<Color> fill, rim;
   final double radius, rimWidth, alpha, shadow, mid;
   final Color shade;
+  final bool hollow; // only the edge: what lies on it covers all the rest
   const VolDeco(this.fill, this.rim,
-      {this.radius = 10, this.rimWidth = 1, this.alpha = 1, this.shadow = 0, this.mid = .5, this.shade = const Color(0x73000000)});
+      {this.radius = 10, this.rimWidth = 1, this.alpha = 1, this.shadow = 0, this.mid = .5, this.shade = const Color(0x73000000), this.hollow = false});
 
   static Color _up(Color c, double k) => Color.lerp(c, Colors.white, k)!;
   static Color _dn(Color c, double k) => Color.lerp(c, Colors.black, k)!;
@@ -72,6 +73,9 @@ class VolDeco extends Decoration {
   VolDeco a(double alpha) =>
       VolDeco(fill, rim, radius: radius, rimWidth: rimWidth, alpha: alpha, shadow: shadow, mid: mid, shade: shade);
 
+  VolDeco get rimOnly => VolDeco(fill, rim,
+      radius: radius, rimWidth: rimWidth, alpha: alpha, shadow: shadow, mid: mid, shade: shade, hollow: true);
+
   @override
   EdgeInsetsGeometry get padding => EdgeInsets.all(rimWidth);
 
@@ -92,6 +96,7 @@ class VolDeco extends Decoration {
       other.shadow == shadow &&
       other.mid == mid &&
       other.shade == shade &&
+      other.hollow == hollow &&
       _same(other.fill, fill) &&
       _same(other.rim, rim);
 
@@ -105,7 +110,7 @@ class VolDeco extends Decoration {
   }
 
   @override
-  int get hashCode => Object.hash(radius, rimWidth, alpha, shadow, mid, shade, Object.hashAll(fill), Object.hashAll(rim));
+  int get hashCode => Object.hash(radius, rimWidth, alpha, shadow, mid, shade, hollow, Object.hashAll(fill), Object.hashAll(rim));
 }
 
 class _VolPainter extends BoxPainter {
@@ -142,11 +147,17 @@ class _VolPainter extends BoxPainter {
     canvas.save();
     canvas.translate(offset.dx, offset.dy);
     if (d.shadow > 0) canvas.drawRRect(_shape.shift(Offset(0, d.shadow)), _shadow);
-    canvas.drawRRect(_shape, _fill);
+    if (!d.hollow) canvas.drawRRect(_shape, _fill);
     if (d.rimWidth > 0) canvas.drawRRect(_shape.deflate(d.rimWidth / 2), _rim);
     canvas.restore();
   }
 }
+
+final _painters = <VolDeco, BoxPainter>{};
+
+/// A raised plate inside the drawing of a CustomPainter.
+void paintVol(Canvas canvas, Rect r, VolDeco d) =>
+    (_painters[d] ??= d.createBoxPainter()).paint(canvas, r.topLeft, ImageConfiguration(size: r.size));
 
 bool _dark(BuildContext c) => Theme.of(c).brightness == Brightness.dark;
 

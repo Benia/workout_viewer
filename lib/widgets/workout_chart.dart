@@ -14,6 +14,7 @@ import '../models/palette.dart';
 import '../services/series_processor.dart';
 import '../services/settings_store.dart';
 import 'grain.dart';
+import 'vol.dart';
 
 typedef TimeCallback = void Function(double elapsedSec);
 
@@ -913,12 +914,11 @@ class _OverviewPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // the row in the chart's colour (the gap above it is left to the page's gap colour)
-    canvas.drawRect(Rect.fromLTRB(0, pad, size.width, size.height), Paint()..color = pal.bg);
+    // a raised plate (the gap above it is left to the page's gap colour)
+    paintVol(canvas, Rect.fromLTRB(0, pad, size.width, size.height), VolDeco.panel(pal.dark));
     // ♥ / ⏱ switch
     final sw = Rect.fromLTRB(left, pad, left + _Overview.switchW - 2, size.height);
-    canvas.drawRRect(RRect.fromRectAndRadius(sw, const Radius.circular(4)),
-        Paint()..color = pal.overviewBg);
+    paintVol(canvas, Rect.fromLTRB(math.max(3, sw.left), sw.top + 3, sw.right, sw.bottom - 4), VolDeco.key(pal.dark).r(5));
     final tp = TextPainter(
       text: TextSpan(
           text: pace ? '⏱' : '♥',
@@ -927,8 +927,8 @@ class _OverviewPainter extends CustomPainter {
     )..layout();
     tp.paint(canvas, sw.center - Offset(tp.width / 2, tp.height / 2));
 
-    final r = Rect.fromLTRB(left + _Overview.switchW, pad, size.width - right, size.height);
-    canvas.drawRect(r, Paint()..color = pal.overviewBg);
+    // inside the edge of the plate
+    final r = Rect.fromLTRB(left + _Overview.switchW, pad + 1, size.width - right - 1, size.height - 1);
     final span = math.max(1.0, s.tMax - s.tMin);
     double x(double t) => r.left + (t - s.tMin) / span * r.width;
 
@@ -975,18 +975,25 @@ class _OverviewPainter extends CustomPainter {
     final win = Rect.fromLTRB(
         x(t0).clamp(r.left, r.right).toDouble(), r.top, x(t1).clamp(r.left, r.right).toDouble(), r.bottom);
     final winColor = pace ? pal.hr : pal.pace; // stands out against the line drawn
-    canvas.drawRect(win, Paint()..color = winColor.withOpacity(0.2));
-    // the whole 1.5 px line inside the window, edges on whole pixels: same thickness on every side
-    final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
-    double snap(double v) => (v * dpr).roundToDouble() / dpr;
-    final frame = Rect.fromLTRB(snap(win.left), snap(win.top), snap(win.right), snap(win.bottom))
-        .deflate(0.75);
-    canvas.drawRect(
-        frame,
+    // a raised slider, never thinner than 5 px
+    final slider = win.width < 5 ? Rect.fromCenter(center: win.center, width: 5, height: win.height) : win;
+    final rr = RRect.fromRectAndRadius(slider.deflate(0.75), const Radius.circular(3));
+    Shader down(List<Color> l) =>
+        LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: l).createShader(slider);
+    final light = Color.lerp(winColor, Colors.white, .75)!, deep = Color.lerp(winColor, Colors.black, .2)!;
+    canvas.drawRRect(
+        rr.shift(const Offset(0, 1.2)),
         Paint()
-          ..color = winColor
+          ..color = const Color(0x59000000)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.4));
+    canvas.drawRRect(
+        rr, Paint()..shader = down([light.withOpacity(.62), winColor.withOpacity(.22), deep.withOpacity(.38)]));
+    canvas.drawRRect(
+        rr,
+        Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5);
+          ..strokeWidth = 1.5
+          ..shader = down([Color.lerp(winColor, Colors.white, .35)!, deep]));
     if (cursorT != null) {
       final cx = x(cursorT!);
       canvas.drawLine(Offset(cx, r.top), Offset(cx, r.bottom),
@@ -1090,11 +1097,11 @@ class _ChartPainter extends CustomPainter {
     t1 = series.fromD(d0 + plot.width / pps);
     _ranges();
 
-    // 2 px gaps (a tone darker) above the chart and above the time / km band,
-    // which has the colour of the data line
+    // 2 px gaps (a tone darker) above the chart and above the time / km band, a raised plate
+    // like the data line
     canvas.drawRect(Offset.zero & size, Paint()..color = pal.gap);
     canvas.drawRect(Rect.fromLTRB(0, plotTop, size.width, plot.bottom), Paint()..color = pal.bg);
-    canvas.drawRect(Rect.fromLTRB(0, plot.bottom + 2, size.width, size.height), Paint()..color = pal.panel);
+    paintVol(canvas, Rect.fromLTRB(0, plot.bottom + 2, size.width, size.height), VolDeco.panel(pal.dark));
 
     canvas.save();
     canvas.clipRect(plot);
@@ -1104,6 +1111,7 @@ class _ChartPainter extends CustomPainter {
     _pauses(canvas);
     _laps(canvas);
     _hrMaxLine(canvas);
+    _cursorLine(canvas);
     if (showEff) _effLine(canvas);
     if (showPower) _powerLine(canvas);
     if (showCadence) _cadence(canvas);
@@ -1631,13 +1639,15 @@ class _ChartPainter extends CustomPainter {
     final m = zones.hrMax.toDouble();
     if (m < hrLo || m > hrHi) return;
     final y = yHr(m);
-    final path = Path();
-    _dashInto(path, [Offset(plot.left, y), Offset(plot.right, y)], 9, 5);
-    final paint = Paint()
-      ..color = hrColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4;
-    c.drawPath(path, paint);
+    // fine dots that belong to the chart: they go along with it
+    const step = 4.0;
+    c.drawPoints(
+        ui.PointMode.points,
+        [for (var x = plot.left - (d0 * pps) % step; x < plot.right + step; x += step) Offset(x, y)],
+        Paint()
+          ..color = hrColor.withOpacity(.75)
+          ..strokeWidth = 1.3
+          ..strokeCap = StrokeCap.round);
     _text(c, '${tr('макс', 'max')} ${zones.hrMax}', Offset(plot.left + 4, y - 13), hrColor, 9.5);
   }
 
@@ -1670,6 +1680,15 @@ class _ChartPainter extends CustomPainter {
 
   static _Labels? _labels;
 
+  static final _tagShadow = Paint()
+    ..color = const Color(0x4D000000)
+    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.2);
+  // all tags are of one height: one gradient does for them all
+  static Paint _tagFill(Color a, Color b) =>
+      Paint()..shader = ui.Gradient.linear(Offset.zero, const Offset(0, 14), [a, b]);
+  static final _tagDay = _tagFill(const Color(0xFFFFFFFF), const Color(0xFFDDE1E6));
+  static final _tagNight = _tagFill(const Color(0xFF45484D), const Color(0xFF1C1D1F));
+
   /// Values at the lines. Which ones are shown, and on which side of the line, is worked out for
   /// the whole workout at once: they used to depend on the edge of the window and flashed while
   /// the chart moved.
@@ -1683,7 +1702,12 @@ class _ChartPainter extends CustomPainter {
     final dx = plot.left - x0;
     void draw(_Tag t, Rect box) {
       final r = RRect.fromRectAndRadius(box, const Radius.circular(3));
-      c.drawRRect(r, _fill..color = pal.tagBg.withOpacity(0.9));
+      // raised: a soft shadow, light from above
+      c.drawRRect(r.shift(const Offset(0, 1.3)), _tagShadow);
+      c.save();
+      c.translate(0, box.top);
+      c.drawRRect(r.shift(Offset(0, -box.top)), pal.dark ? _tagNight : _tagDay);
+      c.restore();
       c.drawRRect(
           r,
           _stroke
@@ -1715,12 +1739,24 @@ class _ChartPainter extends CustomPainter {
     }
   }
 
+  /// The line of the cursor: pale, under the lines and the values of the chart.
+  void _cursorLine(Canvas c) {
+    final ct = cursorT;
+    if (ct == null || ct < t0 || ct > t1) return;
+    final x = _xStill(ct);
+    c.drawLine(
+        Offset(x, plot.top),
+        Offset(x, plot.bottom),
+        Paint()
+          ..color = pal.cursor.withOpacity(.4)
+          ..strokeWidth = 1.2);
+  }
+
+  /// The dots of the cursor on the lines.
   void _cursor(Canvas c) {
     final ct = cursorT;
     if (ct == null || ct < t0 || ct > t1) return;
     final x = _xStill(ct);
-    c.drawLine(Offset(x, plot.top), Offset(x, plot.bottom),
-        Paint()..color = pal.cursor..strokeWidth = 1.4);
     final i = series.indexNearTime(ct);
     void dot(double y, Color col) {
       c.drawCircle(Offset(x, y), 5, Paint()..color = pal.tagBg);
@@ -1764,6 +1800,17 @@ class _ChartPainter extends CustomPainter {
           Paint()..color = paceColor.withOpacity(0.45));
     }
 
+    // the cursor goes on through the scales, under their figures
+    final ct = cursorT;
+    if (ct != null && ct >= t0 && ct <= t1) {
+      final x = _xStill(ct);
+      c.drawLine(
+          Offset(x, plot.bottom + 3),
+          Offset(x, size.height - 1),
+          Paint()
+            ..color = pal.cursor.withOpacity(.4)
+            ..strokeWidth = 1.2);
+    }
     // time row
     const tSteps = [10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0];
     var ts = tSteps.last;
@@ -1900,7 +1947,6 @@ class _ChartPainter extends CustomPainter {
   // ---- text helpers --------------------------------------------------------
 
   static final Map<String, TextPainter> _tpCache = {};
-  static final Paint _fill = Paint();
   static final Paint _stroke = Paint()
     ..style = PaintingStyle.stroke
     ..strokeWidth = 0.8;
