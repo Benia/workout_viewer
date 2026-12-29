@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../l10n.dart';
 import '../models/palette.dart';
 import '../services/folder_store.dart';
+import 'vol.dart';
 
 /// Two buttons side by side, alike: neither is suggested. The first returns true.
 Future<bool?> _ask(BuildContext context,
@@ -11,24 +12,7 @@ Future<bool?> _ask(BuildContext context,
   return showDialog<bool>(
     context: context,
     builder: (ctx) {
-      Widget button(String text, bool v) => Expanded(
-            child: InkWell(
-              borderRadius: BorderRadius.circular(4),
-              onTap: () => Navigator.pop(ctx, v),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 46),
-                alignment: Alignment.center,
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                decoration: BoxDecoration(
-                    color: pal.pace.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: pal.pace)),
-                child: Text(text,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 15, color: pal.pace, fontWeight: FontWeight.w700)),
-              ),
-            ),
-          );
+      Widget button(String text, bool v) => Expanded(child: VolButton(text, () => Navigator.pop(ctx, v)));
       return AlertDialog(
         backgroundColor: pal.surface,
         scrollable: true, // a phone on its side

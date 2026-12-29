@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 
 import '../l10n.dart';
+import '../models/palette.dart';
 import '../services/premium.dart';
+import '../widgets/vol.dart';
 
 /// Opens the Premium screen when [Premium.pro] is off. Returns true when Premium is on afterwards.
 /// Runkee Lab is always on, so nothing is shown there.
@@ -66,7 +68,8 @@ class _PaywallScreenState extends State<PaywallScreen> {
         'devices' => tr('С этим адресом уже занято 2 телефона.', 'This address is already used on 2 phones.'),
         'expired' => tr('Срок подарка закончился.', 'The gift has ended.'),
         'cancelled' => '',
-        _ => tr('Нет связи или вход не удался.', 'No connection, or sign-in failed.'),
+        'network' => tr('Нет связи или вход не удался.', 'No connection, or sign-in failed.'),
+        _ => '${tr('Вход не удался. Код:', 'Sign-in failed. Code:')} ${r.replaceFirst('signin:', '')}',
       };
     });
   }
@@ -75,7 +78,10 @@ class _PaywallScreenState extends State<PaywallScreen> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Runkee Premium')),
+      appBar: AppBar(
+          flexibleSpace: const VolBar(),
+          foregroundColor: Palette.of(cs.brightness == Brightness.dark).barText,
+          title: const Text('Runkee Premium')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
@@ -111,18 +117,14 @@ class _PaywallScreenState extends State<PaywallScreen> {
                 for (final d in sorted)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(56),
-                          backgroundColor: Premium.planOf(d) == 'yearly' ? cs.primary : cs.secondary),
-                      onPressed: () => Premium.buy(d),
-                      child: Text(
+                    child: VolButton(
                           // the trial line only when Google offers the trial to this user
                           '${Premium.hasTrial(d) ? '${tr('7 дней бесплатно, затем', '7 days free, then')} ' : ''}'
                           '${Premium.priceOf(d)} / '
-                          '${Premium.planOf(d) == 'yearly' ? tr('год', 'year') : tr('месяц', 'month')}',
-                          textAlign: TextAlign.center),
-                    ),
+                        '${Premium.planOf(d) == 'yearly' ? tr('год', 'year') : tr('месяц', 'month')}',
+                        () => Premium.buy(d),
+                        on: Premium.planOf(d) == 'yearly',
+                        height: 56),
                   ),
               ]);
             },

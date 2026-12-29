@@ -4,6 +4,7 @@ import 'package:path_provider/path_provider.dart';
 import '../l10n.dart';
 import '../models/palette.dart';
 import '../services/garmin_client.dart';
+import '../widgets/vol.dart';
 import '../widgets/workout_chart.dart' show fmtHms, fmtKm;
 
 /// Result of picking an activity: the downloaded file and its Garmin name.
@@ -143,7 +144,8 @@ class _GarminScreenState extends State<GarminScreen> {
     return Scaffold(
       backgroundColor: pal.bg,
       appBar: AppBar(
-        backgroundColor: pal.appBar,
+        backgroundColor: pal.appBar, 
+        flexibleSpace: const VolBar(),
         title: Text('Garmin Connect', style: TextStyle(color: pal.barText, fontWeight: FontWeight.w800)),
         iconTheme: IconThemeData(color: pal.barText),
         actions: [
@@ -226,25 +228,18 @@ class _GarminScreenState extends State<GarminScreen> {
           if (k == 0) {
             return SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
               child: Row(children: [
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
-                  child: FilterChip(
-                    label: Text(tr('Все', 'All')),
-                    selected: _cats.isEmpty,
-                    onSelected: (_) => setState(() => _cats.clear()),
-                  ),
+                  child: VolButton.chip(tr('Все', 'All'), () => setState(() => _cats.clear()), on: _cats.isEmpty),
                 ),
                 for (final c in _catIcons.keys)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
-                    child: FilterChip(
-                      avatar: Icon(_catIcons[c], size: 18),
-                      label: Text(_catName(c)),
-                      selected: _cats.contains(c),
-                      onSelected: (v) => setState(() => v ? _cats.add(c) : _cats.remove(c)),
-                    ),
+                    child: VolButton.chip(
+                        _catName(c), () => setState(() => _cats.contains(c) ? _cats.remove(c) : _cats.add(c)),
+                        on: _cats.contains(c)),
                   ),
               ]),
             );

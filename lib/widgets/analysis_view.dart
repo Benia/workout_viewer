@@ -20,6 +20,7 @@ import 'change_span.dart';
 import 'segments_block.dart';
 import 'workout_chart.dart' show fmtHms;
 import 'zoom_pan.dart';
+import 'vol.dart';
 
 /// Figures of one workout for the comparison.
 class AnItem {
@@ -435,12 +436,9 @@ class _AnalysisViewState extends State<AnalysisView> {
             for (final c in cats)
               Padding(
                 padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
-                  label: Text(_catName(c)),
-                  selected: _sport == c,
-                  onSelected: (_) => _setSport(c),
-                  visualDensity: VisualDensity.compact,
-                ),
+                child: Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: VolButton.chip(_catName(c), () => _setSport(c), on: _sport == c)),
               ),
           ]),
         ),
@@ -478,17 +476,20 @@ class _AnalysisViewState extends State<AnalysisView> {
           ),
         )
       else ...[
-        _title(tr('Дрейф пульса, %', 'Heart-rate drift, %'),
+        _card('drift',
+            tr('Дрейф пульса, %', 'Heart-rate drift, %'),
             tr('Насколько упала скорость на удар сердца во второй половине. До 5 % — хорошо.',
-                'How much speed per heart beat fell in the second half. Up to 5 % is good.')),
-        SliverToBoxAdapter(key: const ValueKey('drift'), child: _chart(items, (v, sel) => _DriftPainter(items, pal, v, sel))),
-        _title(tr('Время в зонах пульса', 'Time in heart-rate zones'),
-            tr('Доля рабочего времени в каждой зоне.', 'Share of the working time in each zone.')),
-        SliverToBoxAdapter(key: const ValueKey('zones'), child: _chart(items, (v, sel) => _ZonesPainter(items, pal, v, sel))),
-        _title(tr('Темп на пульсе, м/уд', 'Pace on the pulse, m/beat'),
+                'How much speed per heart beat fell in the second half. Up to 5 % is good.'),
+            _chart(items, (v, sel) => _DriftPainter(items, pal, v, sel))),
+        _card('zones',
+            tr('Время в зонах пульса', 'Time in heart-rate zones'),
+            tr('Доля рабочего времени в каждой зоне.', 'Share of the working time in each zone.'),
+            _chart(items, (v, sel) => _ZonesPainter(items, pal, v, sel))),
+        _card('eff',
+            tr('Темп на пульсе, м/уд', 'Pace on the pulse, m/beat'),
             tr('Метров за один удар сердца на бегу. Выше — экономичнее.',
-                'Metres per heart beat while running. Higher is more economical.')),
-        SliverToBoxAdapter(key: const ValueKey('eff'), child: _chart(items, (v, sel) => _EffPainter(items, pal, v, sel))),
+                'Metres per heart beat while running. Higher is more economical.'),
+            _chart(items, (v, sel) => _EffPainter(items, pal, v, sel))),
       ],
       if (segFiles.isNotEmpty)
         // a key: the search does not start over when the charts above come or go
@@ -570,16 +571,25 @@ class _AnalysisViewState extends State<AnalysisView> {
 
   Color get _on => pal.dark ? const Color(0xFF81C784) : const Color(0xFF2E7D32);
 
-  Widget _title(String t, String note) => SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+  /// A chart on a plate of its own, under its name and a line about it.
+  Widget _card(String key, String title, String note, Widget chart) => SliverToBoxAdapter(
+        key: ValueKey(key),
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+          padding: const EdgeInsets.only(bottom: 6),
+          decoration: VolDeco.card(pal.dark),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(t, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: pal.title)),
-            Text(note, style: TextStyle(fontSize: 11.5, color: pal.muted)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 9, 12, 4),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: pal.title)),
+                Text(note, style: TextStyle(fontSize: 11.5, color: pal.muted)),
+              ]),
+            ),
+            chart,
           ]),
         ),
       );
-
   Widget _chart(List<(FolderFile, AnItem)> items, _AnPainter Function(ZoomView, int?) painter) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8),
         child: _AnChart(items: items, before: _before, pal: pal, painter: painter, onOpen: widget.onOpen),

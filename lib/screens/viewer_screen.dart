@@ -32,6 +32,7 @@ import '../widgets/laps_table.dart';
 import '../widgets/owner_dialog.dart';
 import '../widgets/lap_flag.dart';
 import '../widgets/analysis_view.dart';
+import '../widgets/vol.dart';
 import '../widgets/summary_view.dart';
 import '../widgets/update_ui.dart';
 import '../widgets/track_map.dart';
@@ -186,8 +187,6 @@ class _ViewerScreenState extends State<ViewerScreen>
     super.initState();
     _ready = _loadSettings();
     Premium.pro.addListener(_onPro);
-    SettingsStore.apple.addListener(_onApple);
-    SettingsStore.flag('apple_style').then((v) => SettingsStore.apple.value = v);
     WidgetsBinding.instance.addObserver(this);
     _viewport.addListener(_onViewport);
     // look for a newer version a moment after start
@@ -212,13 +211,8 @@ class _ViewerScreenState extends State<ViewerScreen>
     });
   }
 
-  void _onApple() {
-    if (mounted) setState(() {});
-  }
-
   @override
   void dispose() {
-    SettingsStore.apple.removeListener(_onApple);
     Premium.pro.removeListener(_onPro);
     WidgetsBinding.instance.removeObserver(this);
     _playTicker.dispose();
@@ -694,7 +688,6 @@ class _ViewerScreenState extends State<ViewerScreen>
       sheetAnimationStyle: AnimationStyle.noAnimation,
       context: context,
       isScrollControlled: true,
-      shape: blockSheetShape(_pal),
       showDragHandle: true,
       useSafeArea: true,
       backgroundColor: _pal.surface,
@@ -1105,7 +1098,6 @@ class _ViewerScreenState extends State<ViewerScreen>
       sheetAnimationStyle: AnimationStyle.noAnimation,
       context: context,
       isScrollControlled: true,
-      shape: blockSheetShape(_pal),
       showDragHandle: true,
       useSafeArea: true,
       backgroundColor: _pal.surface,
@@ -1113,8 +1105,9 @@ class _ViewerScreenState extends State<ViewerScreen>
       builder: (ctx) => DefaultTabController(
         length: 3,
         child: Column(children: [
-          TabBar(
-            labelColor: _pal.title,
+          Container(margin: const EdgeInsets.fromLTRB(8, 0, 8, 8), height: 40, decoration: VolDeco.key(_pal.dark), child: TabBar(
+            dividerColor: Colors.transparent, indicatorSize: TabBarIndicatorSize.tab, indicator: VolDeco.keyOn(_pal.dark), labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700), labelPadding: EdgeInsets.zero,
+            labelColor: Colors.white,
             unselectedLabelColor: _pal.muted,
             indicatorColor: _pal.pace,
             tabs: [
@@ -1144,7 +1137,7 @@ class _ViewerScreenState extends State<ViewerScreen>
               Tab(text: tr('Сводка', 'Summary')),
               Tab(text: tr('Анализ', 'Analysis')),
             ],
-          ),
+          )),
           Expanded(
             child: TabBarView(children: [
       StatefulBuilder(
@@ -1260,7 +1253,6 @@ class _ViewerScreenState extends State<ViewerScreen>
       sheetAnimationStyle: AnimationStyle.noAnimation,
       context: context,
       isScrollControlled: true,
-      shape: blockSheetShape(_pal),
       showDragHandle: true,
       useSafeArea: true,
       backgroundColor: _pal.surface,
@@ -1601,7 +1593,7 @@ class _ViewerScreenState extends State<ViewerScreen>
                         alignment: Alignment.centerLeft,
                         maxWidth: 20,
                         maxHeight: 20,
-                        child: Icon(Icons.expand_more, size: 20, color: pal.pace)),
+                        child: Icon(Icons.expand_more, size: 20, color: Palette.style == 0 ? pal.pace : pal.barText)),
                   ),
                 ]),
               ),
@@ -1648,6 +1640,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       appBar: full ? null : AppBar(
         toolbarHeight: 48,
         backgroundColor: pal.appBar,
+        flexibleSpace: const VolBar(),
         surfaceTintColor: Colors.transparent,
         titleSpacing: _data != null && s != null ? 0 : 12,
         title: _data != null && s != null
@@ -1686,27 +1679,29 @@ class _ViewerScreenState extends State<ViewerScreen>
             IconButton(
               visualDensity: VisualDensity.compact,
               tooltip: tr('Круги', 'Laps'),
-              icon: Icon(Icons.analytics_rounded, color: pal.pace, size: 26),
+              padding: EdgeInsets.zero,
+            icon: VolKey(child: Icon(Icons.analytics_rounded, color: pal.pace, size: 22)),
               onPressed: _showLaps,
             ),
           if (s != null)
             IconButton(
               tooltip: tr('Погода', 'Weather'),
               visualDensity: VisualDensity.compact,
-              icon: Icon(Icons.wb_cloudy_outlined,
-                  color: _weather == null ? pal.muted : _Ic.sky),
+              padding: EdgeInsets.zero,
+            icon: VolKey(child: Icon(Icons.wb_cloudy_outlined, size: 20, color: _weather == null ? pal.muted : _Ic.sky)),
               onPressed: _weather == null ? null : _showWeather,
             ),
           IconButton(
             tooltip: tr('Ориентация экрана', 'Screen orientation'),
             visualDensity: VisualDensity.compact,
-            icon: Icon(
+            padding: EdgeInsets.zero,
+            icon: VolKey(child: Icon(size: 20,
                 switch (SettingsStore.orientation) {
                   'portrait' => Icons.stay_current_portrait,
                   'landscape' => Icons.stay_current_landscape,
                   _ => Icons.screen_rotation,
                 },
-                color: _Ic.green),
+                color: _Ic.green)),
             onPressed: () async {
               // auto -> portrait -> landscape -> auto
               final next = switch (SettingsStore.orientation) {
@@ -1721,14 +1716,14 @@ class _ViewerScreenState extends State<ViewerScreen>
           IconButton(
             visualDensity: VisualDensity.compact,
             tooltip: tr('Открыть файл', 'Open file'),
-            icon: const Icon(Icons.folder_open, color: _Ic.amber),
+            padding: EdgeInsets.zero,
+            icon: const VolKey(child: Icon(Icons.folder_open, size: 20, color: _Ic.amber)),
             onPressed: _openFile,
           ),
           PopupMenuButton<int>(
-            shape: blockMenuShape(pal),
             popUpAnimationStyle: AnimationStyle.noAnimation,
             padding: EdgeInsets.zero,
-            icon: const Icon(Icons.more_vert, color: _Ic.violet),
+            icon: VolKey(child: Icon(Icons.more_vert, size: 20, color: pal.dark ? const Color(0xFFBA68C8) : _Ic.violet)),
             onSelected: (v) {
               if (v == 1) _showRecent();
               if (v == 11) _openSample();
@@ -1847,6 +1842,7 @@ class _ViewerScreenState extends State<ViewerScreen>
                 _fitToken++;
               })
           : null,
+      mapOpen: _mapOpen,
       onFull: landscape ? () => _setFull(true) : null,
       showPower: _showPower,
       hasPower: _data?.hasPower ?? false,
@@ -2004,14 +2000,14 @@ class _ViewerScreenState extends State<ViewerScreen>
                 flex: 2,
                 child: Column(children: [
                   const SizedBox(height: 2),
-                  Expanded(child: _frame(pal, map)),
+                  Expanded(child: _frame(pal, map, clip: true)),
                 ]),
               ),
             ])
           : Column(children: [
               Expanded(flex: 3, child: chartW),
               const SizedBox(height: 2),
-              Expanded(flex: 2, child: _frame(pal, map)),
+              Expanded(flex: 2, child: _frame(pal, map, clip: true)),
             ]);
     }
 
@@ -2027,7 +2023,7 @@ class _ViewerScreenState extends State<ViewerScreen>
         Positioned.fill(
           child: SafeArea(
             child: Padding(
-              padding: EdgeInsets.all(SettingsStore.apple.value ? 2 : 0),
+              padding: EdgeInsets.zero,
               child: Column(children: [
                 _frame(pal, _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags))),
                 if (_sel != null) const SizedBox(height: 2),
@@ -2079,9 +2075,8 @@ class _ViewerScreenState extends State<ViewerScreen>
       ]);
     }
 
-    final ap = SettingsStore.apple.value;
     return Padding(
-      padding: EdgeInsets.fromLTRB(ap ? 2 : 0, 2, ap ? 2 : 0, ap ? 2 : 0),
+      padding: const EdgeInsets.only(top: 2),
       child: Column(
       children: [
         _frame(pal, _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags))),
@@ -2436,16 +2431,7 @@ class _LengthPickerState extends State<_LengthPicker> {
     final hint = _dist
         ? '≈ ${fmtHms(other)} ${tr('по темпу участка', 'at the stretch pace')}'
         : '≈ ${fmtKm(other)} ${tr('км по темпу участка', 'km at the stretch pace')}';
-    Widget tab(String t, bool d) => Expanded(
-          child: OutlinedButton(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: _dist == d ? pal.text : pal.muted,
-              side: BorderSide(color: _dist == d ? pal.text : pal.muted.withOpacity(0.5)),
-            ),
-            onPressed: () => _switch(d),
-            child: Text(t),
-          ),
-        );
+    Widget tab(String t, bool d) => Expanded(child: VolButton(t, () => _switch(d), on: _dist == d, height: 40));
     return Dialog(
       backgroundColor: pal.surface,
       child: Padding(
@@ -2616,16 +2602,13 @@ class _Ic {
   static const coral = Color(0xFFF4511E);
 }
 
-/// «Apple style»: a block with a thin outline and small rounded corners.
-Widget _frame(Palette pal, Widget child) => !SettingsStore.apple.value
-    ? child
-    : Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        border: Border.all(color: pal.outline, width: 1),
-        borderRadius: BorderRadius.circular(4),
+/// A block of the main screen on a raised plate. [clip]: the corners cut what fills it.
+Widget _frame(Palette pal, Widget child, {bool clip = false}) => DecoratedBox(
+      decoration: VolDeco.panel(pal.dark),
+      child: Padding(
+        padding: const EdgeInsets.all(1),
+        child: clip ? ClipRRect(borderRadius: BorderRadius.circular(5), child: child) : child,
       ),
-      child: child,
     );
 
 class _Controls extends StatelessWidget {
@@ -2639,6 +2622,7 @@ class _Controls extends StatelessWidget {
   final VoidCallback onReset, onFitAll;
   final ValueNotifier<ViewRange> viewport;
   final VoidCallback? onMap;
+  final bool mapOpen;
   final VoidCallback? onFull;
   final bool showEff;
   final VoidCallback? onEff;
@@ -2665,6 +2649,7 @@ class _Controls extends StatelessWidget {
     required this.onReset,
     required this.onFitAll,
     this.onMap,
+    this.mapOpen = false,
     this.onFull,
     this.showEff = false,
     this.onEff,
@@ -2683,10 +2668,11 @@ class _Controls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget b(IconData i, String tip, VoidCallback? f, Color c) => IconButton(
+    Widget b(IconData i, String tip, VoidCallback? f, Color c, {bool on = false}) => IconButton(
           tooltip: tip,
           visualDensity: VisualDensity.compact,
-          icon: Icon(i, size: 22, color: f == null ? pal.muted : c),
+          padding: EdgeInsets.zero,
+            icon: VolKey(on: on, child: Icon(i, size: 20, color: f == null ? pal.muted : (on ? Colors.white : c))),
           onPressed: f,
         );
     return Material(
@@ -2705,28 +2691,27 @@ class _Controls extends StatelessWidget {
                   IconButton(
                     tooltip: tr('Каденс', 'Cadence'),
                     visualDensity: VisualDensity.compact,
-                    icon: Icon(Icons.directions_run, size: 22, color: showCadence ? pal.cad : pal.muted),
+                    padding: EdgeInsets.zero,
+            icon: VolKey(on: showCadence, child: Icon(Icons.directions_run, size: 20, color: showCadence ? pal.cad : pal.muted)),
                     onPressed: () => onCadence(!showCadence),
                   ),
                 IconButton(
                   tooltip: tr('Линия эффективности', 'Efficiency line'),
                   visualDensity: VisualDensity.compact,
-                  icon: Icon(Icons.trending_up,
-                      size: 22,
-                      color: showEff
+                  padding: EdgeInsets.zero,
+            icon: VolKey(on: showEff, child: Icon(Icons.trending_up, size: 20, color: showEff
                           ? (pal.dark ? const Color(0xFFFFA726) : const Color(0xFFE0A800))
-                          : pal.muted),
+                          : pal.muted)),
                   onPressed: onEff,
                 ),
                 if (hasPower)
                   IconButton(
                     tooltip: tr('Мощность', 'Power'),
                     visualDensity: VisualDensity.compact,
-                    icon: Icon(Icons.bolt,
-                        size: 22,
-                        color: showPower
+                    padding: EdgeInsets.zero,
+            icon: VolKey(on: showPower, child: Icon(Icons.bolt, size: 20, color: showPower
                             ? (pal.dark ? const Color(0xFF66BB6A) : const Color(0xFF2E7D32))
-                            : pal.muted),
+                            : pal.muted)),
                     onPressed: onPower,
                   ),
                 // play / pause and the speed (tap the ×N to change it)
@@ -2736,8 +2721,7 @@ class _Controls extends StatelessWidget {
                     visualDensity: VisualDensity.compact,
                     constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
                     padding: const EdgeInsets.symmetric(horizontal: 3),
-                    icon: Icon(playing ? Icons.pause_circle_outline : Icons.play_circle_outline,
-                        size: 29, color: _Ic.coral),
+                    icon: VolKey(w: 36, child: Icon(playing ? Icons.pause : Icons.play_arrow, size: 26, color: _Ic.coral)),
                     onPressed: onPlay,
                   ),
                   GestureDetector(
@@ -2754,12 +2738,12 @@ class _Controls extends StatelessWidget {
                     ),
                   ),
                 ]),
-                b(Icons.map_outlined, tr('Карта', 'Map'), onMap, _Ic.green),
+                b(Icons.map_outlined, tr('Карта', 'Map'), onMap, _Ic.green, on: mapOpen),
                 IconButton(
                   tooltip: tr('Бегун по центру', 'Runner in the middle'),
                   visualDensity: VisualDensity.compact,
-                  icon: Icon(lock ? Icons.my_location : Icons.location_searching,
-                      size: 22, color: lock ? pal.pace : pal.muted),
+                  padding: EdgeInsets.zero,
+            icon: VolKey(on: lock, child: Icon(lock ? Icons.my_location : Icons.location_searching, size: 20, color: lock ? Colors.white : pal.muted)),
                   onPressed: onLock,
                 ),
             ];
@@ -3038,13 +3022,11 @@ class _FolderListState extends State<_FolderList> {
             for (final g in [false, true])
               Padding(
                 padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
-                  label: Text('${g ? tr('Чужие', 'Not mine') : tr('Мои', 'Mine')}: '
-                      '${(g ? widget.guests : widget.files).length}'),
-                  selected: _guests == g,
-                  onSelected: (_) => setState(() => _guests = g),
-                  visualDensity: VisualDensity.compact,
-                ),
+                child: VolButton.chip(
+                    '${g ? tr('Чужие', 'Not mine') : tr('Мои', 'Mine')}: '
+                    '${(g ? widget.guests : widget.files).length}',
+                    () => setState(() => _guests = g),
+                    on: _guests == g),
               ),
           ]),
         ),

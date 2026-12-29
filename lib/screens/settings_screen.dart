@@ -13,6 +13,7 @@ import '../services/premium.dart';
 import '../services/settings_store.dart';
 import '../services/updater.dart';
 import '../version.dart';
+import '../widgets/vol.dart';
 import '../widgets/folder_pick.dart';
 import '../widgets/summary_view.dart' show SummaryCard, blockListPad;
 import '../widgets/update_ui.dart';
@@ -154,8 +155,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _switch(IconData icon, String title, bool v, ValueChanged<bool> on) => _row(icon, title,
       trailing: SizedBox(
-        height: 24,
-        child: Switch(value: v, onChanged: on, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap),
+        height: 25,
+        child: VolSwitch(v),
       ),
       onTap: () => on(!v));
 
@@ -238,21 +239,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       backgroundColor: pal.bg,
       appBar: AppBar(
-        backgroundColor: pal.appBar,
+        backgroundColor: pal.appBar, 
+        flexibleSpace: const VolBar(),
         iconTheme: IconThemeData(color: pal.barText),
         title: Text(tr('Настройки', 'Settings'),
             style: TextStyle(color: pal.barText, fontWeight: FontWeight.w800)),
       ),
-      body: ListView(padding: blockListPad(12, 12), children: [
+      body: ListView(padding: blockListPad(12), children: [
         SummaryCard(pal: pal, icon: Icons.palette_outlined, title: tr('Внешний вид', 'Appearance'), children: [
           _row(Icons.translate, tr('Язык', 'Language'), value: Lang.names[Lang.code.value], onTap: () async {
             final c = await _choose(Lang.names, Lang.code.value);
             if (c != null) await SettingsStore.setLang(c);
             if (mounted) setState(() {});
-          }),
-          _switch(Icons.crop_square, tr('Блоки в тонкой рамке', 'Outlined blocks'), SettingsStore.apple.value, (v) {
-            setState(() => SettingsStore.apple.value = v);
-            SettingsStore.setFlag('apple_style', v);
           }),
           _row(Icons.color_lens_outlined, tr('Тема оформления', 'Colour theme')),
           Padding(

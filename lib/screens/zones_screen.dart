@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 
 import '../l10n.dart';
 import '../models/hr_zones.dart';
+import '../models/palette.dart';
 import '../models/workout_point.dart';
 import '../services/settings_store.dart';
+import '../widgets/vol.dart';
 
 /// Zones: 3–7 heart-rate zones from the threshold HR, the max HR, the HR
 /// reserve (Karvonen) or typed in; pace zones from the threshold pace; and
@@ -221,7 +223,7 @@ class _ZonesScreenState extends State<ZonesScreen> {
 
   Widget _counter(int n, ValueChanged<int> f) => Wrap(spacing: 6, children: [
         for (var k = 3; k <= 7; k++)
-          ChoiceChip(label: Text('$k'), selected: n == k, onSelected: (_) => f(k)),
+          VolButton.chip('$k', () => f(k), on: n == k),
       ]);
 
   Widget _section(String t) => Padding(
@@ -234,7 +236,7 @@ class _ZonesScreenState extends State<ZonesScreen> {
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
           border: Border.all(color: Colors.grey.withOpacity(0.4)),
-          borderRadius: BorderRadius.circular(SettingsStore.apple.value ? 4 : 8),
+          borderRadius: BorderRadius.circular(10),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           for (final r in rows) Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Text(r)),
@@ -265,6 +267,7 @@ class _ZonesScreenState extends State<ZonesScreen> {
                     : 'Z${k + 1}  ${_mmss(pb[k - 1])} – ${_mmss(pb[k])}',
     ];
     final hasWatch = _wz.length >= 4;
+    final bar = Palette.of(Theme.of(context).brightness == Brightness.dark).barText;
 
     return PopScope(
       canPop: false,
@@ -272,12 +275,11 @@ class _ZonesScreenState extends State<ZonesScreen> {
         if (!didPop) _leave();
       },
       child: Scaffold(
-      appBar: AppBar(title: Text(tr('Зоны', 'Zones'))),
+      appBar: AppBar(flexibleSpace: const VolBar(), foregroundColor: bar, title: Text(tr('Зоны', 'Zones'))),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
+          VolSwitchTile(
             value: _useWatch,
             onChanged: (v) {
               setState(() => _useWatch = v);
@@ -305,14 +307,14 @@ class _ZonesScreenState extends State<ZonesScreen> {
           const SizedBox(height: 12),
           Text(tr('Как считать', 'How to work them out')),
           const SizedBox(height: 6),
-          Wrap(spacing: 6, runSpacing: 6, children: [
+          Wrap(spacing: 6, runSpacing: 8, children: [
             for (final (m, l) in [
               ('lthr', tr('По порогу LT2', 'By threshold LT2')),
               ('max', tr('От максимума', 'From max')),
               ('hrr', tr('Карвонен', 'Karvonen')),
               ('manual', tr('Вручную', 'Manually')),
             ])
-              ChoiceChip(label: Text(l), selected: _method == m, onSelected: (_) => _setMethod(m)),
+              VolButton.chip(l, () => _setMethod(m), on: _method == m),
           ]),
           const SizedBox(height: 12),
           Wrap(spacing: 10, runSpacing: 10, children: [

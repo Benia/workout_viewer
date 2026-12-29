@@ -14,6 +14,7 @@ import '../services/folder_store.dart';
 import '../services/vo2max.dart';
 import '../widgets/change_span.dart';
 import '../widgets/zoom_pan.dart';
+import '../widgets/vol.dart';
 import '../widgets/summary_view.dart' show SummaryCard, blockDeco, blockGap, blockListPad;
 
 String _f1(double v) => Lang.num(v.toStringAsFixed(1));
@@ -103,8 +104,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
         return StatefulBuilder(
           builder: (ctx, setD) => AlertDialog(
             title: Text(tr('Поделиться', 'Share')),
-            content: SwitchListTile(
-              contentPadding: EdgeInsets.zero,
+            content: VolSwitchTile(
               title: Text(tr('Показать возраст на картинке', 'Show the age on the picture')),
               value: showAge,
               onChanged: (v) => setD(() => showAge = v),
@@ -154,6 +154,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
       backgroundColor: pal.bg,
       appBar: AppBar(
         backgroundColor: pal.appBar,
+        flexibleSpace: const VolBar(),
         iconTheme: IconThemeData(color: pal.barText),
         title: Text(tr('Оценка уровня VO₂max', 'VO₂max level estimate'),
             style: TextStyle(color: pal.barText, fontWeight: FontWeight.w800, fontSize: 18)),
@@ -170,7 +171,7 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
           ? const SizedBox.shrink() // a moment: only the kept figures are read
           : Column(children: [
               _UpdateStrip(pal: pal),
-              Expanded(child: ListView(padding: blockListPad(12, 24), children: _content(pal))),
+              Expanded(child: ListView(padding: blockListPad(24), children: _content(pal))),
             ]),
     );
   }
@@ -226,21 +227,17 @@ class _Vo2maxScreenState extends State<Vo2maxScreen> {
     final years = DateTime.now().year;
     final last = _hist.isNotEmpty ? _hist.last : null;
     return SummaryCard(pal: pal, icon: Icons.person_outline, title: tr('Данные', 'Your data'), children: [
-      SizedBox(
-        width: double.infinity,
-        child: SegmentedButton<bool>(
-          showSelectedIcon: false,
-          segments: [
-            ButtonSegment(value: true, label: Text(tr('Мужчина', 'Man'))),
-            ButtonSegment(value: false, label: Text(tr('Женщина', 'Woman'))),
-          ],
-          selected: {_p.male},
-          onSelectionChanged: (s) {
-            _p.male = s.first;
-            _changed();
-          },
-        ),
-      ),
+      Row(children: [
+        for (final male in [true, false]) ...[
+          if (!male) const SizedBox(width: 8),
+          Expanded(
+            child: VolButton(male ? tr('Мужчина', 'Man') : tr('Женщина', 'Woman'), () {
+              _p.male = male;
+              _changed();
+            }, on: _p.male == male, height: 40),
+          ),
+        ],
+      ]),
       const SizedBox(height: 10),
       Row(children: [
         Expanded(

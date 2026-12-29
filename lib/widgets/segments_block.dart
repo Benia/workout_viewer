@@ -10,6 +10,7 @@ import '../l10n.dart';
 import '../models/palette.dart';
 import '../services/folder_store.dart';
 import '../services/segments.dart';
+import 'night_map.dart';
 import 'summary_view.dart' show blockDeco, blockGap, blockListPad;
 
 String _len(double m) => m >= 1000
@@ -280,7 +281,7 @@ class _SegmentScreenState extends State<SegmentScreen> {
       ),
       body: !_ready
           ? const Center(child: CircularProgressIndicator())
-          : ListView(padding: blockListPad(12, 24), children: [
+          : ListView(padding: blockListPad(24), children: [
               if (ref.isNotEmpty) _mapCard(ref.first),
               _workoutsCard(),
               // one part = the whole stretch: the table above already has it
@@ -289,7 +290,7 @@ class _SegmentScreenState extends State<SegmentScreen> {
     );
   }
 
-  BoxDecoration get _deco => blockDeco(pal);
+  Decoration get _deco => blockDeco(pal);
 
   Widget _mapCard(_Row r) => Container(
         margin: EdgeInsets.only(bottom: blockGap()),
@@ -675,26 +676,27 @@ class _SegMap extends StatelessWidget {
     return Stack(children: [
       FlutterMap(
         options: MapOptions(
+          backgroundColor: pal.dark ? nightMapGround : const Color(0xFFE0E0E0),
           initialCameraFit: CameraFit.bounds(bounds: LatLngBounds.fromPoints(pts), padding: const EdgeInsets.all(24)),
           interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
         ),
         children: [
-          if (_esri)
-            TileLayer(
-              urlTemplate: '$_esriBase/${pal.dark ? 'arcgis/navigation-night' : 'arcgis/outdoor'}'
-                  '/static/tile/{z}/{y}/{x}?token=$_key',
-              userAgentPackageName: 'app.runkee',
-              tileSize: 512,
-              zoomOffset: -1,
-              maxNativeZoom: 19,
-            )
-          else
-            TileLayer(
-              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-              userAgentPackageName: 'com.workout.viewer',
-              maxNativeZoom: 19,
-              tileBuilder: pal.dark ? darkModeTileBuilder : null,
-            ),
+          nightMap(
+            pal.dark,
+            _esri
+                ? TileLayer(
+                    urlTemplate: '$_esriBase/arcgis/outdoor/static/tile/{z}/{y}/{x}?token=$_key',
+                    userAgentPackageName: 'app.runkee',
+                    tileSize: 512,
+                    zoomOffset: -1,
+                    maxNativeZoom: 19,
+                  )
+                : TileLayer(
+                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    userAgentPackageName: 'com.workout.viewer',
+                    maxNativeZoom: 19,
+                  ),
+          ),
           PolylineLayer(polylines: [
             Polyline(points: pts, strokeWidth: 6, color: Colors.white),
             Polyline(points: pts, strokeWidth: 3.5, color: pal.pace),

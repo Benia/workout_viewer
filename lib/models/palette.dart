@@ -43,8 +43,6 @@ class Palette {
   /// the chart's background, so every panel stands apart.
   Color get gap => _gap ?? (dark ? const Color(0xFF0D0D0D) : const Color(0xFFD3D1CD));
 
-  /// 1 px outline of every block of the main screen («Apple style»).
-  Color get outline => dark ? const Color(0x47FFFFFF) : const Color(0xFF8D939B);
 
   /// The three panels round the chart: data line, time / km scales, tools.
   /// The colour theme tints them; classic: plain surface (white by day).
@@ -131,7 +129,7 @@ class Palette {
       Color(0xFFEF9A9A),
     ],
     pillText: Color(0xFF8E0000),
-    panel: Color(0xFFE6E8EB),
+    panel: Color(0x00000000), // the raised plate under it shows (VolDeco.panel)
     gap: Color(0xFFCBCED3),
   );
 
@@ -139,6 +137,7 @@ class Palette {
   static const night = Palette(
     dark: true,
     bg: Color(0xFF151515),
+    panel: Color(0x00000000), // the raised plate under it shows (VolDeco.panel)
     surface: Color(0xFF1F1F1F),
     text: Color(0xFFE8E6E3),
     muted: Color(0xFF9A9893),
@@ -228,7 +227,8 @@ class Palette {
       distAxis: b.distAxis,
       pillZones: b.pillZones,
       pillText: b.pillText,
-      panel: dark ? const Color(0xFF242424) : const Color(0xFFF2F2F2),
+      panel: b.panel,
+      gap: b.gap,
       barText: Colors.white,
     );
   }

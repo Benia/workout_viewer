@@ -13,6 +13,8 @@ import '../l10n.dart';
 import 'lap_flag.dart';
 import '../models/hr_zones.dart';
 import '../services/series_processor.dart';
+import 'night_map.dart';
+import 'vol.dart';
 import 'wind.dart';
 import 'workout_chart.dart' show ViewRange, fmtPace, paceUnit, speedMax;
 
@@ -411,11 +413,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       child: Container(
       width: _speedoW(),
       padding: const EdgeInsets.fromLTRB(3, 3, 3, 2),
-      decoration: BoxDecoration(
-        color: _veil,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: _rim, width: 1),
-      ),
+      decoration: VolDeco.key(widget.dark).r(6).a(0.82),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         TweenAnimationBuilder<double>(
           tween: Tween(end: frac),
@@ -446,11 +444,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       alignment: Alignment.topCenter,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(
-          color: _veil,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: _rim, width: 1),
-        ),
+        decoration: VolDeco.key(widget.dark).r(8).a(0.82),
         child: Text.rich(TextSpan(children: [
           TextSpan(
               text: fmtPace(pace),
@@ -1062,6 +1056,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           child: FlutterMap(
           mapController: _ctrl,
           options: MapOptions(
+            backgroundColor: dark && !sat ? nightMapGround : const Color(0xFFE0E0E0),
             initialCameraFit: CameraFit.bounds(
               bounds: LatLngBounds.fromPoints(seg.length >= 2 ? seg : _all),
               padding: _fitPad,
@@ -1120,35 +1115,41 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                 tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
               ),
             ] else if (_esri)
+              // Esri static basemap tiles (licensed, Play build): 512 px tiles. By night the same
+              // detailed map as by day, in other colours
+              nightMap(
+                dark,
+                TileLayer(
+                  key: const ValueKey('esri-outdoor'),
+                  urlTemplate: '$_esriBase/arcgis/outdoor/static/tile/{z}/{y}/{x}?token=$_arcgisKey',
+                  userAgentPackageName: 'app.runkee',
+                  tileSize: 512,
+                  zoomOffset: -1,
+                  maxNativeZoom: 19,
+                  panBuffer: 1,
+                  tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
+                ),
+              )
+            else if (sat)
               TileLayer(
-                key: ValueKey('esri-${dark ? 'night' : 'outdoor'}'),
-                // Esri static basemap tiles (licensed, Play build): 512 px tiles
-                urlTemplate: '$_esriBase/${dark ? 'arcgis/navigation-night' : 'arcgis/outdoor'}'
-                    '/static/tile/{z}/{y}/{x}?token=$_arcgisKey',
-                userAgentPackageName: 'app.runkee',
-                tileSize: 512,
-                zoomOffset: -1,
-                maxNativeZoom: 19,
+                urlTemplate:
+                    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+                userAgentPackageName: 'com.workout.viewer',
+                maxNativeZoom: 18,
                 panBuffer: 1,
                 tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
               )
-            else sat
-                ? TileLayer(
-                    urlTemplate:
-                        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-                    userAgentPackageName: 'com.workout.viewer',
-                    maxNativeZoom: 18,
-                    panBuffer: 1,
-                    tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
-                  )
-                : TileLayer(
-                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                    userAgentPackageName: 'com.workout.viewer',
-                    maxNativeZoom: 19,
-                    panBuffer: 1,
-                    tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
-                    tileBuilder: dark ? darkModeTileBuilder : null,
-                  ),
+            else
+              nightMap(
+                dark,
+                TileLayer(
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'com.workout.viewer',
+                  maxNativeZoom: 19,
+                  panBuffer: 1,
+                  tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
+                ),
+              ),
             if (widget.colorMode == 'none')
               PolylineLayer(polylines: _plain(seg, sat))
             else ...[
@@ -1200,11 +1201,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
               if (widget.title != null)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: _veil,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: _rim, width: 1),
-                  ),
+                  decoration: VolDeco.key(widget.dark).r(6).a(0.82),
                   child: Text(widget.title!,
                       style: TextStyle(
                           fontSize: 12,
@@ -1488,8 +1485,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     // "Wind 3.2 m/s" over "NW ↑" (the arrow shows where it blows to)
     return Container(
       padding: const EdgeInsets.fromLTRB(6, 3, 8, 3),
-      decoration: BoxDecoration(
-          color: _veil, borderRadius: BorderRadius.circular(10), border: Border.all(color: _rim, width: 1)),
+      decoration: VolDeco.key(widget.dark).r(10).a(0.82),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         // "Wind ↑" (where it blows to) over "NW 3.2 m/s"
         Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1549,7 +1545,6 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   /// Backing for everything drawn over the map: dark by night, white by day,
   /// 65 % dense, with a barely visible rim.
   Color get _veil => widget.dark ? const Color(0xA61B1D20) : const Color(0xA6FFFFFF);
-  Color get _rim => widget.dark ? const Color(0xFF3E4247) : const Color(0xFFD5D8DC);
   Color get _ink => widget.dark ? const Color(0xFF90CAF9) : const Color(0xFF1565C0);
   Color get _hrInk => widget.dark ? const Color(0xFFFF6B6B) : const Color(0xFFC62828);
 
@@ -1602,16 +1597,16 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
 
   Widget _btn(IconData i, VoidCallback? f, Color c) => Padding(
         padding: const EdgeInsets.only(bottom: 4),
-        child: Material(
-          color: _veil,
-          shape: CircleBorder(side: BorderSide(color: _rim, width: 1)),
-          elevation: 0,
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: f,
-            child: Padding(
-                padding: const EdgeInsets.all(7),
-                child: Icon(i, size: 20, color: c)),
+        child: DecoratedBox(
+          decoration: VolDeco.key(widget.dark).r(17).a(0.88),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: f,
+              child: SizedBox.square(
+                  dimension: 34, child: Icon(i, size: 20, color: Color.lerp(c, Colors.white, 0.25))),
+            ),
           ),
         ),
       );

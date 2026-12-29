@@ -5,11 +5,11 @@ import 'package:flutter/material.dart';
 import '../l10n.dart';
 import '../models/hr_zones.dart';
 import '../services/workout_stats.dart';
-import '../services/settings_store.dart';
 import '../models/palette.dart';
 import '../models/workout_point.dart';
 import '../services/series_processor.dart';
 import '../services/weather.dart';
+import 'vol.dart';
 import 'wind.dart';
 import 'window_frame.dart';
 import 'workout_chart.dart' show speedMode;
@@ -40,40 +40,14 @@ String weatherIcon(WeatherPoint w) {
   return c > 70 ? '☁' : (c > 30 ? '⛅' : '☀');
 }
 
-/// Block look of the cards: the old soft cards, or (switch «Outlined blocks», on by
-/// default) a thin 1 px outline, 4 px corners and 2 px gaps.
-bool get _outlined => SettingsStore.apple.value;
-BoxDecoration blockDeco(Palette pal) => _outlined
-    ? BoxDecoration(
-        color: pal.dark ? const Color(0xFF262626) : pal.panel,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: pal.outline, width: 1),
-      )
-    : BoxDecoration(
-        color: pal.dark ? const Color(0xFF262626) : Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: pal.muted.withOpacity(0.18)),
-      );
-double blockGap() => _outlined ? 2 : 12;
+/// Block look of the cards: a raised plate.
+Decoration blockDeco(Palette pal) => VolDeco.card(pal.dark);
+double blockGap() => 8;
 
-/// Popup menu: outlined, 4 px corners (null = the default look).
-ShapeBorder? blockMenuShape(Palette pal) => _outlined
-    ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(4), side: BorderSide(color: pal.outline, width: 1))
-    : null;
-
-/// Bottom sheet: the same outline, rounded at the top only.
-ShapeBorder? blockSheetShape(Palette pal) => _outlined
-    ? RoundedRectangleBorder(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
-        side: BorderSide(color: pal.outline, width: 1))
-    : null;
-
-/// Dialog: [old] corner radius, or the outlined 4 px block.
-ShapeBorder blockDialogShape(Palette pal, double old) => RoundedRectangleBorder(
-    borderRadius: BorderRadius.circular(_outlined ? 4 : old),
-    side: _outlined ? BorderSide(color: pal.outline, width: 1) : windowRim(pal.dark));
-EdgeInsets blockListPad(double top, double bottom) =>
-    _outlined ? EdgeInsets.fromLTRB(2, 2, 2, bottom) : EdgeInsets.fromLTRB(12, top, 12, bottom);
+/// Dialog with a corner radius of its own.
+ShapeBorder blockDialogShape(Palette pal, double radius) =>
+    RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius), side: windowRim(pal.dark));
+EdgeInsets blockListPad(double bottom) => EdgeInsets.fromLTRB(8, 6, 8, bottom);
 
 /// Rounded block with a title, used for every section of the summary
 /// and of the settings.
@@ -82,22 +56,18 @@ class SummaryCard extends StatelessWidget {
   final IconData icon;
   final String title;
   final List<Widget> children;
-  final EdgeInsets padding;
   const SummaryCard(
       {super.key,
       required this.pal,
       required this.icon,
       required this.title,
-      required this.children,
-      this.padding = const EdgeInsets.fromLTRB(14, 12, 14, 10)});
-
-  EdgeInsets get _pad => _outlined ? const EdgeInsets.fromLTRB(6, 5, 6, 4) : padding;
+      required this.children});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       margin: EdgeInsets.only(bottom: blockGap()),
-      padding: _pad,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
       decoration: blockDeco(pal),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
@@ -332,7 +302,7 @@ class SummaryView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = data.garmin;
-    return ListView(padding: blockListPad(8, 24), children: [
+    return ListView(padding: blockListPad(24), children: [
       SummaryCard(
         pal: pal,
         icon: Icons.watch_outlined,

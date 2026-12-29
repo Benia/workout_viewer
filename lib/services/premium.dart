@@ -289,8 +289,21 @@ class Premium {
     }
   }
 
+  /// 'cancelled' only when the person closed Google's window; anything else is 'signin:<code>'.
+  /// Google reports its own refusals as "cancelled" too: "[16] Account reauth failed." is a
+  /// signing key it does not know.
+  @visibleForTesting
+  static String signInError(GoogleSignInException e) {
+    final d = e.description ?? '';
+    if (e.code == GoogleSignInExceptionCode.canceled &&
+        (d.isEmpty || RegExp(r'cancell?ed by (the )?user', caseSensitive: false).hasMatch(d))) {
+      return 'cancelled';
+    }
+    return 'signin:${RegExp(r'\[(\d+)\]').firstMatch(d)?.group(1) ?? e.code.name}';
+  }
+
   /// "I'm a tester": Google sign-in, the Worker checks the address and answers with a token.
-  /// Returns '' on success or a short code for the screen: not_listed, devices, expired, network, cancelled.
+  /// Returns '' on success or a short code for the screen: not_listed, devices, expired, network, cancelled, signin:<code>.
   static Future<String> tester() async {
     try {
       final gs = GoogleSignIn.instance;
@@ -310,8 +323,8 @@ class Premium {
       await _loadPub();
       await _saveGift(j['token'] as String);
       return '';
-    } on GoogleSignInException {
-      return 'cancelled';
+    } on GoogleSignInException catch (e) {
+      return signInError(e);
     } catch (_) {
       return 'network';
     }

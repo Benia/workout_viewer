@@ -7,9 +7,9 @@ import '../models/palette.dart';
 import '../services/archive_import.dart';
 import '../services/folder_store.dart';
 import '../services/garmin_client.dart';
-import '../services/settings_store.dart';
 import '../widgets/owner_dialog.dart';
-import '../widgets/summary_view.dart' show blockDeco, blockMenuShape;
+import '../widgets/summary_view.dart' show blockDeco, blockGap, blockListPad;
+import '../widgets/vol.dart';
 import 'garmin_screen.dart';
 import 'settings_screen.dart' show pickRunkeeFolder;
 
@@ -147,21 +147,17 @@ class _ImportScreenState extends State<ImportScreen> {
     await job.fromConnect(_gc);
   }
 
-  Widget _card(String title, String text, String button, IconData icon, VoidCallback? onTap) => Card(
-        color: pal.surface,
-        shape: blockMenuShape(pal),
-        elevation: SettingsStore.apple.value ? 0 : null,
-        margin: EdgeInsets.only(bottom: SettingsStore.apple.value ? 2 : 14),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: TextStyle(color: pal.title, fontSize: 17, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 6),
-            Text(text, style: TextStyle(color: pal.muted, fontSize: 13.5, height: 1.3)),
-            const SizedBox(height: 10),
-            FilledButton.icon(onPressed: onTap, icon: Icon(icon), label: Text(button)),
-          ]),
-        ),
+  Widget _card(String title, String text, String button, IconData icon, VoidCallback? onTap) => Container(
+        margin: EdgeInsets.only(bottom: blockGap()),
+        padding: const EdgeInsets.all(14),
+        decoration: blockDeco(pal),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: TextStyle(color: pal.title, fontSize: 17, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 6),
+          Text(text, style: TextStyle(color: pal.muted, fontSize: 13.5, height: 1.3)),
+          const SizedBox(height: 10),
+          FilledButton.icon(onPressed: onTap, icon: Icon(icon), label: Text(button)),
+        ]),
       );
 
   Widget _progress() {
@@ -174,47 +170,43 @@ class _ImportScreenState extends State<ImportScreen> {
             Text('$v', style: st.copyWith(fontWeight: FontWeight.w800, color: c)),
           ]),
         );
-    return Card(
-      color: pal.surface,
-      shape: blockMenuShape(pal),
-      elevation: SettingsStore.apple.value ? 0 : null,
-      margin: EdgeInsets.only(bottom: SettingsStore.apple.value ? 2 : 14),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(
-              s.done
-                  ? '$_what — ${tr('готово', 'done')}'
-                  : '$_what — ${tr('идёт загрузка…', 'importing…')}',
-              style: TextStyle(color: pal.title, fontSize: 16, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 10),
-          if (!s.done) LinearProgressIndicator(value: s.progress > 0 ? s.progress : null),
-          const SizedBox(height: 10),
-          row(tr('Просмотрено', 'Looked at'), s.seen),
-          row('${tr('Сохранено в папку', 'Saved to the folder')}${s.guests ? ' ${FolderStore.guestsDir}' : ''}', s.saved, Colors.green),
-          row(tr('Уже были в папке', 'Already in the folder'), s.duplicate),
-          row(tr('Другой вид спорта', 'Other sport'), s.otherSport),
-          if (s.failed > 0) row(tr('Не прочитались', 'Could not read'), s.failed, Colors.redAccent),
-          if (s.error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(s.error!, style: const TextStyle(color: Colors.redAccent)),
+    return Container(
+      margin: EdgeInsets.only(bottom: blockGap()),
+      padding: const EdgeInsets.all(14),
+      decoration: blockDeco(pal),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(
+            s.done
+                ? '$_what — ${tr('готово', 'done')}'
+                : '$_what — ${tr('идёт загрузка…', 'importing…')}',
+            style: TextStyle(color: pal.title, fontSize: 16, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 10),
+        if (!s.done) LinearProgressIndicator(value: s.progress > 0 ? s.progress : null),
+        const SizedBox(height: 10),
+        row(tr('Просмотрено', 'Looked at'), s.seen),
+        row('${tr('Сохранено в папку', 'Saved to the folder')}${s.guests ? ' ${FolderStore.guestsDir}' : ''}', s.saved, Colors.green),
+        row(tr('Уже были в папке', 'Already in the folder'), s.duplicate),
+        row(tr('Другой вид спорта', 'Other sport'), s.otherSport),
+        if (s.failed > 0) row(tr('Не прочитались', 'Could not read'), s.failed, Colors.redAccent),
+        if (s.error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(s.error!, style: const TextStyle(color: Colors.redAccent)),
+          ),
+        if (!s.done) ...[
+          const SizedBox(height: 8),
+          Text(tr('Экран не гаснет, пока идёт загрузка. Не уходи из приложения.',
+                  'The screen stays on while importing. Keep the app open.'),
+              style: TextStyle(color: pal.muted, fontSize: 12.5)),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () => _job?.cancel(),
+              child: Text(tr('Остановить', 'Stop')),
             ),
-          if (!s.done) ...[
-            const SizedBox(height: 8),
-            Text(tr('Экран не гаснет, пока идёт загрузка. Не уходи из приложения.',
-                    'The screen stays on while importing. Keep the app open.'),
-                style: TextStyle(color: pal.muted, fontSize: 12.5)),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: () => _job?.cancel(),
-                child: Text(tr('Остановить', 'Stop')),
-              ),
-            ),
-          ],
-        ]),
-      ),
+          ),
+        ],
+      ]),
     );
   }
 
@@ -227,14 +219,15 @@ class _ImportScreenState extends State<ImportScreen> {
         backgroundColor: pal.bg,
         appBar: AppBar(
           backgroundColor: pal.appBar,
+          flexibleSpace: const VolBar(),
           iconTheme: IconThemeData(color: pal.barText),
           title: Text(tr('Загрузить архив', 'Import archive'),
               style: TextStyle(color: pal.barText, fontWeight: FontWeight.w800)),
         ),
-        body: ListView(padding: const EdgeInsets.all(14), children: [
+        body: ListView(padding: blockListPad(14), children: [
           if (_stats != null) _progress(),
           Container(
-            margin: EdgeInsets.only(bottom: SettingsStore.apple.value ? 2 : 14),
+            margin: EdgeInsets.only(bottom: blockGap()),
             padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
             decoration: blockDeco(pal),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -259,20 +252,15 @@ class _ImportScreenState extends State<ImportScreen> {
               ]),
               _step(3, tr('Выбери скачанный ZIP', 'Choose the downloaded ZIP'), [
                 const SizedBox(height: 8),
-                Wrap(spacing: 6, runSpacing: 0, children: [
-                  FilterChip(
-                    label: Text(tr('Все', 'All')),
-                    selected: _cats.isEmpty,
-                    onSelected: busy ? null : (_) => setState(() => _cats.clear()),
-                  ),
+                Wrap(spacing: 6, runSpacing: 8, children: [
+                  VolButton.chip(tr('Все', 'All'), busy ? null : () => setState(() => _cats.clear()),
+                      on: _cats.isEmpty),
                   for (final c in _catNames)
-                    FilterChip(
-                      label: Text(_catName(c)),
-                      selected: _cats.contains(c),
-                      onSelected: busy ? null : (v) => setState(() => v ? _cats.add(c) : _cats.remove(c)),
-                    ),
+                    VolButton.chip(_catName(c),
+                        busy ? null : () => setState(() => _cats.contains(c) ? _cats.remove(c) : _cats.add(c)),
+                        on: _cats.contains(c)),
                 ]),
-                const SizedBox(height: 6),
+                const SizedBox(height: 12),
                 FilledButton.icon(
                     onPressed: busy ? null : _zip,
                     icon: const Icon(Icons.archive_outlined),
