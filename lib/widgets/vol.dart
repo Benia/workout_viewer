@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
 import '../models/palette.dart';
@@ -113,13 +115,39 @@ class VolDeco extends Decoration {
   int get hashCode => Object.hash(radius, rimWidth, alpha, shadow, mid, shade, hollow, Object.hashAll(fill), Object.hashAll(rim));
 }
 
+/// Plates that are ready: a gradient costs the phone more than anything else on the screen when it
+/// is worked out anew in every frame, a ready picture next to nothing.
+class _Plates {
+  static const _room = 40 << 20; // bytes
+  static final _ready = <Object, ui.Image>{};
+  static int _bytes = 0;
+
+  static ui.Image of(Object key, int w, int h, void Function(Canvas) draw) {
+    final old = _ready.remove(key);
+    if (old != null) return _ready[key] = old; // the latest used one goes last
+    final rec = ui.PictureRecorder();
+    draw(Canvas(rec));
+    final pic = rec.endRecording();
+    final img = pic.toImageSync(w, h);
+    pic.dispose();
+    _ready[key] = img;
+    _bytes += w * h * 4;
+    while (_bytes > _room && _ready.length > 1) {
+      final first = _ready.remove(_ready.keys.first)!;
+      _bytes -= first.width * first.height * 4;
+      first.dispose();
+    }
+    return img;
+  }
+}
+
 class _VolPainter extends BoxPainter {
   final VolDeco d;
   _VolPainter(this.d);
 
-  Size? _size;
-  late RRect _shape;
-  late Paint _fill, _rim;
+  static const _pad = 6.0; // room for the shadow
+  static final _plain = Paint()..filterQuality = FilterQuality.none;
+
   late final Paint _shadow = Paint()
     ..color = d.shade
     ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.6);
@@ -131,25 +159,46 @@ class _VolPainter extends BoxPainter {
         stops: l.length == 3 ? [0, d.mid, 1] : null,
       ).createShader(Offset.zero & s);
 
+  /// The plate itself, its corner at zero.
+  void _draw(Canvas canvas, Size s) {
+    final shape = RRect.fromRectAndRadius(Offset.zero & s, Radius.circular(d.radius));
+    if (d.shadow > 0) canvas.drawRRect(shape.shift(Offset(0, d.shadow)), _shadow);
+    if (!d.hollow) canvas.drawRRect(shape, Paint()..shader = _down(d.fill, d.alpha, s));
+    if (d.rimWidth > 0) {
+      canvas.drawRRect(
+          shape.deflate(d.rimWidth / 2),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = d.rimWidth
+            ..shader = _down(d.rim, 1, s));
+    }
+  }
+
   @override
   void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
     final s = configuration.size!;
     if (s.isEmpty) return;
-    if (s != _size) {
-      _size = s;
-      _shape = RRect.fromRectAndRadius(Offset.zero & s, Radius.circular(d.radius));
-      _fill = Paint()..shader = _down(d.fill, d.alpha, s);
-      _rim = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = d.rimWidth
-        ..shader = _down(d.rim, 1, s);
+    final r = ui.PlatformDispatcher.instance.implicitView?.devicePixelRatio ?? 1.0;
+    // the picture is made for its very place between the pixels, so that it is as sharp as the plate
+    final x = (offset.dx - _pad) * r, y = (offset.dy - _pad) * r;
+    final px = x.floorToDouble(), py = y.floorToDouble();
+    final fx = ((x - px) * 16).round() / 16, fy = ((y - py) * 16).round() / 16;
+    final w = ((s.width + 2 * _pad) * r + 1).ceil(), h = ((s.height + 2 * _pad) * r + 1).ceil();
+    if (w * h > 2400 * 2400 || s.width * s.height < 400) {
+      canvas.save();
+      canvas.translate(offset.dx, offset.dy);
+      _draw(canvas, s);
+      canvas.restore();
+      return;
     }
-    canvas.save();
-    canvas.translate(offset.dx, offset.dy);
-    if (d.shadow > 0) canvas.drawRRect(_shape.shift(Offset(0, d.shadow)), _shadow);
-    if (!d.hollow) canvas.drawRRect(_shape, _fill);
-    if (d.rimWidth > 0) canvas.drawRRect(_shape.deflate(d.rimWidth / 2), _rim);
-    canvas.restore();
+    final img = _Plates.of((d, s, r, fx, fy), w, h, (c) {
+      c.translate(fx, fy);
+      c.scale(r);
+      c.translate(_pad, _pad);
+      _draw(c, s);
+    });
+    canvas.drawImageRect(img, Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+        Rect.fromLTWH(px / r, py / r, w / r, h / r), _plain);
   }
 }
 

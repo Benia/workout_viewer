@@ -9,6 +9,7 @@ import '../l10n.dart';
 import '../services/workout_naming.dart';
 import '../models/palette.dart';
 import '../services/folder_store.dart';
+import '../services/frame_meter.dart';
 import '../services/premium.dart';
 import '../services/settings_store.dart';
 import '../services/updater.dart';
@@ -403,6 +404,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ),
+        // Lab: how smooth the screens are on this phone; a long press starts the count over
+        if (isLab)
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onLongPress: () => setState(FrameMeter.clear),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+              child: Text(
+                [
+                  '${tr('Кадры: подготовка · рисование, мс · опоздало', 'Frames: preparing · drawing, ms · late')}, '
+                      '${View.of(context).display.refreshRate.round()} ${tr('Гц', 'Hz')}',
+                  ...FrameMeter.lines(View.of(context).display.refreshRate),
+                ].join('\n'),
+                textAlign: TextAlign.center,
+                style: TextStyle(color: pal.muted, fontSize: 11.5, height: 1.45),
+              ),
+            ),
+          ),
       ]),
     );
   }

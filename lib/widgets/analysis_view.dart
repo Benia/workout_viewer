@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -1000,6 +1002,27 @@ abstract class _AnPainter extends CustomPainter {
       old.items != items || old.pal != pal || old.view != view || old.sel != sel;
 }
 
+/// All the bars of a chart in one go: hundreds of them one by one held the page back while it scrolled.
+class _Bars {
+  final _at = <double>[];
+  final _col = <int>[];
+
+  void add(Rect r, Color c) {
+    _at.addAll([r.left, r.top, r.right, r.top, r.left, r.bottom, r.right, r.top, r.right, r.bottom, r.left, r.bottom]);
+    final v = c.toARGB32();
+    for (var k = 0; k < 6; k++) {
+      _col.add(v);
+    }
+  }
+
+  void draw(Canvas c) {
+    if (_at.isEmpty) return;
+    final v = ui.Vertices.raw(ui.VertexMode.triangles, Float32List.fromList(_at), colors: Int32List.fromList(_col));
+    c.drawVertices(v, BlendMode.dst, Paint());
+    v.dispose();
+  }
+}
+
 class _DriftPainter extends _AnPainter {
   _DriftPainter(super.items, super.pal, super.view, super.sel);
 
@@ -1018,14 +1041,15 @@ class _DriftPainter extends _AnPainter {
       text(c, '${v.round()}', Offset(r.left - 4, y(v)), right: true);
     }
     final w = barW(r);
+    final bars = _Bars();
     inPlot(c, r, () {
       for (var k = 0; k < items.length; k++) {
         final v = vals[k];
         if (v == null) continue;
         final x = xOf(r, k);
-        c.drawRect(Rect.fromLTRB(x - w / 2, math.min(y(v), y(0)), x + w / 2, math.max(y(v), y(0))),
-            Paint()..color = _driftColor(v, pal));
+        bars.add(Rect.fromLTRB(x - w / 2, math.min(y(v), y(0)), x + w / 2, math.max(y(v), y(0))), _driftColor(v, pal));
       }
+      bars.draw(c);
     });
     dates(c, r);
   }
@@ -1052,6 +1076,7 @@ class _ZonesPainter extends _AnPainter {
       text(c, '$v%', Offset(r.left - 4, y), right: true);
     }
     final w = barW(r);
+    final bars = _Bars();
     inPlot(c, r, () {
       for (var k = 0; k < items.length; k++) {
         final z = items[k].$2.zonePct;
@@ -1061,11 +1086,11 @@ class _ZonesPainter extends _AnPainter {
         for (var i = 0; i < z.length; i++) {
           final h = z[i] * r.height;
           if (h <= 0) continue;
-          c.drawRect(
-              Rect.fromLTRB(x - w / 2, y - h, x + w / 2, y), Paint()..color = zoneColorOf(_solidZones, i, z.length));
+          bars.add(Rect.fromLTRB(x - w / 2, y - h, x + w / 2, y), zoneColorOf(_solidZones, i, z.length));
           y -= h;
         }
       }
+      bars.draw(c);
       // the bars fill the whole height and hide the line of the chosen workout: a frame instead
       if (sel != null) {
         final x = xOf(r, sel!);
@@ -1120,9 +1145,13 @@ class _EffPainter extends _AnPainter {
               ..style = PaintingStyle.stroke
               ..strokeWidth = 2);
       }
-      for (final q in pts) {
-        c.drawCircle(q, 3.5, Paint()..color = col);
-      }
+      c.drawPoints(
+          ui.PointMode.points,
+          pts,
+          Paint()
+            ..color = col
+            ..strokeWidth = 7
+            ..strokeCap = StrokeCap.round);
     });
     dates(c, r);
   }

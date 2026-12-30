@@ -66,6 +66,7 @@ class SummaryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
+      width: double.infinity,
       margin: EdgeInsets.only(bottom: blockGap()),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
       decoration: blockDeco(pal),
@@ -302,7 +303,8 @@ class SummaryView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = data.garmin;
-    return ListView(padding: blockListPad(24), children: [
+    // all at once: made while it scrolled, the last block came with a jerk
+    return SingleChildScrollView(padding: blockListPad(24), child: Column(children: [
       SummaryCard(
         pal: pal,
         icon: Icons.watch_outlined,
@@ -322,7 +324,7 @@ class SummaryView extends StatelessWidget {
         ],
       ),
       ..._work(),
-    ]);
+    ]));
   }
 
   List<Widget> _work() {

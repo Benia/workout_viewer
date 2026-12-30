@@ -18,6 +18,7 @@ import '../models/palette.dart';
 import '../models/workout_point.dart';
 import '../services/archive_import.dart';
 import '../services/folder_store.dart';
+import '../services/frame_meter.dart';
 import '../services/series_processor.dart';
 import '../services/owners.dart';
 import '../services/premium.dart';
@@ -33,6 +34,7 @@ import '../widgets/owner_dialog.dart';
 import '../widgets/lap_flag.dart';
 import '../widgets/analysis_view.dart';
 import '../widgets/keep_tab.dart';
+import '../widgets/half_barrier.dart';
 import '../widgets/vol.dart';
 import '../widgets/summary_view.dart';
 import '../widgets/update_ui.dart';
@@ -190,6 +192,10 @@ class _ViewerScreenState extends State<ViewerScreen>
   @override
   void initState() {
     super.initState();
+    if (isLab) {
+      FrameMeter.start();
+      FrameMeter.place = _MeterTabs.chart;
+    }
     _ready = _loadSettings();
     Premium.pro.addListener(_onPro);
     WidgetsBinding.instance.addObserver(this);
@@ -721,7 +727,9 @@ class _ViewerScreenState extends State<ViewerScreen>
   }
 
   Future<void> _openSettings() async {
+    FrameMeter.place = null;
     await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
+    FrameMeter.place = _MeterTabs.chart;
     final z = await SettingsStore.loadZones();
     final sm = await SettingsStore.loadSmoothing();
     final eff = await SettingsStore.loadEff();
@@ -1101,17 +1109,15 @@ class _ViewerScreenState extends State<ViewerScreen>
     if (s == null) return;
     final h = MediaQuery.of(context).size.height * 0.9;
     _still.allowSnapshotting = true;
-    showModalBottomSheet(
-      sheetAnimationStyle: AnimationStyle.noAnimation,
+    Navigator.push(context, FixedSheetRoute<void>(
+      height: h,
       context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      useSafeArea: true,
+      sheetAnimationStyle: AnimationStyle.noAnimation,
       backgroundColor: _pal.surface,
-      constraints: BoxConstraints(maxHeight: h, minHeight: h, maxWidth: double.infinity),
       builder: (ctx) => DefaultTabController(
         length: 3,
         child: Column(children: [
+          if (isLab) const _MeterTabs(),
           Container(margin: const EdgeInsets.fromLTRB(8, 0, 8, 8), height: 40, decoration: VolDeco.key(_pal.dark), child: TabBar(
             dividerColor: Colors.transparent, indicatorSize: TabBarIndicatorSize.tab, indicator: VolDeco.keyOn(_pal.dark), labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700), labelPadding: EdgeInsets.zero,
             labelColor: Colors.white,
@@ -1251,7 +1257,10 @@ class _ViewerScreenState extends State<ViewerScreen>
           ),
         ]),
       ),
-    ).whenComplete(() => _still.allowSnapshotting = false);
+    )).whenComplete(() {
+      _still.allowSnapshotting = false;
+      FrameMeter.place = _MeterTabs.chart;
+    });
   }
 
   void _showRecent() {
@@ -2144,6 +2153,32 @@ Widget _item(String v, Color c, Palette pal, [String? unit, String? sample, bool
   );
 }
 
+/// Lab: tells the frame meter which tab is open.
+class _MeterTabs extends StatefulWidget {
+  static String get chart => tr('График', 'Chart');
+  const _MeterTabs();
+  @override
+  State<_MeterTabs> createState() => _MeterTabsState();
+}
+
+class _MeterTabsState extends State<_MeterTabs> {
+  TabController? _c;
+  void _tell() =>
+      FrameMeter.place = [tr('Круги', 'Laps'), tr('Сводка', 'Summary'), tr('Анализ', 'Analysis')][_c!.index];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final c = DefaultTabController.of(context);
+    if (c == _c) return;
+    _c = c..addListener(_tell);
+    _tell();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
 /// Values under the cursor.
 class _Readout extends StatelessWidget {
   static const height = 46.0;
@@ -2159,6 +2194,7 @@ class _Readout extends StatelessWidget {
   final bool lapFlags;
   final bool pro; // free: time, distance, heart rate and pace only
   final VoidCallback? onLapFlags;
+  static final _eleMax = Expando<double>();
   const _Readout(
       {required this.series,
       this.pro = true,
@@ -2254,10 +2290,13 @@ class _Readout extends StatelessWidget {
     }
     // every column is as wide as its widest reading in this workout (hidden samples),
     // so columns never shift; the free space is shared equally between them; no shrinking
-    var eleMax = 0.0;
-    for (final e in series.ele) {
-      if (!e.isNaN && e.abs() > eleMax) eleMax = e.abs();
-    }
+    final eleMax = _eleMax[series] ??= () {
+      var hi = 0.0;
+      for (final e in series.ele) {
+        if (!e.isNaN && e.abs() > hi) hi = e.abs();
+      }
+      return hi;
+    }();
     String digits(double v) => '0' * math.max(1, v.round().toString().length);
     Widget slot(String tmpl, Color c, String? unit, Widget? value) => Stack(children: [
           Opacity(opacity: 0, child: _item(tmpl, c, pal, unit)),

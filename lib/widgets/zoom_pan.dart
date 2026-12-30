@@ -190,6 +190,14 @@ class _SidewaysRecognizer extends ScaleGestureRecognizer {
     if (_down.length >= 2) _take();
   }
 
+  /// One finger goes to the page and the tabs, however fast it starts: a quick flick over a chart
+  /// used to be taken here, and the page stood still.
+  @override
+  void resolve(GestureDisposition disposition) {
+    if (disposition == GestureDisposition.accepted && !_won) return;
+    super.resolve(disposition);
+  }
+
   void _take() {
     if (_won) return;
     _won = true;
