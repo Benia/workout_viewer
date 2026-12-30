@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'dart:ui' show DisplayFeatureType;
 import 'dart:isolate';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -721,6 +723,96 @@ class _ViewerScreenState extends State<ViewerScreen>
         },
       ),
     );
+  }
+
+  /// Opens the own workout next in time: before the open one ([way] -1) or after it (1); null
+  /// when there is none. By the time of the start, so that copies of the open one are passed over.
+  VoidCallback? _neighbour(int way) {
+    final d = _data;
+    if (d == null || _folder.isEmpty) return null;
+    final own = _folder.where((f) => f.name == _ownName).firstOrNull;
+    final at = own != null ? FolderStore.whenOf(own) : d.startTime?.toLocal();
+    if (at == null) return null;
+    FolderFile? best;
+    for (final f in _folder) {
+      final gap = FolderStore.whenOf(f).difference(at).inSeconds * way;
+      if (gap < 60) continue;
+      if (best == null || gap < FolderStore.whenOf(best).difference(at).inSeconds * way) best = f;
+    }
+    final to = best;
+    return to == null ? null : () => _openFolderFile(to);
+  }
+
+  static const _shareChannel = MethodChannel('runkee/share');
+  final _shot = GlobalKey();
+  bool _shooting = false; // a picture is being taken: without the buttons on the map
+
+  /// A picture of the chart and the map as they are on the screen, under the date and the totals.
+  Future<void> _shareView() async {
+    final d = _data, s = _series;
+    if (d == null || s == null || _shooting) return;
+    _stopPlay();
+    setState(() => _shooting = true);
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      await WidgetsBinding.instance.endOfFrame;
+      final img = await _picture(d, s);
+      if (img == null) return;
+      final bd = await img.toByteData(format: ui.ImageByteFormat.png);
+      img.dispose();
+      if (bd == null) return;
+      final dir = Directory('${(await getTemporaryDirectory()).path}/share');
+      await dir.create(recursive: true);
+      final day = (d.startTime ?? DateTime.now()).toLocal().toIso8601String().substring(0, 10);
+      final f = File('${dir.path}/runkee-$day.png');
+      await f.writeAsBytes(bd.buffer.asUint8List());
+      await _shareChannel.invokeMethod('image', {'path': f.path});
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(tr('Не удалось поделиться.', 'Could not share.'))));
+      }
+    } finally {
+      if (mounted) setState(() => _shooting = false);
+    }
+  }
+
+  Future<ui.Image?> _picture(WorkoutData d, ProcessedSeries s) async {
+    final ro = _shot.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+    if (ro == null) return null;
+    final pal = _pal, w = ro.size.width, dpr = MediaQuery.devicePixelRatioOf(context);
+    final body = await ro.toImage(pixelRatio: dpr);
+    const head = 54.0;
+    final raw = await rootBundle.load(isLab ? 'assets/icon_lab.png' : 'assets/icon_play.png');
+    final codec = await ui.instantiateImageCodec(raw.buffer.asUint8List());
+    final icon = (await codec.getNextFrame()).image;
+    final rec = ui.PictureRecorder();
+    final c = Canvas(rec)..scale(dpr);
+    c.drawRect(Rect.fromLTWH(0, 0, w, head + 2 + ro.size.height), Paint()..color = pal.gap);
+    paintVol(c, Rect.fromLTWH(0, 1, w, head), VolDeco.panel(pal.dark));
+    c.drawImageRect(icon, Rect.fromLTWH(0, 0, icon.width.toDouble(), icon.height.toDouble()),
+        const Rect.fromLTWH(9, 10, 36, 36), Paint()..filterQuality = FilterQuality.medium);
+    void text(String t, double size, Color col, double y, {bool right = false, FontWeight weight = FontWeight.w800}) {
+      final tp = TextPainter(
+          text: TextSpan(text: t, style: TextStyle(fontSize: size, fontWeight: weight, color: col)),
+          textDirection: TextDirection.ltr,
+          maxLines: 1)
+        ..layout();
+      tp.paint(c, Offset(right ? w - 12 - tp.width : 53, y - tp.height / 2));
+      tp.dispose();
+    }
+
+    text(_dateOf(d), 17, pal.text, 19);
+    text(_totals(d, s), 13.5, pal.muted, 40, weight: FontWeight.w600);
+    text('Runkee', 14, pal.pace, 19, right: true);
+    c.drawImageRect(body, Rect.fromLTWH(0, 0, body.width.toDouble(), body.height.toDouble()),
+        Rect.fromLTWH(0, head + 1, w, ro.size.height), Paint());
+    final pic = rec.endRecording();
+    final out = await pic.toImage((w * dpr).round(), ((head + 2 + ro.size.height) * dpr).round());
+    pic.dispose();
+    body.dispose();
+    icon.dispose();
+    return out;
   }
 
   void _openVo2() {
@@ -1569,6 +1661,7 @@ class _ViewerScreenState extends State<ViewerScreen>
   /// The app icon and the date in the top bar. Everything stays left of the camera and of the
   /// buttons: if there is not enough room (a large system font) the gaps close up, then the
   /// icon goes. The date is never cut and is the same size for every workout.
+  /// ‹ date › : the workouts before and after; a tap on the date tells about this one.
   Widget _dateTitle(WorkoutData d, ProcessedSeries s, Palette pal) => LayoutBuilder(builder: (ctx, bc) {
         final date = _dateOf(d);
         final style = TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.barText);
@@ -1579,42 +1672,47 @@ class _ViewerScreenState extends State<ViewerScreen>
           maxLines: 1,
         )..layout();
         final w = tp.width.ceilToDouble();
+        tp.dispose();
 
         final c = _cutout(ctx);
         final room = c == null ? bc.maxWidth : math.min(bc.maxWidth, c.left);
-        // left margin, icon, gap, 2, date, arrow (the empty 4 px on its right may go)
-        const open = 7.5 + 30 + 3.5 + 2 + 16;
-        const tight = 4.0 + 30 + 2 + 2 + 16;
-        final roomy = open + w <= room;
-        final icon = roomy || tight + w <= room;
+        // the date is always whole; a long one takes the room from the arrows
+        const edge = 3.0;
+        final side = ((room - edge - w) / 2).clamp(18.0, 28.0).toDouble();
+        Widget arrow(IconData i, String tip, VoidCallback? f) => Semantics(
+            button: true,
+            enabled: f != null,
+            label: tip,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: f,
+              child: SizedBox(
+                  width: side,
+                  height: 46,
+                  child: OverflowBox(
+                      maxWidth: 28,
+                      child: Icon(i,
+                          size: 27,
+                          color: f == null
+                              ? pal.barText.withOpacity(.3)
+                              : Palette.style == 0
+                                  ? pal.pace
+                                  : pal.barText))),
+            ));
         return Transform.translate(
-          offset: Offset(0, icon ? -1 : 0),
+          offset: const Offset(0, -1),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            SizedBox(width: roomy ? 7.5 : (icon ? 4 : 12)),
-            if (icon) ...[
-              Image.asset(isLab ? 'assets/icon_lab.png' : 'assets/icon_play.png',
-                  width: 30, height: 30, filterQuality: FilterQuality.medium, excludeFromSemantics: true),
-              SizedBox(width: roomy ? 3.5 : 2),
-            ],
+            const SizedBox(width: edge),
+            arrow(Icons.chevron_left, tr('Предыдущая тренировка', 'Previous workout'), _neighbour(-1)),
             InkWell(
               borderRadius: BorderRadius.circular(8),
               onTap: () => _showInfo(d, s),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(2, 6, 0, 6),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  SizedBox(width: w, child: Text(date, maxLines: 1, softWrap: false, style: style)),
-                  SizedBox(
-                    width: 16,
-                    height: 20,
-                    child: OverflowBox(
-                        alignment: Alignment.centerLeft,
-                        maxWidth: 20,
-                        maxHeight: 20,
-                        child: Icon(Icons.expand_more, size: 20, color: Palette.style == 0 ? pal.pace : pal.barText)),
-                  ),
-                ]),
-              ),
+              child: SizedBox(
+                  width: w,
+                  height: 46,
+                  child: Center(child: Text(date, maxLines: 1, softWrap: false, style: style))),
             ),
+            arrow(Icons.chevron_right, tr('Следующая тренировка', 'Next workout'), _neighbour(1)),
           ]),
         );
       });
@@ -1858,11 +1956,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       series: s,
       excluded: _excluded,
       pal: pal,
-      showCadence: _showCadence,
-      cadenceAvailable: _data?.hasCadence ?? false,
-      onCadence: (v) {
-        if (_gate()) setState(() => _showCadence = v);
-      },
+      onShare: _shareView,
       viewport: _viewport,
       onReset: () => _chartKey.currentState?.resetZoom(),
       onFitAll: () => _chartKey.currentState?.fitAll(),
@@ -1874,17 +1968,6 @@ class _ViewerScreenState extends State<ViewerScreen>
           : null,
       mapOpen: _mapOpen,
       onFull: landscape ? () => _setFull(true) : null,
-      showPower: _showPower,
-      hasPower: _data?.hasPower ?? false,
-      onPower: () {
-        if (_gate()) setState(() => _showPower = !_showPower);
-      },
-      showEff: _showEff,
-      onEff: () {
-        if (!_gate()) return;
-        setState(() => _showEff = !_showEff);
-        SettingsStore.saveEff(_showEff);
-      },
       byDistance: _byDistance,
       onAxis: _toggleAxis,
       playing: _playing,
@@ -1895,6 +1978,29 @@ class _ViewerScreenState extends State<ViewerScreen>
       onLock: _toggleLock,
     ));
   }
+
+  Widget _readout(ProcessedSeries s, Palette pal) => _Readout(
+        series: s,
+        t: _cursorT,
+        pal: pal,
+        cadence: _showCadence,
+        eff: _showEff,
+        power: _showPower,
+        onCadence: () {
+          if (_gate()) setState(() => _showCadence = !_showCadence);
+        },
+        onEff: () {
+          if (!_gate()) return;
+          setState(() => _showEff = !_showEff);
+          SettingsStore.saveEff(_showEff);
+        },
+        onPower: () {
+          if (_gate()) setState(() => _showPower = !_showPower);
+        },
+        lapFlags: _lapFlags,
+        pro: Premium.pro.value,
+        onLapFlags: () => setState(() => _lapFlags = !_lapFlags),
+      );
 
   Widget _body(BuildContext context, ProcessedSeries s, Palette pal, Widget controls) {
     final landscape = MediaQuery.of(context).orientation == Orientation.landscape;
@@ -1928,6 +2034,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       onAutoScale: _autoScale,
       onToggleScale: _toggleScale,
       overscroll: _lock,
+      bare: _shooting,
       showEff: _showEff,
       showPower: _showPower,
       curve: _smoothing,
@@ -1941,6 +2048,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     final Widget chartW = Stack(children: [
       // the chart and the map are drawn apart: the runner's steps do not redraw the chart
       Positioned.fill(child: RepaintBoundary(child: chart)),
+      if (!_shooting)
       Positioned(
         left: 0,
         bottom: 0,
@@ -1979,6 +2087,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             cursorT: _cursorT,
             fitToken: _fitToken,
             satellite: _satellite && Premium.pro.value,
+            bare: _shooting,
             showRunner: Premium.pro.value,
             // time of day where the runner is
             title: _clockAt(_cursorT ?? a),
@@ -2056,7 +2165,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             child: Padding(
               padding: EdgeInsets.zero,
               child: Column(children: [
-                _frame(pal, _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags))),
+                _frame(pal, _readout(s, pal)),
                 if (_sel != null) const SizedBox(height: 2),
                 if (_sel != null)
                   _frame(
@@ -2110,7 +2219,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       padding: const EdgeInsets.only(top: 2),
       child: Column(
       children: [
-        _frame(pal, _Readout(series: s, t: _cursorT, pal: pal, eff: _showEff, power: _showPower, lapFlags: _lapFlags, pro: Premium.pro.value, onLapFlags: () => setState(() => _lapFlags = !_lapFlags))),
+        _frame(pal, _readout(s, pal)),
         if (_sel != null) const SizedBox(height: 2),
         if (_sel != null)
           _frame(pal, _SelectionBar(
@@ -2122,7 +2231,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             onEditTime: () => _editLength(dist: false),
             onEditDist: () => _editLength(dist: true),
           )),
-        Expanded(child: SizedBox.expand(child: main)),
+        Expanded(child: SizedBox.expand(child: RepaintBoundary(key: _shot, child: main))),
         const SizedBox(height: 2),
         RepaintBoundary(child: controls),
       ],
@@ -2136,18 +2245,23 @@ class _ViewerScreenState extends State<ViewerScreen>
 /// One figure with its unit. Digits are tabular (all the same width) and, when
 /// [sample] is given, the cell is never narrower than that sample, so the row
 /// does not shake while the numbers change (playback, dragging a selection).
-Widget _item(String v, Color c, Palette pal, [String? unit, String? sample, bool center = false]) =>
-    Still((v, c, pal, unit, sample, center), () => _itemNew(v, c, pal, unit, sample, center));
+Widget _item(String v, Color c, Palette pal, [String? unit, String? sample, bool center = false, bool pale = false]) =>
+    Still((v, c, pal, unit, sample, center, pale), () => _itemNew(v, c, pal, unit, sample, center, pale));
 
-Widget _itemNew(String v, Color c, Palette pal, String? unit, String? sample, bool center) {
+/// How much is left of the colour of a value whose line is off.
+const _paleShare = .42;
+
+
+Widget _itemNew(String v, Color c, Palette pal, String? unit, String? sample, bool center, bool pale) {
+  Color of(Color x) => pale ? x.withOpacity(x.opacity * _paleShare) : x;
   InlineSpan span(String s) => TextSpan(children: [
         TextSpan(
             text: s,
             style: TextStyle(
-                color: c,
+                color: of(c),
                 fontWeight: FontWeight.w800,
                 fontFeatures: sample == null ? null : const [FontFeature.tabularFigures()])),
-        if (unit != null) TextSpan(text: ' $unit', style: TextStyle(color: pal.muted, fontSize: 10)),
+        if (unit != null) TextSpan(text: ' $unit', style: TextStyle(color: of(pal.muted), fontSize: 10)),
       ]);
   return Padding(
     padding: const EdgeInsets.symmetric(horizontal: 5),
@@ -2197,18 +2311,29 @@ class _Readout extends StatelessWidget {
   final ProcessedSeries series;
   final double? t;
   final Palette pal;
-  final bool eff, power;
+  final bool cadence, eff, power; // the lines that are on; a value whose line is off is paler
+  final VoidCallback? onCadence, onEff, onPower; // a tap on the value: its line on / off
   final bool lapFlags;
   final bool pro; // free: time, distance, heart rate and pace only
   final VoidCallback? onLapFlags;
   static final _eleMax = Expando<double>();
+
+  static Widget _tap(VoidCallback? f, String name, Widget child) => Semantics(
+      button: true,
+      label: name,
+      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: f, child: child));
+
   const _Readout(
       {required this.series,
       this.pro = true,
       required this.pal,
       this.t,
+      this.cadence = false,
       this.eff = false,
       this.power = false,
+      this.onCadence,
+      this.onEff,
+      this.onPower,
       this.lapFlags = false,
       this.onLapFlags});
 
@@ -2246,13 +2371,13 @@ class _Readout extends StatelessWidget {
       _item(fmtHms(tt), pal.text, pal),
       _item(fmtKm(series.dist[i]), pal.text, pal, tr('км', 'km')),
       !pro ? null : _item('${series.ele[i].round()}', pal.eleText, pal, tr('м', 'm')),
-      !pro ? null : hasEff ? _item(Lang.num(series.eff[i].toStringAsFixed(2)), amber, pal, tr('м/уд', 'm/beat')) : null,
+      !pro ? null : hasEff ? _item(Lang.num(series.eff[i].toStringAsFixed(2)), amber, pal, tr('м/уд', 'm/beat'), null, false, !eff) : null,
     ];
     final bottom = <Widget?>[
       _item(fmtPace(pace), pal.pace, pal, paceUnit()),
       _item(hr.isNaN ? '–' : '${hr.round()}', pal.hr, pal, tr('уд', 'bpm')),
-      !pro || cad.isNaN ? null : _item('${cad.round()}', pal.cad, pal, cadUnit()),
-      !pro ? null : hasPow ? _item('${series.power[i]!.round()}', green, pal, tr('Вт', 'W')) : null,
+      !pro || cad.isNaN ? null : _item('${cad.round()}', pal.cad, pal, cadUnit(), null, false, !cadence),
+      !pro ? null : hasPow ? _item('${series.power[i]!.round()}', green, pal, tr('Вт', 'W'), null, false, !power) : null,
     ];
     final flag = SizedBox(
       width: 30,
@@ -2277,10 +2402,14 @@ class _Readout extends StatelessWidget {
         slot('0:00:00', pal.text, null, top[0]),
         slot('00,00', pal.text, tr('км', 'km'), top[1]),
         slot('000', pal.hr, tr('уд', 'bpm'), hr.isNaN ? null : bottom[1]),
-        if (pro && series.hasCadence) slot('000', pal.cad, cadUnit(), cad.isNaN ? null : bottom[2]),
+        if (pro && series.hasCadence)
+          _tap(onCadence, tr('Каденс', 'Cadence'), slot('000', pal.cad, cadUnit(), cad.isNaN ? null : bottom[2])),
         if (pro) slot('000', pal.eleText, tr('м', 'm'), top[2]),
-        if (pro && series.hasEffAny) slot('0,00', amber, tr('м/уд', 'm/beat'), hasEff ? top[3] : null),
-        if (pro && series.hasPower) slot('000', green, tr('Вт', 'W'), hasPow ? bottom[3] : null),
+        if (pro && series.hasEffAny)
+          _tap(onEff, tr('Линия эффективности', 'Efficiency line'),
+              slot('0,00', amber, tr('м/уд', 'm/beat'), hasEff ? top[3] : null)),
+        if (pro && series.hasPower)
+          _tap(onPower, tr('Мощность', 'Power'), slot('000', green, tr('Вт', 'W'), hasPow ? bottom[3] : null)),
       ];
       return Container(
         height: rowH,
@@ -2310,11 +2439,25 @@ class _Readout extends StatelessWidget {
           Still((tmpl, c, unit, pal), () => Opacity(opacity: 0, child: _item(tmpl, c, pal, unit))),
           if (value != null) value,
         ]);
-    Widget column(Widget up, Widget down) => Column(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [up, down],
-        );
+    Widget column(Widget up, Widget down, {Widget? onUp, Widget? onDown}) {
+      final figures = Column(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [up, down],
+      );
+      if (onUp == null && onDown == null) return figures;
+      // the whole upper and lower half answer to a finger, not the figures alone
+      return Stack(children: [
+        figures,
+        Positioned.fill(
+            child: Column(children: [
+          Expanded(child: onUp ?? const SizedBox.expand()),
+          Expanded(child: onDown ?? const SizedBox.expand()),
+        ])),
+      ]);
+    }
+
+    const whole = SizedBox.expand();
     final cols = <Widget>[
       column(slot(fmtHms(series.tMax - series.tMin).replaceAll(RegExp(r'\d'), '0'), pal.text, null, top[0]),
           slot(speedMode ? '00,0' : '00:00', pal.pace, paceUnit(), bottom[0])),
@@ -2322,10 +2465,13 @@ class _Readout extends StatelessWidget {
           slot('000', pal.hr, tr('уд', 'bpm'), bottom[1])),
       if (pro)
         column(slot(digits(eleMax), pal.eleText, tr('м', 'm'), top[2]),
-            series.hasCadence ? slot('000', pal.cad, cadUnit(), bottom[2]) : const SizedBox()),
+            series.hasCadence ? slot('000', pal.cad, cadUnit(), bottom[2]) : const SizedBox(),
+            onDown: series.hasCadence ? _tap(onCadence, tr('Каденс', 'Cadence'), whole) : null),
       if (pro && (series.hasEffAny || series.hasPower))
         column(series.hasEffAny ? slot('0,00', amber, tr('м/уд', 'm/beat'), top[3]) : const SizedBox(),
-            series.hasPower ? slot('000', green, tr('Вт', 'W'), bottom[3]) : const SizedBox()),
+            series.hasPower ? slot('000', green, tr('Вт', 'W'), bottom[3]) : const SizedBox(),
+            onUp: series.hasEffAny ? _tap(onEff, tr('Линия эффективности', 'Efficiency line'), whole) : null,
+            onDown: series.hasPower ? _tap(onPower, tr('Мощность', 'Power'), whole) : null),
     ];
     return Container(
       height: rowH,
@@ -2668,32 +2814,30 @@ class _Ic {
 }
 
 /// A block of the main screen on a raised plate. [clip]: the corners cut what fills it.
-Widget _frame(Palette pal, Widget child, {bool clip = false}) => DecoratedBox(
-      // [clip]: the map, it hides the plate
-      decoration: clip ? VolDeco.panel(pal.dark).rimOnly : VolDeco.panel(pal.dark),
-      child: Padding(
-        padding: const EdgeInsets.all(1),
-        child: clip ? ClipRRect(borderRadius: BorderRadius.circular(5), child: child) : child,
-      ),
-    );
+Widget _frame(Palette pal, Widget child, {bool clip = false}) => clip
+    // the map: it hides the plate
+    ? Stack(fit: StackFit.passthrough, children: [
+        Padding(padding: const EdgeInsets.all(1), child: ClipRect(child: child)),
+        Positioned.fill(
+            child: IgnorePointer(
+                child: RepaintBoundary(child: CustomPaint(painter: PanelEdge(VolDeco.panel(pal.dark), pal.gap))))),
+      ])
+    : DecoratedBox(
+        decoration: VolDeco.panel(pal.dark),
+        child: Padding(padding: const EdgeInsets.all(1), child: child),
+      );
 
 class _Controls extends StatelessWidget {
   final WorkoutData data;
   final ProcessedSeries series;
   final Set<int> excluded;
   final Palette pal;
-  final bool showCadence;
-  final bool cadenceAvailable;
-  final ValueChanged<bool> onCadence;
+  final VoidCallback? onShare; // a picture of the chart and the map
   final VoidCallback onReset, onFitAll;
   final ValueNotifier<ViewRange> viewport;
   final VoidCallback? onMap;
   final bool mapOpen;
   final VoidCallback? onFull;
-  final bool showEff;
-  final VoidCallback? onEff;
-  final bool showPower, hasPower;
-  final VoidCallback? onPower;
   final bool byDistance;
   final VoidCallback? onAxis;
   final bool lock;
@@ -2708,20 +2852,13 @@ class _Controls extends StatelessWidget {
     required this.series,
     required this.excluded,
     required this.pal,
-    required this.showCadence,
-    required this.cadenceAvailable,
-    required this.onCadence,
+    this.onShare,
     required this.viewport,
     required this.onReset,
     required this.onFitAll,
     this.onMap,
     this.mapOpen = false,
     this.onFull,
-    this.showEff = false,
-    this.onEff,
-    this.showPower = false,
-    this.hasPower = false,
-    this.onPower,
     this.byDistance = false,
     this.onAxis,
     this.lock = false,
@@ -2748,38 +2885,12 @@ class _Controls extends StatelessWidget {
         top: false,
         child: SizedBox(
           height: 44,
-          // the cadence button keeps its place (as with even spacing before the zoom button
+          // the first button keeps its place (as with even spacing before the zoom button
           // was set apart); the zoom button (or full screen, the last one) stands as far from
-          // the right edge as the cadence button from the left; the rest share the space evenly
+          // the right edge as the first button from the left; the rest share the space evenly
           child: LayoutBuilder(builder: (_, box) {
             final left = <Widget>[
-              if (cadenceAvailable)
-                  IconButton(
-                    tooltip: tr('Каденс', 'Cadence'),
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-            icon: VolKey(on: showCadence, child: Icon(Icons.directions_run, size: 20, color: showCadence ? pal.cad : pal.muted)),
-                    onPressed: () => onCadence(!showCadence),
-                  ),
-                IconButton(
-                  tooltip: tr('Линия эффективности', 'Efficiency line'),
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-            icon: VolKey(on: showEff, child: Icon(Icons.trending_up, size: 20, color: showEff
-                          ? (pal.dark ? const Color(0xFFFFA726) : const Color(0xFFE0A800))
-                          : pal.muted)),
-                  onPressed: onEff,
-                ),
-                if (hasPower)
-                  IconButton(
-                    tooltip: tr('Мощность', 'Power'),
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-            icon: VolKey(on: showPower, child: Icon(Icons.bolt, size: 20, color: showPower
-                            ? (pal.dark ? const Color(0xFF66BB6A) : const Color(0xFF2E7D32))
-                            : pal.muted)),
-                    onPressed: onPower,
-                  ),
+                b(Icons.share_outlined, tr('Поделиться', 'Share'), onShare, _Ic.violet),
                 // play / pause and the speed (tap the ×N to change it)
                 Row(mainAxisSize: MainAxisSize.min, children: [
                   IconButton(

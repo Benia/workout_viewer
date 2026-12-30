@@ -11,7 +11,43 @@ class TrackPiece {
   final List<Offset> pts;
   final List<double> t; // time of each point
   final Color color;
-  late final Path path = pathOf(pts);
+  final _thin = <int, List<Offset>>{};
+
+  /// The points that matter at a map zoom (whole number): what lies within a third of a pixel of
+  /// the line is left out, the ends always stay.
+  List<Offset> at(int z) => _thin[z] ??= _simple(pts, .3 / math.pow(2, z - zoom));
+
+  static List<Offset> _simple(List<Offset> p, double tol) {
+    if (p.length < 3) return p;
+    final keep = List.filled(p.length, false)
+      ..[0] = true
+      ..[p.length - 1] = true;
+    void split(int a, int b) {
+      var far = tol * tol;
+      var at = -1;
+      final d = p[b] - p[a], len = d.distanceSquared;
+      for (var i = a + 1; i < b; i++) {
+        final v = p[i] - p[a];
+        final u = len == 0 ? 0.0 : ((v.dx * d.dx + v.dy * d.dy) / len).clamp(0.0, 1.0);
+        final e = (v - d * u).distanceSquared;
+        if (e > far) {
+          far = e;
+          at = i;
+        }
+      }
+      if (at < 0) return;
+      keep[at] = true;
+      split(a, at);
+      split(at, b);
+    }
+
+    split(0, p.length - 1);
+    return [
+      for (var i = 0; i < p.length; i++)
+        if (keep[i]) p[i]
+    ];
+  }
+
   late final Rect bounds = () {
     var r = Rect.fromPoints(pts.first, pts.first);
     for (final p in pts) {
@@ -38,41 +74,57 @@ class TrackShape {
 
   Offset place(LatLng p) => _world(p) - origin;
 
-  Path? _part;
-  int _partKey = 0;
-
-  /// The pieces in [seen] as one line: where two of them meet nothing is painted twice, which
-  /// would show in a see-through colour. Kept while the same pieces are seen.
-  Path inView(Rect seen) {
-    var key = 7;
-    for (var n = 0; n < pieces.length; n++) {
-      if (pieces[n].bounds.overlaps(seen)) key = Object.hash(key, n);
-    }
-    if (_part != null && key == _partKey) return _part!;
-    final path = Path();
-    var line = <Offset>[];
-    void close() {
-      if (line.length > 1) path.addPolygon(line, false);
-      line = [];
-    }
-
-    for (final p in pieces) {
-      if (!p.bounds.overlaps(seen)) {
-        close();
-      } else {
-        line.addAll(line.isEmpty ? p.pts : p.pts.skip(1));
-      }
-    }
-    close();
-    _partKey = key;
-    return _part = path;
-  }
-
   void add(List<LatLng> pts, List<double> t, Color c) {
     for (var a = 0; a < pts.length - 1; a += _most) {
       final b = math.min(a + _most, pts.length - 1);
       pieces.add(TrackPiece([for (var k = a; k <= b; k++) place(pts[k])], t.sublist(a, b + 1), c));
     }
+  }
+
+  final _lines = <int, (int, List<(Path, Color)>)>{};
+
+  /// Pieces of the track in [seen], from [from] to [to], joined into lines of one colour. Kept,
+  /// one set for every [slot], while the same pieces are seen at the same whole zoom [z].
+  /// [one]: all in one shape, so that a see-through line is not darker where the way goes twice.
+  List<(Path, Color)> lines(int slot, Rect seen, int z, int from, int to, {bool one = false}) {
+    var key = Object.hash(z, from, to);
+    for (var n = from; n < to; n++) {
+      if (pieces[n].bounds.overlaps(seen)) key = Object.hash(key, n);
+    }
+    final hit = _lines[slot];
+    if (hit != null && hit.$1 == key) return hit.$2;
+    final out = <(Path, Color)>[];
+    var line = <Offset>[];
+    Color? col;
+    void close() {
+      if (line.length > 1) {
+        if (one && out.isNotEmpty) {
+          out.first.$1.addPolygon(line, false);
+        } else {
+          out.add((TrackPiece.pathOf(line), col!));
+        }
+      }
+      line = [];
+    }
+
+    for (var n = from; n < to; n++) {
+      final p = pieces[n];
+      if (!p.bounds.overlaps(seen)) {
+        close();
+        continue;
+      }
+      final pts = p.at(z);
+      if (line.isNotEmpty && col == p.color && line.last == pts.first) {
+        line.addAll(pts.skip(1));
+      } else {
+        close();
+        col = p.color;
+        line.addAll(pts);
+      }
+    }
+    close();
+    _lines[slot] = (key, out);
+    return out;
   }
 }
 
@@ -127,30 +179,46 @@ class _TrackPainter extends CustomPainter {
     c.save();
     c.translate(at.dx, at.dy);
     c.scale(k);
-    if (w.thin case final t?) c.drawPath(shape.inView(seen), line(t.$1, t.$2));
-    if (w.base) {
-      for (final p in shape.pieces) {
-        if (p.bounds.overlaps(seen)) c.drawPath(p.path, line(p.color, w.width));
+    final z = cam.zoom.ceil(), all = shape.pieces.length;
+    if (w.thin case final t?) {
+      for (final (path, _) in shape.lines(-1, seen, z, 0, all, one: true)) {
+        c.drawPath(path, line(t.$1, t.$2));
       }
     }
-    for (final s in w.stretches) {
-      final parts = <(Path, Color)>[];
-      for (final p in shape.pieces) {
-        if (p.t.last <= s.t0) continue;
-        if (p.t.first >= s.t1) break;
-        if (!p.bounds.overlaps(seen)) continue;
-        if (p.t.first >= s.t0 && p.t.last <= s.t1) {
-          parts.add((p.path, p.color));
-          continue;
-        }
+    if (w.base) {
+      for (final (path, col) in shape.lines(-2, seen, z, 0, all)) {
+        c.drawPath(path, line(col, w.width));
+      }
+    }
+    for (final (slot, s) in w.stretches.indexed) {
+      // the pieces that lie in the stretch whole; one more on each side is cut
+      var a = 0;
+      while (a < all && shape.pieces[a].t.last <= s.t0) {
+        a++;
+      }
+      var b = a;
+      while (b < all && shape.pieces[b].t.first < s.t1) {
+        b++;
+      }
+      if (a == b) continue;
+      List<(Path, Color)> cut(int n) {
+        final p = shape.pieces[n];
         final pts = <Offset>[
           if (p.t.first < s.t0 && s.p0 != null) shape.place(s.p0!),
-          for (var n = 0; n < p.pts.length; n++)
-            if (p.t[n] >= s.t0 && p.t[n] <= s.t1) p.pts[n],
+          for (var i = 0; i < p.pts.length; i++)
+            if (p.t[i] >= s.t0 && p.t[i] <= s.t1) p.pts[i],
           if (p.t.last > s.t1 && s.p1 != null) shape.place(s.p1!),
         ];
-        if (pts.length >= 2) parts.add((TrackPiece.pathOf(pts), p.color));
+        return [if (pts.length >= 2) (TrackPiece.pathOf(pts), p.color)];
       }
+
+      bool whole(int n) => shape.pieces[n].t.first >= s.t0 && shape.pieces[n].t.last <= s.t1;
+      final from = whole(a) ? a : a + 1, to = b - 1 > a && !whole(b - 1) ? b - 1 : b;
+      final parts = [
+        if (from > a) ...cut(a),
+        if (to > from) ...shape.lines(slot, seen, z, from, to),
+        if (to < b) ...cut(b - 1),
+      ];
       final under = line(w.contourColor, w.contour);
       for (final (path, _) in parts) {
         c.drawPath(path, under);

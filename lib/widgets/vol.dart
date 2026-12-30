@@ -146,6 +146,88 @@ void ready(Canvas canvas, Rect r, Object key, void Function(Canvas) draw, {doubl
 
 final _plainPaint = Paint()..filterQuality = FilterQuality.none;
 
+/// An icon with a soft shadow. The blur is worked out once: a text with a blurred shadow takes
+/// passes of its own on the video chip in every frame.
+class ShadeIcon extends StatelessWidget {
+  final IconData icon;
+  final double size, blur;
+  final Color color, shade;
+  const ShadeIcon(this.icon,
+      {super.key, required this.size, required this.color, required this.shade, required this.blur});
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+      painter: _IconShade(icon, size, blur, shade), child: Icon(icon, size: size, color: color));
+}
+
+class _IconShade extends CustomPainter {
+  final IconData icon;
+  final double size, blur;
+  final Color shade;
+  const _IconShade(this.icon, this.size, this.blur, this.shade);
+
+  static final _made = <(IconData, double, double, Color), ui.Image>{};
+  static const _k = 3.0; // px in the picture for one of the screen's
+
+  @override
+  void paint(Canvas canvas, Size s) {
+    final edge = blur * 3, side = size + 2 * edge;
+    final img = _made[(icon, size, blur, shade)] ??= () {
+      final rec = ui.PictureRecorder();
+      final c = Canvas(rec)..scale(_k);
+      final tp = TextPainter(
+          text: TextSpan(
+              text: String.fromCharCode(icon.codePoint),
+              style: TextStyle(
+                  inherit: false,
+                  fontSize: size,
+                  height: 1,
+                  leadingDistribution: TextLeadingDistribution.even,
+                  color: const Color(0x00000000),
+                  shadows: [Shadow(color: shade, blurRadius: blur)])
+                  .copyWith(fontFamily: icon.fontFamily, package: icon.fontPackage)),
+          textDirection: TextDirection.ltr)
+        ..layout();
+      tp.paint(c, Offset(edge, edge));
+      tp.dispose();
+      final pic = rec.endRecording();
+      final out = pic.toImageSync((side * _k).ceil(), (side * _k).ceil());
+      pic.dispose();
+      return out;
+    }();
+    canvas.drawImageRect(img, Rect.fromLTWH(0, 0, side * _k, side * _k),
+        Rect.fromLTWH(-edge, -edge, side, side), Paint()..filterQuality = FilterQuality.low);
+  }
+
+  @override
+  bool shouldRepaint(_IconShade old) =>
+      old.icon != icon || old.size != size || old.blur != blur || old.shade != shade;
+}
+
+/// The edge of what fills a panel to the brim (the map): its corners rounded by covering them
+/// with [ground], and the rim of the panel. Cheaper than cutting all that lies inside.
+class PanelEdge extends CustomPainter {
+  final VolDeco deco;
+  final Color ground;
+  const PanelEdge(this.deco, this.ground);
+
+  @override
+  void paint(Canvas canvas, Size s) {
+    final all = Offset.zero & s, k = deco.radius + 1;
+    final corners = Path();
+    for (final o in [Offset.zero, Offset(s.width - k, 0), Offset(0, s.height - k), Offset(s.width - k, s.height - k)]) {
+      corners.addRect(o & Size(k, k));
+    }
+    final inside = Path()
+      ..addRRect(RRect.fromRectAndRadius(all.deflate(deco.rimWidth), Radius.circular(deco.radius - deco.rimWidth)));
+    canvas.drawPath(Path.combine(PathOperation.difference, corners, inside), Paint()..color = ground);
+    paintVol(canvas, all, deco.rimOnly);
+  }
+
+  @override
+  bool shouldRepaint(PanelEdge old) => old.deco != deco || old.ground != ground;
+}
+
 /// Plates that are ready: a gradient costs the phone more than anything else on the screen when it
 /// is worked out anew in every frame, a ready picture next to nothing.
 class _Plates {
@@ -206,7 +288,8 @@ class _VolPainter extends BoxPainter {
   void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
     final s = configuration.size!;
     if (s.isEmpty) return;
-    if (s.width * s.height < 400) {
+    // a rim alone: a picture of it would be a large empty one to lay over
+    if (d.hollow || s.width * s.height < 400) {
       canvas.save();
       canvas.translate(offset.dx, offset.dy);
       _draw(canvas, s);

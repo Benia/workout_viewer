@@ -30,6 +30,7 @@ class TrackMap extends StatefulWidget {
   final double? cursorT;
   final int fitToken;
   final bool satellite;
+  final bool bare; // for a picture: without the buttons and the dials
   final VoidCallback? onToggleSatellite;
   final VoidCallback? onClose;
   final String? title;
@@ -92,6 +93,7 @@ class TrackMap extends StatefulWidget {
     this.cursorT,
     this.fitToken = 0,
     this.satellite = true,
+    this.bare = false,
     this.onToggleSatellite,
     this.onClose,
     this.title,
@@ -429,9 +431,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         Text(ok ? '${fmtPace(pace)} ${paceUnit()}' : '–',
             maxLines: 1,
             softWrap: false,
-            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: _ink, shadows: [
-              Shadow(blurRadius: 3, color: _veil),
-            ])),
+            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: _ink)),
       ]),
     ));
   }
@@ -540,8 +540,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           width: 30,
           height: 30,
           alignment: const Alignment(-0.9, -0.2),
-          child: const Icon(Icons.military_tech, size: 26, color: Color(0xFFFFB300),
-              shadows: [Shadow(blurRadius: 2, color: Colors.black54)]),
+          child: const ShadeIcon(Icons.military_tech,
+              size: 26, color: Color(0xFFFFB300), shade: Colors.black54, blur: 2),
         ));
       }
     }
@@ -1200,6 +1200,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           ],
         ),
         ),
+        if (!widget.bare)
         Positioned(
           left: 6,
           top: 6,
@@ -1221,6 +1222,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           if (widget.showRunner) ...[const SizedBox(height: 4), _speedo()],
         ]),
         ),
+        if (!widget.bare)
         Positioned(
           right: 4,
           top: 4,
@@ -1467,7 +1469,6 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   /// See-through light-blue backing for everything drawn over the map.
   /// Backing for everything drawn over the map: dark by night, white by day,
   /// 65 % dense, with a barely visible rim.
-  Color get _veil => widget.dark ? const Color(0xA61B1D20) : const Color(0xA6FFFFFF);
   Color get _ink => widget.dark ? const Color(0xFF90CAF9) : const Color(0xFF1565C0);
   Color get _hrInk => widget.dark ? const Color(0xFFFF6B6B) : const Color(0xFFC62828);
 
@@ -1968,8 +1969,7 @@ class _RunnerMarkerState extends State<RunnerMarker> with TickerProviderStateMix
           angle: widget.bearing * math.pi / 180,
           child: const Align(
             alignment: Alignment.topCenter,
-            child: Icon(Icons.navigation, size: 13, color: Colors.white,
-                shadows: [Shadow(blurRadius: 2, color: Colors.black87)]),
+            child: ShadeIcon(Icons.navigation, size: 13, color: Colors.white, shade: Colors.black87, blur: 2),
           ),
         ),
     ]);

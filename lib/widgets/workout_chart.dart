@@ -94,6 +94,7 @@ class WorkoutChart extends StatefulWidget {
   /// Allow scrolling half a screen past both ends (runner pinned in the middle
   /// can then reach the start and the finish).
   final bool overscroll;
+  final bool bare; // for a picture: without the buttons
   final bool showEff; // efficiency line (metres per heartbeat)
   final bool showPower; // running power line (watts)
   final int curve; // line smoothness 0..4 (drawing only, data untouched)
@@ -129,6 +130,7 @@ class WorkoutChart extends StatefulWidget {
     this.onToggleScale,
     this.onAutoScale,
     this.overscroll = false,
+    this.bare = false,
     this.showEff = false,
     this.showPower = false,
     this.curve = 1,
@@ -708,9 +710,9 @@ class WorkoutChartState extends State<WorkoutChart>
                     },
                   ),
                 ),
-              if (_selButtons() case final x?)
+              if (_selButtons() case final x? when !widget.bare)
                 Positioned(left: x, top: _chartH - _L.bottom - _gripDy - 54, child: _modeButtons()),
-              if (_closeX() case final x?) Positioned(left: x, top: 5, child: _closeButton()),
+              if (_closeX() case final x? when !widget.bare) Positioned(left: x, top: 5, child: _closeButton()),
               if (_note != null)
                 Positioned(
                   left: _lw,
@@ -975,29 +977,37 @@ class _OverviewPainter extends CustomPainter {
     final win = Rect.fromLTRB(
         x(t0).clamp(r.left, r.right).toDouble(), r.top, x(t1).clamp(r.left, r.right).toDouble(), r.bottom);
     final winColor = pace ? pal.hr : pal.pace; // stands out against the line drawn
-    // a raised slider, never thinner than 5 px
+    // a raised frame, never thinner than 5 px; the line shows through it as it is
     final slider = win.width < 5 ? Rect.fromCenter(center: win.center, width: 5, height: win.height) : win;
     final rr = RRect.fromRectAndRadius(slider.deflate(0.75), const Radius.circular(3));
-    Shader down(List<Color> l) =>
-        LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: l).createShader(slider);
-    final light = Color.lerp(winColor, Colors.white, .75)!, deep = Color.lerp(winColor, Colors.black, .2)!;
+    // the shadow lies only outside
+    canvas.save();
+    canvas.clipPath(Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(slider.inflate(6))
+      ..addRRect(rr));
     canvas.drawRRect(
         rr.shift(const Offset(0, 1.2)),
         Paint()
           ..color = const Color(0x59000000)
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.4));
-    canvas.drawRRect(
-        rr, Paint()..shader = down([light.withOpacity(.62), winColor.withOpacity(.22), deep.withOpacity(.38)]));
+    canvas.restore();
     canvas.drawRRect(
         rr,
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.5
-          ..shader = down([Color.lerp(winColor, Colors.white, .35)!, deep]));
+          ..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [
+            Color.lerp(winColor, Colors.white, .35)!,
+            Color.lerp(winColor, Colors.black, .2)!,
+          ]).createShader(slider));
     if (cursorT != null) {
       final cx = x(cursorT!);
       canvas.drawLine(Offset(cx, r.top), Offset(cx, r.bottom),
-          Paint()..color = pal.cursor..strokeWidth = 1.5);
+          // thinner and paler than the cursor of the chart
+          Paint()
+            ..color = pal.cursor.withOpacity(.55)
+            ..strokeWidth = 1);
     }
   }
 

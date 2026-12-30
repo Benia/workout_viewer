@@ -16,8 +16,8 @@ const nightMapColors = ColorFilter.matrix(<double>[
   0, 0, 0, 1, 0,
 ]);
 
-/// A `tileBuilder` of the night map: the colours are turned while the tile is drawn, so the
-/// phone needs no extra layer for them (a ColorFiltered over the tiles took a tenth of the frame).
+/// A `tileBuilder` of the night map: the colours of a tile are turned once, when it has come, and
+/// the ready night tile is drawn from then on.
 Widget nightTile(BuildContext context, Widget tileWidget, TileImage tile) {
   final img = tile.imageInfo?.image;
   if (img == null) return tileWidget;
@@ -29,15 +29,26 @@ class NightTilePainter extends CustomPainter {
   final Animation<double>? fade;
   NightTilePainter(this.image, this.fade) : super(repaint: fade);
 
+  static final _night = Expando<ui.Image>();
+
+  /// [day] in the colours of the night.
+  static ui.Image night(ui.Image day) => _night[day] ??= () {
+        final rec = ui.PictureRecorder();
+        Canvas(rec).drawImage(day, Offset.zero, Paint()..colorFilter = nightMapColors);
+        final pic = rec.endRecording();
+        final out = pic.toImageSync(day.width, day.height);
+        pic.dispose();
+        return out;
+      }();
+
   @override
   void paint(Canvas canvas, Size size) => canvas.drawImageRect(
-      image,
+      night(image),
       Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
       Offset.zero & size,
       Paint()
         ..filterQuality = FilterQuality.medium
-        ..color = Color.fromRGBO(0, 0, 0, fade?.value ?? 1)
-        ..colorFilter = nightMapColors);
+        ..color = Color.fromRGBO(0, 0, 0, fade?.value ?? 1));
 
   @override
   bool shouldRepaint(NightTilePainter old) => old.image != image || old.fade != fade;
