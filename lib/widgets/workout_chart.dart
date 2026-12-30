@@ -257,7 +257,7 @@ class WorkoutChartState extends State<WorkoutChart>
   void initState() {
     super.initState();
     if (GrainFade.now == null) {
-      GrainFade.prepare(ui.PlatformDispatcher.instance.views.first.devicePixelRatio).then((_) {
+      GrainFade.prepare(WidgetsBinding.instance.platformDispatcher.views.first.devicePixelRatio).then((_) {
         if (mounted) setState(() {});
       }, onError: (_) {});
     }
@@ -1074,7 +1074,7 @@ class _ChartPainter extends CustomPainter {
   /// Left edge of the window on whole pixels of the screen: texts, tags and thin lines move all
   /// together and stay sharp, instead of trembling each in its own share of a pixel.
   late final double _d0 = () {
-    final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
+    final dpr = WidgetsBinding.instance.platformDispatcher.views.first.devicePixelRatio;
     return (d0 * pps * dpr).roundToDouble() / (dpr * pps);
   }();
   double xT(double t) => plot.left + (series.toD(t) - _d0) * pps;
@@ -1097,15 +1097,19 @@ class _ChartPainter extends CustomPainter {
     t1 = series.fromD(d0 + plot.width / pps);
     _ranges();
 
-    // 2 px gaps (a tone darker) above the chart and above the time / km band, a raised plate
-    // like the data line
-    canvas.drawRect(Offset.zero & size, Paint()..color = pal.gap);
-    canvas.drawRect(Rect.fromLTRB(0, plotTop, size.width, plot.bottom), Paint()..color = pal.bg);
-    paintVol(canvas, Rect.fromLTRB(0, plot.bottom + 2, size.width, size.height), VolDeco.panel(pal.dark));
+    // what stands still while the chart moves: the ground, the zones, the figures of the side
+    // scales. Painted once, then only put in its place
+    _digitSize = _zoneDigits();
+    ready(
+        canvas,
+        Offset.zero & size,
+        ('chart', left, right, plotTop, hrLo, hrHi, speedTop, pace, pal, lang, speedMode,
+          [for (final z in zones.bands) '${z.low}-${z.high}'].join(' ')),
+        (c) => _ground(c, size),
+        pad: 10);
 
     canvas.save();
     canvas.clipRect(plot);
-    _zonesBg(canvas);
     _grid(canvas);
     _elevation(canvas);
     _pauses(canvas);
@@ -1129,6 +1133,19 @@ class _ChartPainter extends CustomPainter {
     _lastPps = pps;
 
     _axes(canvas, size);
+  }
+
+  void _ground(Canvas canvas, Size size) {
+    // 2 px gaps (a tone darker) above the chart and above the time / km band, a raised plate
+    // like the data line
+    canvas.drawRect(Offset.zero & size, Paint()..color = pal.gap);
+    canvas.drawRect(Rect.fromLTRB(0, plotTop, size.width, plot.bottom), Paint()..color = pal.bg);
+    paintVol(canvas, Rect.fromLTRB(0, plot.bottom + 2, size.width, size.height), VolDeco.panel(pal.dark));
+    canvas.save();
+    canvas.clipRect(plot);
+    _zonesBg(canvas);
+    canvas.restore();
+    _sideAxes(canvas, size);
   }
 
   TextPainter _pauseText(Pause p) => _tp('${tr('пауза', 'pause')} ${_fmtHms(p.len)}', pal.text, 10, true);
@@ -1337,25 +1354,10 @@ class _ChartPainter extends CustomPainter {
     paceHi = speedMode ? double.infinity : pace.$2;
   }
 
-  void _zonesBg(Canvas c) {
-    for (var k = 0; k < zones.bands.length; k++) {
-      final z = zones.bands[k];
-      final top = yHr(math.min(z.high.toDouble(), hrHi));
-      final bot = yHr(math.max(z.low.toDouble(), hrLo));
-      if (bot <= top) continue;
-      c.drawRect(Rect.fromLTRB(plot.left, top, plot.right, bot),
-          Paint()..color = zoneColorOf(pal.zones, k, zones.bands.length));
-    }
-    final line = Paint()
-      ..color = pal.zoneLine
-      ..strokeWidth = 0.8;
-    for (final z in zones.bands.skip(1)) {
-      final y = yHr(z.low.toDouble());
-      c.drawLine(Offset(plot.left, y), Offset(plot.right, y), line);
-    }
-    // big zone digits, fixed on screen: all the size of the zone-4 digit
-    // (the narrowest band); 5 sits at the bottom of its band, 1 at the top,
-    // so the column of digits stays together
+  /// Size of the big zone digits, fixed on screen: all the size of the zone-4 digit
+  /// (the narrowest band); 5 sits at the bottom of its band, 1 at the top,
+  /// so the column of digits stays together
+  double _zoneDigits() {
     double sizeOf(int k) {
       final z = zones.bands[k];
       final top = yHr(math.min(z.high.toDouble(), hrHi));
@@ -1372,7 +1374,26 @@ class _ChartPainter extends CustomPainter {
         if (s >= 11) size = math.min(size, s);
       }
     }
-    _digitSize = size;
+    return size;
+  }
+
+  void _zonesBg(Canvas c) {
+    for (var k = 0; k < zones.bands.length; k++) {
+      final z = zones.bands[k];
+      final top = yHr(math.min(z.high.toDouble(), hrHi));
+      final bot = yHr(math.max(z.low.toDouble(), hrLo));
+      if (bot <= top) continue;
+      c.drawRect(Rect.fromLTRB(plot.left, top, plot.right, bot),
+          Paint()..color = zoneColorOf(pal.zones, k, zones.bands.length));
+    }
+    final line = Paint()
+      ..color = pal.zoneLine
+      ..strokeWidth = 0.8;
+    for (final z in zones.bands.skip(1)) {
+      final y = yHr(z.low.toDouble());
+      c.drawLine(Offset(plot.left, y), Offset(plot.right, y), line);
+    }
+    final size = _digitSize;
     final last = zones.bands.length - 1;
     for (var k = 0; k < zones.bands.length; k++) {
       final z = zones.bands[k];
@@ -1389,27 +1410,33 @@ class _ChartPainter extends CustomPainter {
   }
 
   void _grid(Canvas c) {
+    Paint pen(Color col) => Paint()
+      ..color = col
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.6;
     // 10-second lines (faint)
     if (pps * 10 >= 5) {
-      final p = Paint()
-        ..color = pal.grid10
-        ..strokeWidth = 0.6;
+      final lines = Path();
       for (var t = (t0 / 10).ceil() * 10.0; t <= t1; t += 10) {
         if (t % 60 == 0 || series.pauseAt(t) != null) continue;
         final x = xT(t);
-        c.drawLine(Offset(x, plot.top), Offset(x, plot.bottom), p);
+        lines
+          ..moveTo(x, plot.top)
+          ..lineTo(x, plot.bottom);
       }
+      c.drawPath(lines, pen(pal.grid10));
     }
     // minute lines (strong)
     final mStep = pps * 60 >= 6 ? 60.0 : (pps * 300 >= 6 ? 300.0 : 600.0);
-    final p = Paint()
-      ..color = pal.gridMin
-      ..strokeWidth = 0.6;
+    final lines = Path();
     for (var t = (t0 / mStep).ceil() * mStep; t <= t1; t += mStep) {
       if (series.pauseAt(t) != null) continue;
       final x = xT(t);
-      c.drawLine(Offset(x, plot.top), Offset(x, plot.bottom), p);
+      lines
+        ..moveTo(x, plot.top)
+        ..lineTo(x, plot.bottom);
     }
+    c.drawPath(lines, pen(pal.gridMin));
   }
 
   double _eleY(double e) {
@@ -1700,20 +1727,29 @@ class _ChartPainter extends CustomPainter {
       l = _labels = _Labels(this, all ? double.negativeInfinity : x0 - 60, all ? double.infinity : x0 + w + 60);
     }
     final dx = plot.left - x0;
-    void draw(_Tag t, Rect box) {
+    // raised: a soft shadow, light from above; [r] is the box, its top at zero
+    void plate(Canvas c, _Tag t, Rect box) {
       final r = RRect.fromRectAndRadius(box, const Radius.circular(3));
-      // raised: a soft shadow, light from above
       c.drawRRect(r.shift(const Offset(0, 1.3)), _tagShadow);
-      c.save();
-      c.translate(0, box.top);
-      c.drawRRect(r.shift(Offset(0, -box.top)), pal.dark ? _tagNight : _tagDay);
-      c.restore();
+      c.drawRRect(r, pal.dark ? _tagNight : _tagDay);
       c.drawRRect(
           r,
           _stroke
             ..color = t.color
             ..strokeWidth = 0.7);
-      t.tp.paint(c, Offset(box.left + 3, box.top + 1));
+      t.tp.paint(c, Offset(box.left + 3, 1));
+    }
+
+    final still = _samePps(pps, _lastPps); // while the zoom changes, every tag is new in every frame
+    void draw(_Tag t, Rect box) {
+      if (still) {
+        ready(c, box, (t.tp, t.color, pal.dark), (c) => plate(c, t, Offset.zero & box.size), pad: 5);
+        return;
+      }
+      c.save();
+      c.translate(0, box.top);
+      plate(c, t, box.shift(Offset(0, -box.top)));
+      c.restore();
     }
 
     // tags at the very edge are held back to be seen whole, unless another one stands there
@@ -1768,7 +1804,7 @@ class _ChartPainter extends CustomPainter {
     if (showCadence && !series.cad[i].isNaN) dot(yCad(series.cad[i]), cadColor);
   }
 
-  void _axes(Canvas c, Size size) {
+  void _sideAxes(Canvas c, Size size) {
     // HR ticks (left) or a thin strip when folded
     if (left > _L.collapsed) {
       for (var v = (hrLo / 10).ceil() * 10.0; v <= hrHi; v += 10) {
@@ -1800,6 +1836,9 @@ class _ChartPainter extends CustomPainter {
           Paint()..color = paceColor.withOpacity(0.45));
     }
 
+  }
+
+  void _axes(Canvas c, Size size) {
     // the cursor goes on through the scales, under their figures
     final ct = cursorT;
     if (ct != null && ct >= t0 && ct <= t1) {

@@ -35,6 +35,7 @@ import '../widgets/lap_flag.dart';
 import '../widgets/analysis_view.dart';
 import '../widgets/keep_tab.dart';
 import '../widgets/half_barrier.dart';
+import '../widgets/still.dart';
 import '../widgets/vol.dart';
 import '../widgets/summary_view.dart';
 import '../widgets/update_ui.dart';
@@ -1837,7 +1838,9 @@ class _ViewerScreenState extends State<ViewerScreen>
                     return SnapshotWidget(
                       controller: _still,
                       mode: SnapshotMode.permissive,
-                      child: _body(context, s, pal, controls!),
+                      // of a size of its own: what moves inside does not lay out and paint the
+                      // whole screen anew
+                      child: SizedBox.expand(child: _body(context, s, pal, controls!)),
                     );
                   },
                 ),
@@ -1952,7 +1955,8 @@ class _ViewerScreenState extends State<ViewerScreen>
               padding: const EdgeInsets.fromLTRB(6, 4, 0, 0),
               // exactly 26 x 26: same centre as the old 30 x 30 button, 2 px to the right
               child: Align(
-                  alignment: Alignment.topLeft, child: _AxisSwitch(byDistance: _byDistance, pal: pal)),
+                  alignment: Alignment.topLeft,
+                  child: Still((_byDistance, pal), () => _AxisSwitch(byDistance: _byDistance, pal: pal))),
             ),
           ),
         ),
@@ -2032,9 +2036,9 @@ class _ViewerScreenState extends State<ViewerScreen>
               ),
             ])
           : Column(children: [
-              Expanded(flex: 3, child: chartW),
+              Expanded(flex: 3, child: SizedBox.expand(child: chartW)),
               const SizedBox(height: 2),
-              Expanded(flex: 2, child: _frame(pal, map, clip: true)),
+              Expanded(flex: 2, child: SizedBox.expand(child: _frame(pal, map, clip: true))),
             ]);
     }
 
@@ -2118,9 +2122,9 @@ class _ViewerScreenState extends State<ViewerScreen>
             onEditTime: () => _editLength(dist: false),
             onEditDist: () => _editLength(dist: true),
           )),
-        Expanded(child: main),
+        Expanded(child: SizedBox.expand(child: main)),
         const SizedBox(height: 2),
-        controls,
+        RepaintBoundary(child: controls),
       ],
     ),
     );
@@ -2132,7 +2136,10 @@ class _ViewerScreenState extends State<ViewerScreen>
 /// One figure with its unit. Digits are tabular (all the same width) and, when
 /// [sample] is given, the cell is never narrower than that sample, so the row
 /// does not shake while the numbers change (playback, dragging a selection).
-Widget _item(String v, Color c, Palette pal, [String? unit, String? sample, bool center = false]) {
+Widget _item(String v, Color c, Palette pal, [String? unit, String? sample, bool center = false]) =>
+    Still((v, c, pal, unit, sample, center), () => _itemNew(v, c, pal, unit, sample, center));
+
+Widget _itemNew(String v, Color c, Palette pal, String? unit, String? sample, bool center) {
   InlineSpan span(String s) => TextSpan(children: [
         TextSpan(
             text: s,
@@ -2254,14 +2261,15 @@ class _Readout extends StatelessWidget {
           : GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: onLapFlags,
-              child: Center(child: Opacity(opacity: lapFlags ? 1 : 0.55, child: LapFlag(lap.index, size: 22))),
+              child: Still((lapFlags, lap.index, pal),
+                  () => Center(child: Opacity(opacity: lapFlags ? 1 : 0.55, child: LapFlag(lap.index, size: 22)))),
             ),
     );
     if (land) {
       // landscape: one row; every value has its own slot, as wide as its widest reading,
       // so nothing shifts when the number of digits changes; no reading: a dash
       Widget slot(String tmpl, Color c, String? unit, Widget? value) => Stack(children: [
-            Opacity(opacity: 0, child: _item(tmpl, c, pal, unit)),
+            Still((tmpl, c, unit, pal), () => Opacity(opacity: 0, child: _item(tmpl, c, pal, unit))),
             value ?? _item('–', pal.muted, pal),
           ]);
       final slots = <Widget>[
@@ -2299,7 +2307,7 @@ class _Readout extends StatelessWidget {
     }();
     String digits(double v) => '0' * math.max(1, v.round().toString().length);
     Widget slot(String tmpl, Color c, String? unit, Widget? value) => Stack(children: [
-          Opacity(opacity: 0, child: _item(tmpl, c, pal, unit)),
+          Still((tmpl, c, unit, pal), () => Opacity(opacity: 0, child: _item(tmpl, c, pal, unit))),
           if (value != null) value,
         ]);
     Widget column(Widget up, Widget down) => Column(
@@ -2806,18 +2814,15 @@ class _Controls extends StatelessWidget {
                 ),
             ];
             final right = <Widget>[
-            ValueListenableBuilder<ViewRange>(
-                  valueListenable: viewport,
-                  builder: (_, vr, __) {
-                    final total = series.dMax - series.dMin;
-                    final all = vr.d0 != null && vr.d1 != null
-                        ? vr.d1! - vr.d0! >= total * 0.98
-                        : vr.t0 <= series.tMin + 1 && vr.t1 >= series.tMax - 1;
-                    return b(all ? Icons.zoom_in_map : Icons.zoom_out_map,
-                        all ? tr('Обычный масштаб', 'Normal scale') : tr('Вся тренировка', 'Whole workout'),
-                        all ? onReset : onFitAll,
-                        _Ic.teal);
-                  },
+            // made anew only when the whole workout comes into view or leaves it, not at every move
+            _WhenWhole(
+                  viewport: viewport,
+                  series: series,
+                  builder: (all) => b(
+                      all ? Icons.zoom_in_map : Icons.zoom_out_map,
+                      all ? tr('Обычный масштаб', 'Normal scale') : tr('Вся тренировка', 'Whole workout'),
+                      all ? onReset : onFitAll,
+                      _Ic.teal),
                 ),
               if (onFull != null)
                 b(Icons.fullscreen, tr('График на весь экран', 'Chart full screen'), onFull, _Ic.indigo),
@@ -2835,6 +2840,57 @@ class _Controls extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Tells whether the whole workout is in view.
+class _WhenWhole extends StatefulWidget {
+  final ValueNotifier<ViewRange> viewport;
+  final ProcessedSeries series;
+  final Widget Function(bool all) builder;
+  const _WhenWhole({required this.viewport, required this.series, required this.builder});
+  @override
+  State<_WhenWhole> createState() => _WhenWholeState();
+}
+
+class _WhenWholeState extends State<_WhenWhole> {
+  late bool _all = _now();
+
+  bool _now() {
+    final s = widget.series, vr = widget.viewport.value;
+    return vr.d0 != null && vr.d1 != null
+        ? vr.d1! - vr.d0! >= (s.dMax - s.dMin) * 0.98
+        : vr.t0 <= s.tMin + 1 && vr.t1 >= s.tMax - 1;
+  }
+
+  void _look() {
+    final v = _now();
+    if (v != _all) setState(() => _all = v);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.viewport.addListener(_look);
+  }
+
+  @override
+  void didUpdateWidget(_WhenWhole old) {
+    super.didUpdateWidget(old);
+    if (old.viewport != widget.viewport) {
+      old.viewport.removeListener(_look);
+      widget.viewport.addListener(_look);
+    }
+    _all = _now();
+  }
+
+  @override
+  void dispose() {
+    widget.viewport.removeListener(_look);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_all);
 }
 
 class _RecentList extends StatelessWidget {

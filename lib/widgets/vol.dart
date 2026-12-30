@@ -115,6 +115,37 @@ class VolDeco extends Decoration {
   int get hashCode => Object.hash(radius, rimWidth, alpha, shadow, mid, shade, hollow, Object.hashAll(fill), Object.hashAll(rim));
 }
 
+/// What [draw] paints round [r] (its corner at zero), painted once and kept as a picture under
+/// [key]; [pad]: room for what sticks out. The picture is made for its very place between the
+/// pixels, so that it is as sharp as the drawing itself.
+void ready(Canvas canvas, Rect r, Object key, void Function(Canvas) draw, {double pad = 6}) {
+  final dpr = WidgetsBinding.instance.platformDispatcher.implicitView?.devicePixelRatio ?? 1.0;
+  final edge = (pad * dpr).ceilToDouble(); // whole pixels: figures are cut when they fall in between
+  final x = r.left * dpr - edge, y = r.top * dpr - edge;
+  final px = x.floorToDouble(), py = y.floorToDouble();
+  final fx = ((x - px) * 16).round() / 16, fy = ((y - py) * 16).round() / 16;
+  final w = (r.width * dpr + 2 * edge + 1).ceil(), h = (r.height * dpr + 2 * edge + 1).ceil();
+  if (w * h > 2400 * 2400) {
+    canvas.save();
+    canvas.translate(r.left, r.top);
+    draw(canvas);
+    canvas.restore();
+    return;
+  }
+  final img = _Plates.of((key, r.size, dpr, fx, fy), w, h, (c) {
+    c.translate(fx + edge, fy + edge);
+    c.scale(dpr);
+    draw(c);
+  });
+  // on the screen the place may still fall right between two pixels (what is around starts at half
+  // a pixel): a hair to one side, or some rows go up and some down and one of them is lost
+  const hair = 1 / 32;
+  canvas.drawImageRect(img, Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+      Rect.fromLTWH((px + hair) / dpr, (py + hair) / dpr, w / dpr, h / dpr), _plainPaint);
+}
+
+final _plainPaint = Paint()..filterQuality = FilterQuality.none;
+
 /// Plates that are ready: a gradient costs the phone more than anything else on the screen when it
 /// is worked out anew in every frame, a ready picture next to nothing.
 class _Plates {
@@ -144,9 +175,6 @@ class _Plates {
 class _VolPainter extends BoxPainter {
   final VolDeco d;
   _VolPainter(this.d);
-
-  static const _pad = 6.0; // room for the shadow
-  static final _plain = Paint()..filterQuality = FilterQuality.none;
 
   late final Paint _shadow = Paint()
     ..color = d.shade
@@ -178,27 +206,14 @@ class _VolPainter extends BoxPainter {
   void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
     final s = configuration.size!;
     if (s.isEmpty) return;
-    final r = ui.PlatformDispatcher.instance.implicitView?.devicePixelRatio ?? 1.0;
-    // the picture is made for its very place between the pixels, so that it is as sharp as the plate
-    final x = (offset.dx - _pad) * r, y = (offset.dy - _pad) * r;
-    final px = x.floorToDouble(), py = y.floorToDouble();
-    final fx = ((x - px) * 16).round() / 16, fy = ((y - py) * 16).round() / 16;
-    final w = ((s.width + 2 * _pad) * r + 1).ceil(), h = ((s.height + 2 * _pad) * r + 1).ceil();
-    if (w * h > 2400 * 2400 || s.width * s.height < 400) {
+    if (s.width * s.height < 400) {
       canvas.save();
       canvas.translate(offset.dx, offset.dy);
       _draw(canvas, s);
       canvas.restore();
       return;
     }
-    final img = _Plates.of((d, s, r, fx, fy), w, h, (c) {
-      c.translate(fx, fy);
-      c.scale(r);
-      c.translate(_pad, _pad);
-      _draw(c, s);
-    });
-    canvas.drawImageRect(img, Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
-        Rect.fromLTWH(px / r, py / r, w / r, h / r), _plain);
+    ready(canvas, offset & s, d, (c) => _draw(c, s));
   }
 }
 
