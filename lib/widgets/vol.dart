@@ -55,36 +55,36 @@ class VolDeco extends Decoration {
           [Color(0xFFFFFFFF), Color(0xFFC9CED5), Color(0xFFA4ABB4)],
           shadow: 1.5, shade: Color(0x4D000000));
 
-  /// A key that is on: a soft fill and a rim in the colour of the theme (blue in the classic and
-  /// the graphite one, whose own colours cannot be told from a key that is off). What stands on
-  /// it takes [onInk].
+  /// The classic theme and the graphite one: their own colours cannot be told from a key that is
+  /// off, so what is on is blue there.
+  static bool get _blue {
+    final st = Palette.styles[Palette.style.clamp(0, Palette.styles.length - 1)];
+    return st.day == null || st.id == 'graphite';
+  }
+
+  /// A key that is on. At night solid, in the colour of the theme; by day a soft fill and a rim of
+  /// that colour. What stands on it takes [onInk].
   static VolDeco keyOn(bool dark) {
-    final t = _tint(dark);
-    if (t == null || Palette.styles[Palette.style].id == 'graphite') {
-      return dark
-          ? const VolDeco([Color(0xFF1B2F47), Color(0xFF223B58), Color(0xFF2A486B)],
-              [Color(0xFF64B5F6), Color(0xFF4A9BE0), Color(0xFF3B86C8)],
-              rimWidth: 1.4)
-          : const VolDeco([Color(0xFFC4DCF5), Color(0xFFD8E8FA), Color(0xFFE8F2FD)],
-              [Color(0xFF3F8AD6), Color(0xFF5B9FE3), Color(0xFF7DB5EC)],
-              rimWidth: 1.4);
-    }
     if (dark) {
-      final l = Palette.styles[Palette.style].light!;
-      const g = Color(0xFF191B1E);
-      return VolDeco([Color.lerp(g, l, .13)!, Color.lerp(g, l, .19)!, Color.lerp(g, l, .26)!],
-          [l, _dn(l, .16), _dn(l, .3)],
+      if (!_blue) return main(true);
+      const c = Color(0xFF2F6DB5);
+      return VolDeco([_up(c, .26), c, _dn(c, .22)], [_up(c, .55), _up(c, .16), _dn(c, .32)], shadow: 1.5);
+    }
+    if (_blue) {
+      return const VolDeco([Color(0xFFC4DCF5), Color(0xFFD8E8FA), Color(0xFFE8F2FD)],
+          [Color(0xFF3F8AD6), Color(0xFF5B9FE3), Color(0xFF7DB5EC)],
           rimWidth: 1.4);
     }
+    final t = _tint(false)!;
     return VolDeco([_up(t, .74), _up(t, .83), _up(t, .9)], [_up(t, .1), _up(t, .28), _up(t, .42)], rimWidth: 1.4);
   }
 
   /// Words and pictures on [keyOn].
-  static Color onInk(bool dark) {
-    final st = Palette.styles[Palette.style.clamp(0, Palette.styles.length - 1)];
-    if (st.day == null || st.id == 'graphite') return dark ? const Color(0xFF90CAF9) : const Color(0xFF1565C0);
-    return dark ? st.light! : st.day!;
-  }
+  static Color onInk(bool dark) => dark
+      ? Colors.white
+      : _blue
+          ? const Color(0xFF1565C0)
+          : _tint(false)!;
 
   /// The main button of a window: solid, in the colour of the theme, white words.
   static VolDeco main(bool dark) {

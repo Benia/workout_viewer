@@ -1823,26 +1823,44 @@ class _ViewerScreenState extends State<ViewerScreen>
 
         final c = _cutout(ctx);
         final room = c == null ? bc.maxWidth : math.min(bc.maxWidth, c.left);
-        const icon = 30.0;
-        final roomy = 7.5 + icon + 7 + w <= room;
-        return Transform.translate(
-          offset: const Offset(0, -1),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => _showInfo(),
-            child: SizedBox(
-              height: 46,
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                SizedBox(width: roomy ? 7.5 : 4),
-                Image.asset(isLab ? 'assets/icon_lab.png' : 'assets/icon_play.png',
-                    width: icon, height: icon, filterQuality: FilterQuality.medium, excludeFromSemantics: true),
-                SizedBox(width: roomy ? 7 : 3),
-                SizedBox(width: w, child: Text(date, maxLines: 1, softWrap: false, style: style)),
-              ]),
+        // the icon is as high as the buttons on the right, whose row is shrunk beside the camera
+        final icon = 33.4 * _barScale(ctx);
+        const left = 9.5;
+        // in the middle between the icon and the camera; a long date takes that room
+        final gap = c == null ? 10.0 : ((room - left - icon - w) / 2).clamp(3.0, 20.0).toDouble();
+        final tight = left + icon + 3 + w > room;
+        return SizedBox(
+          height: 46,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            SizedBox(width: tight ? 4 : left),
+            // the icon is only a sign; the date opens the window of the workout
+            Transform.translate(
+              offset: const Offset(0, -.4),
+              child: Image.asset(isLab ? 'assets/icon_lab.png' : 'assets/icon_play.png',
+                  width: icon, height: icon, filterQuality: FilterQuality.medium, excludeFromSemantics: true),
             ),
-          ),
+            SizedBox(width: gap),
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: _showInfo,
+              child: SizedBox(
+                  width: w,
+                  height: 46,
+                  child: Center(child: Text(date, maxLines: 1, softWrap: false, style: style))),
+            ),
+          ]),
         );
       });
+
+  /// How much the row of buttons is shrunk to stand right of the camera, see [_avoidCutout].
+  double _barScale(BuildContext context) {
+    final c = _cutout(context);
+    if (c == null) return 1;
+    final w = math.max(80.0, MediaQuery.of(context).size.width - c.right - 6);
+    return math.min(1, w / _barWidth);
+  }
+
+  static const _barWidth = 208.0; // of the five buttons at full size
 
   /// The top-bar buttons stay right of the camera (shrunk a little if they do not fit).
   List<Widget> _avoidCutout(BuildContext context, List<Widget> actions) {
@@ -1865,6 +1883,7 @@ class _ViewerScreenState extends State<ViewerScreen>
   Widget build(BuildContext context) {
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncShake());
     final s = _series;
+    if (isLab) _MeterTabs.look(map: _mapOpen, loops: _loopsOn);
     final pal = _pal;
     final dark = pal.dark;
     final landscape = MediaQuery.of(context).orientation == Orientation.landscape;
@@ -2434,7 +2453,15 @@ Widget _itemNew(String v, Color c, Palette pal, String? unit, String? sample, bo
 
 /// Lab: tells the frame meter which tab is open.
 class _MeterTabs extends StatefulWidget {
-  static String get chart => tr('График', 'Chart');
+  /// The main screen counts apart with the map, without it and with the loops.
+  static String _chart = '';
+  static String get chart => _chart.isEmpty ? tr('График', 'Chart') : _chart;
+  static void look({required bool map, required bool loops}) {
+    final was = chart;
+    _chart = [loops ? tr('Круги на графике', 'Loops') : tr('График', 'Chart'), if (map) tr('карта', 'map')].join(' + ');
+    if (FrameMeter.place == was) FrameMeter.place = _chart;
+  }
+
   const _MeterTabs();
   @override
   State<_MeterTabs> createState() => _MeterTabsState();

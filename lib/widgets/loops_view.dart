@@ -11,21 +11,13 @@ import 'still.dart';
 import 'vol.dart';
 import 'workout_chart.dart' show chartBottomBand, fmtHms, fmtPace, speedMode;
 
-const _night = [
-  Color(0xFF4FC3F7), Color(0xFF4DB6AC), Color(0xFF81C784), Color(0xFFDCE775), //
-  Color(0xFFFFB74D), Color(0xFFFF8A65), Color(0xFFFF5252),
-];
-const _day = [
-  Color(0xFF0277BD), Color(0xFF00897B), Color(0xFF43A047), Color(0xFFAFB42B), //
-  Color(0xFFFB8C00), Color(0xFFF4511E), Color(0xFFC62828),
-];
-
-/// Colour of the loop [k] of [n]: from cold to warm in the order they were run.
-Color loopColor(bool dark, int k, int n) {
-  final c = dark ? _night : _day;
-  final u = n <= 1 ? 0.0 : k * (c.length - 1) / (n - 1);
-  final i = math.min(u.floor(), c.length - 2);
-  return Color.lerp(c[i], c[i + 1], u - i)!;
+/// Colour of the loop [k] of [n]: heart rate in reds, pace in blues, as everywhere in the app; the
+/// later the loop, the fuller the colour (the darker by day).
+Color loopColor(bool dark, int k, int n, {required bool hr}) {
+  final (a, b) = hr
+      ? (dark ? (const Color(0xFFFFD9D6), const Color(0xFFFF1F1F)) : (const Color(0xFFF29A94), const Color(0xFF9E0000)))
+      : (dark ? (const Color(0xFFD6ECFF), const Color(0xFF1E88FF)) : (const Color(0xFF8CC0EE), const Color(0xFF0A3F8F)));
+  return Color.lerp(a, b, n <= 1 ? 1 : k / (n - 1))!;
 }
 
 /// Stands in place of the data row: number and time of every loop; of one left early or joined on
@@ -54,7 +46,12 @@ class LoopsBar extends StatelessWidget {
           width: 26,
           height: 16,
           alignment: Alignment.center,
-          decoration: BoxDecoration(color: loopColor(pal.dark, k, n), borderRadius: BorderRadius.circular(4)),
+          // half in the colour of its heart rate, half in that of its pace
+          decoration: BoxDecoration(
+              gradient: LinearGradient(colors: [
+                for (final hr in [true, true, false, false]) loopColor(pal.dark, k, n, hr: hr)
+              ], stops: const [0, .5, .5, 1]),
+              borderRadius: BorderRadius.circular(4)),
           child: Text('${k + 1}',
               textScaler: TextScaler.noScaling,
               style: TextStyle(
@@ -205,8 +202,13 @@ class _LoopsPainter extends CustomPainter {
   late final String _bands = [for (final z in zones.bands) '${z.low}-${z.high}'].join(',');
   _LoopsPainter(this.s, this.zones, this.pal, this.hot, this.speed, this.lang);
 
+  // painted once, then the ready picture lies under the cursor
   @override
-  void paint(Canvas c, Size size) {
+  void paint(Canvas c, Size size) => ready(c, Offset.zero & size, ('loops', s, _bands, pal, hot, speed, lang),
+      (c) => _draw(c, size),
+      pad: 0);
+
+  void _draw(Canvas c, Size size) {
     const l = LoopsChart.left, r = LoopsChart.right, band = chartBottomBand;
     final loops = s.loops.all, len = s.loops.length;
     c.drawRect(Offset.zero & size, Paint()..color = pal.gap);
@@ -277,7 +279,7 @@ class _LoopsPainter extends CustomPainter {
       _ => (2000.0, 500.0),
     };
 
-    void lines(Rect box, Map<int, double> v, double Function(double) y) {
+    void lines(Rect box, Map<int, double> v, double Function(double) y, {required bool hr}) {
       for (var k = 0; k * thin <= len; k++) {
         final m = k * thin;
         c.drawLine(
@@ -308,7 +310,7 @@ class _LoopsPainter extends CustomPainter {
         c.drawPath(
             p,
             Paint()
-              ..color = loopColor(pal.dark, k, loops.length).withOpacity(hot == null || hot == k ? 1 : .28)
+              ..color = loopColor(pal.dark, k, loops.length, hr: hr).withOpacity(hot == null || hot == k ? 1 : .28)
               ..style = PaintingStyle.stroke
               ..strokeWidth = 2
               ..strokeJoin = StrokeJoin.round);
@@ -331,7 +333,7 @@ class _LoopsPainter extends CustomPainter {
             Paint()..color = zoneColorOf(pal.zones, k, zones.bands.length));
       }
       c.restore();
-      lines(hrBox, hr, y);
+      lines(hrBox, hr, y, hr: true);
       final step = hrBox.height / (hi - lo) * 10 < 13 ? 20.0 : 10.0;
       for (var v = (lo / step).ceil() * step; v < hi; v += step) {
         if (y(v) > hrBox.top + 5 && y(v) < hrBox.bottom - 5) {
@@ -347,7 +349,7 @@ class _LoopsPainter extends CustomPainter {
         return speed ? paceBox.bottom - u * paceBox.height : paceBox.top + u * paceBox.height;
       }
 
-      lines(paceBox, pace, y);
+      lines(paceBox, pace, y, hr: false);
       var step = speed ? 1.0 : .5;
       for (final k in speed ? const [2.0, 5.0, 10.0, 20.0] : const [1.0, 2.0, 5.0]) {
         if (paceBox.height / (hi - lo) * step < 13) step = k;

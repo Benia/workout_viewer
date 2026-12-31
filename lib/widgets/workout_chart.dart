@@ -935,6 +935,18 @@ class _OverviewPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // the plate, the switch, the laps and the line of the whole workout stand still: painted once
+    ready(canvas, Offset.zero & size, ('strip', s, pal, left, right, pace, laps, pad, speedMode),
+        (c) => _still(c, size),
+        pad: 0);
+    _frame(canvas, _place(size));
+  }
+
+  /// Inside the edge of the plate.
+  Rect _place(Size size) =>
+      Rect.fromLTRB(left + _Overview.switchW, pad + 1, size.width - right - 1, size.height - 1);
+
+  void _still(Canvas canvas, Size size) {
     // a raised plate (the gap above it is left to the page's gap colour)
     paintVol(canvas, Rect.fromLTRB(0, pad, size.width, size.height), VolDeco.panel(pal.dark));
     // ♥ / ⏱ switch
@@ -948,8 +960,7 @@ class _OverviewPainter extends CustomPainter {
     )..layout();
     tp.paint(canvas, sw.center - Offset(tp.width / 2, tp.height / 2));
 
-    // inside the edge of the plate
-    final r = Rect.fromLTRB(left + _Overview.switchW, pad + 1, size.width - right - 1, size.height - 1);
+    final r = _place(size);
     final span = math.max(1.0, s.tMax - s.tMin);
     double x(double t) => r.left + (t - s.tMin) / span * r.width;
 
@@ -992,12 +1003,39 @@ class _OverviewPainter extends CustomPainter {
           ..color = pace ? pal.pace : pal.hr
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1);
+  }
 
+  static double _lastWidth = 0;
+
+  void _frame(Canvas canvas, Rect r) {
+    final span = math.max(1.0, s.tMax - s.tMin);
+    double x(double t) => r.left + (t - s.tMin) / span * r.width;
     final win = Rect.fromLTRB(
         x(t0).clamp(r.left, r.right).toDouble(), r.top, x(t1).clamp(r.left, r.right).toDouble(), r.bottom);
     final winColor = pace ? pal.hr : pal.pace; // stands out against the line drawn
     // a raised frame, never thinner than 5 px; the line shows through it as it is
     final slider = win.width < 5 ? Rect.fromCenter(center: win.center, width: 5, height: win.height) : win;
+    // while the chart is scrolled the frame keeps its size: a ready picture goes along
+    final keeps = (slider.width - _lastWidth).abs() < .05;
+    _lastWidth = slider.width;
+    if (keeps) {
+      final w = (slider.width * 10).round() / 10;
+      ready(canvas, Rect.fromLTWH(slider.left, slider.top, w, slider.height), ('frame', winColor),
+          (c) => _slider(c, Rect.fromLTWH(0, 0, w, slider.height), winColor));
+    } else {
+      _slider(canvas, slider, winColor);
+    }
+    if (cursorT != null) {
+      final cx = x(cursorT!);
+      canvas.drawLine(Offset(cx, r.top), Offset(cx, r.bottom),
+          // thinner and paler than the cursor of the chart
+          Paint()
+            ..color = pal.cursor.withOpacity(.55)
+            ..strokeWidth = 1);
+    }
+  }
+
+  static void _slider(Canvas canvas, Rect slider, Color winColor) {
     final rr = RRect.fromRectAndRadius(slider.deflate(0.75), const Radius.circular(3));
     // the shadow lies only outside
     canvas.save();
@@ -1020,14 +1058,6 @@ class _OverviewPainter extends CustomPainter {
             Color.lerp(winColor, Colors.white, .35)!,
             Color.lerp(winColor, Colors.black, .2)!,
           ]).createShader(slider));
-    if (cursorT != null) {
-      final cx = x(cursorT!);
-      canvas.drawLine(Offset(cx, r.top), Offset(cx, r.bottom),
-          // thinner and paler than the cursor of the chart
-          Paint()
-            ..color = pal.cursor.withOpacity(.55)
-            ..strokeWidth = 1);
-    }
   }
 
   @override
@@ -1191,18 +1221,31 @@ class _ChartPainter extends CustomPainter {
     final fill = Paint()..color = pal.dark ? const Color(0xFF2A2A2A) : const Color(0xFFD9D7D3);
     final hatch = Paint()
       ..color = pal.muted.withOpacity(0.35)
+      ..style = PaintingStyle.stroke
       ..strokeWidth = 1;
+    void band(Canvas c, Rect r) {
+      c.drawRect(r, fill);
+      c.save();
+      c.clipRect(r);
+      final lines = Path();
+      for (var x = r.left - r.height; x < r.right; x += 8) {
+        lines
+          ..moveTo(x, r.bottom)
+          ..lineTo(x + r.height, r.top);
+      }
+      c.drawPath(lines, hatch);
+      c.restore();
+    }
+
+    final still = _samePps(pps, _lastPps);
     for (final p in series.pauses) {
       if (p.end < t0 || p.start > t1) continue;
       final r = Rect.fromLTRB(xT(p.start), plot.top, xT(p.end), plot.bottom);
       if (r.width < 3) continue; // distance axis: a pause takes no room
-      c.drawRect(r, fill);
-      c.save();
-      c.clipRect(r);
-      for (var x = r.left - r.height; x < r.right; x += 8) {
-        c.drawLine(Offset(x, r.bottom), Offset(x + r.height, r.top), hatch);
-      }
-      c.restore();
+      // the hatching is some fifty lines: while the zoom stays, a ready picture goes along
+      still
+          ? ready(c, r, ('pause', pal.dark, pal.muted), (c) => band(c, Offset.zero & r.size), pad: 0)
+          : band(c, r);
       final cx = r.center.dx;
       final lbl = _pauseText(p);
       final box = _pauseBox(cx, lbl);
@@ -1529,7 +1572,7 @@ class _ChartPainter extends CustomPainter {
     }
     c.save();
     c.translate(plot.left + e.from - x0, 0);
-    e.draw(c);
+    e.draw(c, x0 - e.from, w);
     c.restore();
   }
 
@@ -1545,7 +1588,7 @@ class _ChartPainter extends CustomPainter {
       if (l.startSec < t0 - 1 || l.startSec > t1 + 1) continue;
       final x = xT(l.startSec);
       if (l.index > 1) {
-        _dashInto(dashes, [Offset(x, plot.top), Offset(x, plot.bottom)], 7, 4);
+        _dashInto((_) => dashes, [Offset(x, plot.top), Offset(x, plot.bottom)], 7, 4);
       }
     }
     c.drawPath(dashes, p);
@@ -1590,8 +1633,10 @@ class _ChartPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = w
       ..strokeJoin = StrokeJoin.round
+      // the pieces meet as the parts of one line do; dashes are never cut
+      ..strokeCap = dashedAll ? StrokeCap.butt : StrokeCap.round
       ..isAntiAlias = true;
-    c.drawPath(l.solid, sp);
+    l.solid.draw(c, sp, x0 - l.from, x0 - l.from + plot.width);
     final g = l.gaps;
     if (g != null) {
       c.drawPath(
@@ -1607,7 +1652,7 @@ class _ChartPainter extends CustomPainter {
 
   /// The line itself and the dashes over its holes, for [from]..[to] px of the strip, in px from
   /// [from].
-  (Path, Path?) _lineShape(List<double> v, double Function(double) y, double from, double to,
+  (_Pieces, Path?) _lineShape(List<double> v, double Function(double) y, double from, double to,
       {required bool dashedAll, Set<int>? keep}) {
     final a = math.max(0, series.lowerBound(series.fromD(from / pps)) - 1);
     final b = math.min(series.length - 1, series.lowerBound(series.fromD(to / pps)) + 1);
@@ -1666,27 +1711,51 @@ class _ChartPainter extends CustomPainter {
       runIdx.add(idx);
     }
 
-    final solid = Path();
+    final solid = _Pieces();
     for (var k = 0; k < runs.length; k++) {
       final r = runs[k];
       if (dashedAll) {
-        _dashInto(solid, r, 6, 4);
+        _dashInto(solid.at, r, 6, 4);
       } else if (curve <= 0 || r.length < 3) {
-        solid.addPolygon(r, false);
+        solid.addLine(dense(r));
       } else {
-        _curveInto(solid, _thin(r, runIdx[k], keep ?? const {}, step));
+        _curveInto(solid, dense(_thin(r, runIdx[k], keep ?? const {}, step)));
       }
     }
     if (gaps.isEmpty) return (solid, null);
     final gpath = Path();
     for (final g in gaps) {
-      _dashInto(gpath, g, 5, 4);
+      _dashInto((_) => gpath, g, 5, 4);
     }
     return (solid, gpath);
   }
 
   /// Minimum spacing (px) of points kept for the curve per smoothness level.
   static const _thinPx = [0.0, 3.0, 6.0, 10.0, 16.0];
+
+  /// Of the points that fall into the same half a pixel across, the first, the highest, the lowest
+  /// and the last: on a wide stretch there are more points than pixels.
+  static List<Offset> dense(List<Offset> p) {
+    if (p.length < 8 || (p.last.dx - p.first.dx) * 2 > p.length) return p;
+    final out = <Offset>[];
+    var a = 0;
+    while (a < p.length) {
+      final cell = (p[a].dx * 2).floor();
+      var b = a, lo = a, hi = a;
+      while (b + 1 < p.length && (p[b + 1].dx * 2).floor() == cell) {
+        b++;
+        if (p[b].dy < p[lo].dy) lo = b;
+        if (p[b].dy > p[hi].dy) hi = b;
+      }
+      final (m, n) = lo < hi ? (lo, hi) : (hi, lo);
+      out.add(p[a]);
+      if (m > a) out.add(p[m]);
+      if (n > m) out.add(p[n]);
+      if (b > n) out.add(p[b]);
+      a = b + 1;
+    }
+    return out;
+  }
 
   /// Keeps every [step]-th sample (absolute index), and always keeps the ends and the
   /// peaks / troughs in [keep], so a smoother line never cuts a real peak.
@@ -1703,15 +1772,19 @@ class _ChartPainter extends CustomPainter {
   /// Smooth curve through every point (Catmull-Rom as cubic Béziers). Control
   /// points stay within each segment, so the curve never overshoots a point:
   /// peaks keep their true height.
-  static void _curveInto(Path path, List<Offset> p) {
-    path.moveTo(p.first.dx, p.first.dy);
+  static void _curveInto(_Pieces to, List<Offset> p) {
     if (p.length < 3) {
-      for (final q in p.skip(1)) {
-        path.lineTo(q.dx, q.dy);
-      }
+      to.addLine(p);
       return;
     }
+    Path? now;
     for (var i = 0; i < p.length - 1; i++) {
+      final path = to.at(p[i].dx);
+      if (!identical(path, now)) {
+        now = path;
+        path.moveTo(p[i].dx, p[i].dy);
+      }
+      to.reach(p[i].dx, p[i + 1].dx);
       final p0 = p[math.max(0, i - 1)], p1 = p[i], p2 = p[i + 1];
       final p3 = p[math.min(p.length - 1, i + 2)];
       var c1 = p1 + (p2 - p0) / 6;
@@ -1746,7 +1819,8 @@ class _ChartPainter extends CustomPainter {
   }
 
   /// Appends a dashed version of polyline [pts] to [out] (cheap: no PathMetrics).
-  static void _dashInto(Path out, List<Offset> pts, double on, double off) {
+  static void _dashInto(Path Function(double x) to, List<Offset> pts, double on, double off) {
+    var out = to(pts.first.dx);
     var drawing = true;
     var left = on; // length left in the current dash/gap
     for (var k = 1; k < pts.length; k++) {
@@ -1766,7 +1840,10 @@ class _ChartPainter extends CustomPainter {
         if (left <= 0) {
           drawing = !drawing;
           left = drawing ? on : off;
-          if (drawing) out.moveTo(a.dx, a.dy);
+          if (drawing) {
+            out = to(a.dx); // a dash is whole in one piece
+            out.moveTo(a.dx, a.dy);
+          }
         }
       }
     }
@@ -1980,6 +2057,7 @@ class _ChartPainter extends CustomPainter {
           ..strokeWidth = 1;
         final cy = plot.bottom + timeRowY + digitH / 2;
         var lastX = -1e9;
+        final ticks = <Offset>[];
         for (var t = (t0 / tk).ceil() * tk; t <= t1; t += tk) {
           if (series.pauseAt(t) != null) continue;
           final x = xT(t);
@@ -1987,8 +2065,11 @@ class _ChartPainter extends CustomPainter {
           if (x - lastX < 3) continue; // stops on the distance axis squeeze them together
           if (tLabels.any((r) => x >= r[0] - 3 && x <= r[1] + 3)) continue;
           lastX = x;
-          c.drawLine(Offset(x, cy - 2), Offset(x, cy + 2), paint);
+          ticks
+            ..add(Offset(x, cy - 2))
+            ..add(Offset(x, cy + 2));
         }
+        c.drawPoints(ui.PointMode.lines, ticks, paint);
       }
     }
 
@@ -2052,6 +2133,7 @@ class _ChartPainter extends CustomPainter {
         final cy = plot.bottom + distRowY + digitH / 2;
         final m0 = series.distAt(t0), m1 = series.distAt(t1);
         var lastX = -1e9;
+        final ticks = <Offset>[];
         for (var m = (m0 / mk).ceil() * mk; m <= m1; m += mk) {
           final tt = series.timeAtDist(m);
           if (tt == null || tt < t0 || tt > t1) continue;
@@ -2060,8 +2142,11 @@ class _ChartPainter extends CustomPainter {
           if (x - lastX < 3) continue;
           if (dLabels.any((r) => x >= r[0] - 3 && x <= r[1] + 3)) continue;
           lastX = x;
-          c.drawLine(Offset(x, cy - 2), Offset(x, cy + 2), paint);
+          ticks
+            ..add(Offset(x, cy - 2))
+            ..add(Offset(x, cy + 2));
         }
+        c.drawPoints(ui.PointMode.lines, ticks, paint);
       }
     }
   }
@@ -2131,10 +2216,51 @@ class _ChartPainter extends CustomPainter {
 
 /// A line of the chart for a stretch of the workout, in px from [from] on the strip of the whole
 /// workout at one zoom.
+/// A long line cut into pieces about a quarter of the screen wide: only those that are seen are
+/// drawn, the rest costs nothing.
+class _Pieces {
+  static const width = 96.0;
+  final _all = <int, (Path, List<double>)>{}; // the path and how far it reaches
+
+  Path at(double x) {
+    final (path, ends) = _all[(x / width).floor()] ??= (Path(), [x, x]);
+    if (x < ends[0]) ends[0] = x;
+    if (x > ends[1]) ends[1] = x;
+    return path;
+  }
+
+  /// The piece with [x] goes on to [end].
+  void reach(double x, double end) {
+    final ends = _all[(x / width).floor()]!.$2;
+    if (end < ends[0]) ends[0] = end;
+    if (end > ends[1]) ends[1] = end;
+  }
+
+  void addLine(List<Offset> p) {
+    Path? now;
+    for (var i = 0; i < p.length - 1; i++) {
+      final path = at(p[i].dx);
+      if (!identical(path, now)) {
+        now = path;
+        path.moveTo(p[i].dx, p[i].dy);
+      }
+      path.lineTo(p[i + 1].dx, p[i + 1].dy);
+      reach(p[i].dx, p[i + 1].dx);
+    }
+  }
+
+  void draw(Canvas c, Paint paint, double from, double to) {
+    for (final (path, ends) in _all.values) {
+      // a dash that began in one piece may end 12 px into the next
+      if (ends[1] >= from - 14 && ends[0] <= to + 14) c.drawPath(path, paint);
+    }
+  }
+}
+
 class _LineShape {
   final List<Object> key;
   final double pps, from, to;
-  final Path solid;
+  final _Pieces solid;
   final Path? gaps;
   const _LineShape(this.key, this.pps, this.from, this.to, this.solid, this.gaps);
 
@@ -2155,7 +2281,7 @@ class _EleShape {
   final ProcessedSeries series;
   final bool byDistance;
   final Palette pal;
-  final Path _edge = Path();
+  final _edge = _Pieces();
   ui.Vertices? _band;
 
   final GrainFade? _grain = GrainFade.now;
@@ -2173,10 +2299,7 @@ class _EleShape {
     if (b <= a || s.ele[a].isNaN) return;
     double x(int i) => s.toD(s.t[i]) * pps - from;
     final xa = x(a), xb = x(b);
-    for (var i = a; i <= b; i++) {
-      final px = x(i), y = p._eleY(s.ele[i]);
-      i == a ? _edge.moveTo(px, y) : _edge.lineTo(px, y);
-    }
+    _edge.addLine(_ChartPainter.dense([for (var i = a; i <= b; i++) Offset(x(i), p._eleY(s.ele[i]))]));
 
     // Under the line: red uphill, green downhill, the steeper the stronger (the same in every
     // workout, see [slopeShare]), dense at the line and gone below, see [GrainFade]. A column about
@@ -2225,7 +2348,8 @@ class _EleShape {
       a >= from - 1 &&
       b <= to + 1;
 
-  void draw(Canvas c) {
+  /// [seen]..[seen] + [width]: what is on the screen, px from [from].
+  void draw(Canvas c, double seen, double width) {
     final v = _band;
     final gr = _grain;
     if (v != null) {
@@ -2233,12 +2357,15 @@ class _EleShape {
           ? c.drawVertices(v, BlendMode.dst, Paint())
           : c.drawVertices(v, BlendMode.modulate, Paint()..shader = gr.shader);
     }
-    c.drawPath(
-        _edge,
+    _edge.draw(
+        c,
         Paint()
           ..color = pal.ele
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5);
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = 1.5,
+        seen,
+        seen + width);
   }
 
   void dispose() {

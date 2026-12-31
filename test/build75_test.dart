@@ -97,12 +97,17 @@ void main() {
     expect(LoopsChart.loopAt(s.loops, null), -1);
   });
 
-  test('colours: the first is cold, the last is warm, all different', () {
+  test('colours: heart rate red, pace blue, all different', () {
     for (final n in [2, 3, 7, 12]) {
-      final c = [for (var k = 0; k < n; k++) loopColor(true, k, n)];
-      expect(c.toSet().length, n);
-      expect(c.first, loopColor(true, 0, 5));
-      expect(c.last, loopColor(true, 4, 5));
+      for (final dark in [true, false]) {
+        final hr = [for (var k = 0; k < n; k++) loopColor(dark, k, n, hr: true)];
+        final pace = [for (var k = 0; k < n; k++) loopColor(dark, k, n, hr: false)];
+        expect({...hr, ...pace}.length, 2 * n);
+        for (var k = 0; k < n; k++) {
+          expect(hr[k].red, greaterThan(hr[k].blue));
+          expect(pace[k].blue, greaterThan(pace[k].red));
+        }
+      }
     }
   });
 
