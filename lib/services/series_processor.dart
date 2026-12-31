@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../models/workout_point.dart';
+import 'loops.dart';
 
 /// Per-lap figures computed from the records inside the lap.
 class LapStats {
@@ -144,6 +145,9 @@ class ProcessedSeries {
     this.eff = const [],
     this.recoveries = const [],
   });
+
+  /// Real loops, by the track (found in the background when a file is opened).
+  late final Loops loops = Loops.of(this);
 
   // ---- chart time ("display" time: pauses squeezed) ------------------------
 

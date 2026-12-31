@@ -1151,7 +1151,14 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
               TrackLayer(
                   shape: _redShape(),
                   // the whole track, thin
-                  thin: (sat ? Colors.white.withOpacity(0.7) : const Color(0x991565C0), 2.5),
+                  thin: (
+                    sat
+                        ? Colors.white.withOpacity(0.7)
+                        : dark
+                            ? const Color(0xFF4FD8FF)
+                            : const Color(0xFF00A3FF),
+                    2.5
+                  ),
                   stretches: _stretches(seg),
                   width: 5,
                   contour: 6.5,

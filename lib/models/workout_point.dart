@@ -76,6 +76,11 @@ class WorkoutData {
   final String? device; // the watch that wrote it, see FitParser.idOf; null = not known
   /// What the watch itself computed: te, anaerobicTe, load, vo2max, recoveryMin.
   final Map<String, double> garmin;
+
+  /// Totals of the workout as the watch wrote them: timer (s, without the pauses), avgHr, maxHr,
+  /// kcal, up (m), effect (what the workout trained: 1 recovery, 2 base, 3 tempo, 4 threshold,
+  /// 5 VO2max, 6 anaerobic, 7 sprint). Only those that are in the file.
+  final Map<String, double> totals;
   final List<WeatherObs> weatherObs;
 
   /// HR zones the watch wrote (Garmin time_in_zone): zone bounds, max, rest
@@ -94,6 +99,7 @@ class WorkoutData {
     this.name,
     this.device,
     this.garmin = const {},
+    this.totals = const {},
     this.weatherObs = const [],
     this.watchZones = const [],
     this.watchMax,
@@ -112,6 +118,7 @@ class WorkoutData {
         name: name ?? this.name,
         device: device,
         garmin: garmin,
+        totals: totals,
         weatherObs: weatherObs,
         watchZones: watchZones,
         watchMax: watchMax,

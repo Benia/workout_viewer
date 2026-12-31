@@ -95,6 +95,13 @@ class WorkoutChart extends StatefulWidget {
   /// can then reach the start and the finish).
   final bool overscroll;
   final bool bare; // for a picture: without the buttons
+
+  /// Another view in place of the chart; the strip above stays and marks [overRange] of the
+  /// workout, a finger on it goes to [onOverSeek].
+  final Widget? over;
+  final ViewRange? overRange;
+  final ValueChanged<double>? onOverSeek;
+  final bool showHr, showPace; // their lines, tags and scales
   final bool showEff; // efficiency line (metres per heartbeat)
   final bool showPower; // running power line (watts)
   final int curve; // line smoothness 0..4 (drawing only, data untouched)
@@ -131,6 +138,11 @@ class WorkoutChart extends StatefulWidget {
     this.onAutoScale,
     this.overscroll = false,
     this.bare = false,
+    this.over,
+    this.overRange,
+    this.onOverSeek,
+    this.showHr = true,
+    this.showPace = true,
     this.showEff = false,
     this.showPower = false,
     this.curve = 1,
@@ -210,6 +222,7 @@ class WorkoutChartState extends State<WorkoutChart>
   /// A long press fits a scale to the workout or makes it constant again; said also when the
   /// scale is folded, where it could not be seen otherwise.
   void _autoScale(bool left) {
+    if (!(left ? widget.showHr : widget.showPace)) return; // the scale is another line's now
     HapticFeedback.selectionClick();
     final auto = !(left ? widget.leftAuto : widget.rightAuto);
     widget.onAutoScale?.call(left);
@@ -623,10 +636,10 @@ class WorkoutChartState extends State<WorkoutChart>
           _Overview(
             land: land,
             series: s,
-            t0: s.fromD(_vl),
-            t1: s.fromD(_vl + _span),
-            cursorT: _cursor,
-            onSeek: centerOn,
+            t0: widget.over == null ? s.fromD(_vl) : widget.overRange!.t0,
+            t1: widget.over == null ? s.fromD(_vl + _span) : widget.overRange!.t1,
+            cursorT: widget.over == null ? _cursor : widget.cursorT,
+            onSeek: widget.over == null ? centerOn : widget.onOverSeek!,
             pal: widget.palette,
             left: _lw,
             right: _rw,
@@ -634,6 +647,10 @@ class WorkoutChartState extends State<WorkoutChart>
             onToggle: widget.onToggleOverview,
             laps: widget.lapFlags,
           ),
+          if (widget.over case final over?)
+            // the strip's lower gap is the chart's own margin
+            Expanded(child: Padding(padding: EdgeInsets.only(top: _Overview.padFor(land)), child: over))
+          else
           Expanded(
             child: Stack(children: [
               Positioned.fill(
@@ -684,6 +701,8 @@ class WorkoutChartState extends State<WorkoutChart>
                   left: _lw,
                   right: _rw,
                   lang: Lang.code.value,
+                  showHr: widget.showHr,
+                  showPace: widget.showPace,
                   showEff: widget.showEff,
                   showPower: widget.showPower,
                   curve: widget.curve,
@@ -1032,6 +1051,7 @@ class _ChartPainter extends CustomPainter {
   final bool slide;
   final double left, right;
   final String lang;
+  final bool showHr, showPace;
   final bool showEff;
   final bool showPower;
   final int curve;
@@ -1058,6 +1078,8 @@ class _ChartPainter extends CustomPainter {
     required this.left,
     required this.right,
     required this.lang,
+    this.showHr = true,
+    this.showPace = true,
     this.showEff = false,
     this.showPower = false,
     this.curve = 1,
@@ -1114,6 +1136,7 @@ class _ChartPainter extends CustomPainter {
         canvas,
         Offset.zero & size,
         ('chart', left, right, plotTop, hrLo, hrHi, speedTop, pace, pal, lang, speedMode,
+          (showHr, showPace, !showHr && showEff ? series.eff : null, !showPace && showPower ? series.pow : null),
           [for (final z in zones.bands) '${z.low}-${z.high}'].join(' ')),
         (c) => _ground(c, size),
         pad: 10);
@@ -1124,14 +1147,14 @@ class _ChartPainter extends CustomPainter {
     _elevation(canvas);
     _pauses(canvas);
     _laps(canvas);
-    _hrMaxLine(canvas);
+    if (showHr) _hrMaxLine(canvas);
     _cursorLine(canvas);
     if (showEff) _effLine(canvas);
     if (showPower) _powerLine(canvas);
     if (showCadence) _cadence(canvas);
-    _line(canvas, 'pace', series.paceMin, yPace, (speedMode, speedTop, paceLo, paceHi), paceColor, 2.0,
+    if (showPace) _line(canvas, 'pace', series.paceMin, yPace, (speedMode, speedTop, paceLo, paceHi), paceColor, 2.0,
         gapColor: paceColor, keep: series.paceExtSet);
-    _line(canvas, 'hr', series.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), (hrLo, hrHi), hrColor, 2.2,
+    if (showHr) _line(canvas, 'hr', series.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), (hrLo, hrHi), hrColor, 2.2,
         keep: series.hrExtSet,
         gapColor: pal.hrGap);
     _selection(canvas);
@@ -1153,7 +1176,7 @@ class _ChartPainter extends CustomPainter {
     paintVol(canvas, Rect.fromLTRB(0, plot.bottom + 2, size.width, size.height), VolDeco.panel(pal.dark));
     canvas.save();
     canvas.clipRect(plot);
-    _zonesBg(canvas);
+    if (showHr) _zonesBg(canvas); // the zones are of the heart rate
     canvas.restore();
     _sideAxes(canvas, size);
   }
@@ -1223,19 +1246,53 @@ class _ChartPainter extends CustomPainter {
         return fin.length < 20 ? (0.0, 0.0) : (fin[(fin.length * 0.05).floor()], fin[(fin.length * 0.95).floor()]);
       }();
 
+  // dark yellow by day, orange at night: purple is the distance axis
+  Color get effColor => pal.dark ? const Color(0xFFFFA726) : const Color(0xFFE0A800);
+  Color get powColor => pal.dark ? const Color(0xFF66BB6A) : const Color(0xFF2E7D32);
+
+  /// The heart rate is off: its side scale and the tags are given to the efficiency; those of the
+  /// pace to the power.
+  bool get effScale => !showHr && showEff && series.eff.isNotEmpty;
+  bool get powScale => !showPace && showPower && series.pow.isNotEmpty;
+
+  static bool _isPos(double x) => x.isFinite && x > 0;
+
+  /// Height of a value on its own scale: nine tenths of the plot from the 5th to the 95th percentile.
+  double _yOwn(List<double> v, double x) {
+    final (lo, hi) = _range(v, _isPos);
+    if (hi - lo < 1e-6) return plot.center.dy;
+    return plot.bottom - ((x - lo) / (hi - lo)).clamp(-0.05, 1.05) * plot.height * 0.9 - plot.height * 0.05;
+  }
+
+  /// Figures of such a scale at the side.
+  void _ownScale(Canvas c, List<double> v, Color col, List<double> steps, int digits, {required bool onLeft}) {
+    final (lo0, hi0) = _range(v, _isPos);
+    if (hi0 - lo0 < 1e-6) return;
+    final px = plot.height * 0.9 / (hi0 - lo0);
+    final step = steps.firstWhere((s) => s * px >= 22, orElse: () => steps.last);
+    // the line may go a twentieth beyond both ends
+    final lo = lo0 - (hi0 - lo0) * .05, hi = hi0 + (hi0 - lo0) * .05;
+    for (var x = (lo / step).ceil() * step; x <= hi; x += step) {
+      final y = _yOwn(v, x);
+      if (y < plot.top + 6 || y > plot.bottom - 6) continue;
+      _text(c, Lang.num(x.toStringAsFixed(digits)), Offset(onLeft ? left - _L.gap : plot.right + _L.gap, y), col,
+          _L.font,
+          right: onLeft, vcenter: true);
+    }
+  }
+
   /// Efficiency: metres per heartbeat, own scale (5th..95th percentile).
   void _effLine(Canvas c) {
     final v = series.eff;
     if (v.isEmpty) return;
-    final (lo, hi) = _range(v, (x) => x.isFinite);
+    final (lo, hi) = _range(v, _isPos);
     if (hi - lo < 1e-6) return;
-    const col = Color(0xFFE0A800); // dark yellow by day, orange at night: purple is the distance axis
-    final color = pal.dark ? const Color(0xFFFFA726) : col;
+    final color = effColor;
     _line(
         c,
         'eff',
         v,
-        (x) => plot.bottom - ((x - lo) / (hi - lo)).clamp(-0.05, 1.05) * plot.height * 0.9 - plot.height * 0.05,
+        (x) => _yOwn(v, x),
         (lo, hi),
         color,
         1.6,
@@ -1246,14 +1303,14 @@ class _ChartPainter extends CustomPainter {
   void _powerLine(Canvas c) {
     final v = series.pow;
     if (v.isEmpty) return;
-    final (lo, hi) = _range(v, (x) => x.isFinite && x > 0);
+    final (lo, hi) = _range(v, _isPos);
     if (hi - lo < 1e-6) return;
-    final color = pal.dark ? const Color(0xFF66BB6A) : const Color(0xFF2E7D32);
+    final color = powColor;
     _line(
         c,
         'power',
         v,
-        (x) => plot.bottom - ((x - lo) / (hi - lo)).clamp(-0.05, 1.05) * plot.height * 0.9 - plot.height * 0.05,
+        (x) => _yOwn(v, x),
         (lo, hi),
         color,
         1.6,
@@ -1809,14 +1866,23 @@ class _ChartPainter extends CustomPainter {
       c.drawCircle(Offset(x, y), 3.5, Paint()..color = col);
     }
 
-    if (!series.hr[i].isNaN) dot(yHr(series.hr[i].clamp(hrLo, hrHi).toDouble()), hrColor);
-    if (series.paceMin[i].isFinite) dot(yPace(series.paceMin[i]), paceColor);
+    if (effScale && series.eff[i].isFinite) dot(_yOwn(series.eff, series.eff[i]), effColor);
+    if (powScale && series.pow[i].isFinite && series.pow[i] > 0) dot(_yOwn(series.pow, series.pow[i]), powColor);
+    if (showHr && !series.hr[i].isNaN) dot(yHr(series.hr[i].clamp(hrLo, hrHi).toDouble()), hrColor);
+    if (showPace && series.paceMin[i].isFinite) dot(yPace(series.paceMin[i]), paceColor);
     if (showCadence && !series.cad[i].isNaN) dot(yCad(series.cad[i]), cadColor);
   }
 
   void _sideAxes(Canvas c, Size size) {
     // HR ticks (left) or a thin strip when folded
-    if (left > _L.collapsed) {
+    if (!showHr) {
+      if (effScale && left > _L.collapsed) {
+        _ownScale(c, series.eff, effColor, const [.01, .02, .05, .1, .2, .5, 1, 2], 2, onLeft: true);
+      } else if (left <= _L.collapsed) {
+        c.drawRect(Rect.fromLTRB(1, plot.top, left - 2, plot.bottom),
+            Paint()..color = (effScale ? effColor : pal.muted).withOpacity(0.45));
+      }
+    } else if (left > _L.collapsed) {
       for (var v = (hrLo / 10).ceil() * 10.0; v <= hrHi; v += 10) {
         final y = yHr(v);
         _text(c, '${v.round()}', Offset(left - _L.gap, y), hrColor, _L.font,
@@ -1827,7 +1893,14 @@ class _ChartPainter extends CustomPainter {
           Paint()..color = hrColor.withOpacity(0.45));
     }
     // pace ticks (right)
-    if (right > _L.collapsed) {
+    if (!showPace) {
+      if (powScale && right > _L.collapsed) {
+        _ownScale(c, series.pow, powColor, const [5, 10, 20, 50, 100, 200], 0, onLeft: false);
+      } else if (right <= _L.collapsed) {
+        c.drawRect(Rect.fromLTRB(plot.right + 2, plot.top, size.width - 1, plot.bottom),
+            Paint()..color = (powScale ? powColor : pal.muted).withOpacity(0.45));
+      }
+    } else if (right > _L.collapsed) {
       if (speedMode) {
         // every 5 km/h; every 10 where the labels would touch (landscape)
         final step = plot.height * 5 / speedTop >= 13 ? 5.0 : 10.0;
@@ -2049,6 +2122,8 @@ class _ChartPainter extends CustomPainter {
       old.left != left ||
       old.right != right ||
       old.lang != lang ||
+      old.showHr != showHr ||
+      old.showPace != showPace ||
       old.showEff != showEff ||
       old.showPower != showPower ||
       old.curve != curve;
@@ -2193,6 +2268,7 @@ class _Labels {
   static List<Object?> _keyOf(_ChartPainter p) => [
         p.series, p.series.byDistance, p.pal, p.lang, p.plot.top, p.plot.bottom, p.plot.width, //
         p.hrLo, p.hrHi, p.paceLo, p.paceHi, p.speedTop, speedMode, p.showCadence, p.lapFlags,
+        p.showHr, p.showPace, p.effScale, p.powScale,
       ];
 
   bool fits(_ChartPainter p, double a, double b) {
@@ -2285,8 +2361,8 @@ class _Labels {
 
     double yHr(double v) => p.yHr(v.clamp(p.hrLo, p.hrHi).toDouble());
     // peaks and troughs first; grid labels avoid them
-    final hrX = extrema(s.hrExt, s.hr, yHr, p.hrColor, (v) => '${v.round()}', invert: false);
-    final paceX = extrema(s.paceExt, s.paceMin, p.yPace, p.paceColor, _fmtPace, invert: true, skip: (v) => v >= p.paceHi);
+    final hrX = !p.showHr ? const <double>[] : extrema(s.hrExt, s.hr, yHr, p.hrColor, (v) => '${v.round()}', invert: false);
+    final paceX = !p.showPace ? const <double>[] : extrema(s.paceExt, s.paceMin, p.yPace, p.paceColor, _fmtPace, invert: true, skip: (v) => v >= p.paceHi);
     bool near(List<double> xs, double x) {
       var lo = 0, hi = xs.length;
       while (lo < hi) {
@@ -2319,9 +2395,15 @@ class _Labels {
       }
       if (x < from) continue;
       final h = s.hr[i];
-      if (!h.isNaN && !near(hrX, x)) tag('${h.round()}', x, yHr(h), p.hrColor);
+      if (p.effScale && s.eff[i].isFinite) {
+        tag(Lang.num(s.eff[i].toStringAsFixed(2)), x, p._yOwn(s.eff, s.eff[i]), p.effColor);
+      }
+      if (p.powScale && s.pow[i].isFinite && s.pow[i] > 0) {
+        tag('${s.pow[i].round()}', x, p._yOwn(s.pow, s.pow[i]), p.powColor, above: false);
+      }
+      if (p.showHr && !h.isNaN && !near(hrX, x)) tag('${h.round()}', x, yHr(h), p.hrColor);
       final v = s.paceMin[i];
-      if (v.isFinite && v < p.paceHi && !near(paceX, x)) tag(_fmtPace(v), x, p.yPace(v), p.paceColor, above: false);
+      if (p.showPace && v.isFinite && v < p.paceHi && !near(paceX, x)) tag(_fmtPace(v), x, p.yPace(v), p.paceColor, above: false);
       if (p.showCadence && !s.cad[i].isNaN) tag('${s.cad[i].round()}', x, p.yCad(s.cad[i]), p.cadColor);
     }
   }

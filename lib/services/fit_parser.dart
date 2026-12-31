@@ -211,6 +211,7 @@ class FitParser {
       sourceName: name,
       name: (title == null || title.trim().isEmpty) ? null : title.trim(),
       garmin: _garmin(extra),
+      totals: _totals(extra[18] ?? const {}),
       device: idOf(bytes).device,
       startTime: points.first.timestamp,
       points: points,
@@ -266,6 +267,24 @@ class FitParser {
       if (ts != null && vals[253] == null) vals[253] = ts;
       wx.add(vals);
     }
+  }
+
+  /// Totals of the session message.
+  static Map<String, double> _totals(Map<int, num> ses) {
+    final out = <String, double>{};
+    void put(String k, int field, double scale, double lo, double hi) {
+      final v = ses[field];
+      if (v != null && v / scale >= lo && v / scale <= hi) out[k] = v / scale;
+    }
+
+    put('timer', 8, 1000, 1, 1e6);
+    put('avgHr', 16, 1, 30, 240);
+    put('maxHr', 17, 1, 30, 250);
+    put('kcal', 11, 1, 1, 60000);
+    put('up', 22, 1, 0, 30000);
+    // undocumented; checked on seven of the user's own workouts: walks 1, easy runs 2, intervals 5
+    put('effect', 188, 1, 1, 7);
+    return out;
   }
 
   /// Watch-computed figures, kept only when plausible

@@ -46,6 +46,7 @@ class _PaywallScreenState extends State<PaywallScreen> {
         tr('Бегущий человечек и воспроизведение', 'Running figure and playback'),
         tr('Спутник и ось дистанции', 'Satellite map and distance axis'),
         tr('Выбор участка и рабочие круги', 'Segment selection and working laps'),
+        tr('Круги друг на друге', 'Loops over one another'),
         tr('Каденс, эффективность, мощность, высота', 'Cadence, efficiency, power, elevation'),
         tr('Анализ: сравнение тренировок', 'Analysis: comparing workouts'),
         tr('Погода', 'Weather'),

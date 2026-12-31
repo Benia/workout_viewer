@@ -55,8 +55,39 @@ class VolDeco extends Decoration {
           [Color(0xFFFFFFFF), Color(0xFFC9CED5), Color(0xFFA4ABB4)],
           shadow: 1.5, shade: Color(0x4D000000));
 
-  /// A key that is on: in the colour of the theme.
+  /// A key that is on: a soft fill and a rim in the colour of the theme (blue in the classic and
+  /// the graphite one, whose own colours cannot be told from a key that is off). What stands on
+  /// it takes [onInk].
   static VolDeco keyOn(bool dark) {
+    final t = _tint(dark);
+    if (t == null || Palette.styles[Palette.style].id == 'graphite') {
+      return dark
+          ? const VolDeco([Color(0xFF1B2F47), Color(0xFF223B58), Color(0xFF2A486B)],
+              [Color(0xFF64B5F6), Color(0xFF4A9BE0), Color(0xFF3B86C8)],
+              rimWidth: 1.4)
+          : const VolDeco([Color(0xFFC4DCF5), Color(0xFFD8E8FA), Color(0xFFE8F2FD)],
+              [Color(0xFF3F8AD6), Color(0xFF5B9FE3), Color(0xFF7DB5EC)],
+              rimWidth: 1.4);
+    }
+    if (dark) {
+      final l = Palette.styles[Palette.style].light!;
+      const g = Color(0xFF191B1E);
+      return VolDeco([Color.lerp(g, l, .13)!, Color.lerp(g, l, .19)!, Color.lerp(g, l, .26)!],
+          [l, _dn(l, .16), _dn(l, .3)],
+          rimWidth: 1.4);
+    }
+    return VolDeco([_up(t, .74), _up(t, .83), _up(t, .9)], [_up(t, .1), _up(t, .28), _up(t, .42)], rimWidth: 1.4);
+  }
+
+  /// Words and pictures on [keyOn].
+  static Color onInk(bool dark) {
+    final st = Palette.styles[Palette.style.clamp(0, Palette.styles.length - 1)];
+    if (st.day == null || st.id == 'graphite') return dark ? const Color(0xFF90CAF9) : const Color(0xFF1565C0);
+    return dark ? st.light! : st.day!;
+  }
+
+  /// The main button of a window: solid, in the colour of the theme, white words.
+  static VolDeco main(bool dark) {
     final t = _tint(dark);
     if (dark && t == null) {
       return const VolDeco([Color(0xFF56647E), Color(0xFF3F4A5F), Color(0xFF2B3341)],
@@ -375,7 +406,7 @@ class VolButton extends StatelessWidget {
                   style: TextStyle(
                       fontSize: fontSize,
                       fontWeight: on || !chip ? FontWeight.w700 : FontWeight.w500,
-                      color: on ? Colors.white : Palette.of(d).text)),
+                      color: on ? VolDeco.onInk(d) : Palette.of(d).text)),
             ),
           ),
         ),
@@ -452,7 +483,7 @@ ThemeData withVolButtons(ThemeData t) {
         },
       );
   return t.copyWith(
-    filledButtonTheme: FilledButtonThemeData(style: style(VolDeco.keyOn, Colors.white)),
+    filledButtonTheme: FilledButtonThemeData(style: style(VolDeco.main, Colors.white)),
     outlinedButtonTheme: OutlinedButtonThemeData(style: style(VolDeco.key, Palette.of(d).text)),
   );
 }

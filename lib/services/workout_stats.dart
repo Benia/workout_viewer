@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../models/hr_zones.dart';
+import '../models/workout_point.dart';
 import 'series_processor.dart';
 
 /// Figures for the summary, from the working laps only (no stops, no walking
@@ -85,5 +86,40 @@ class WorkStats {
 
     return WorkStats(zoneSec, strideT > 60 ? strideSum / strideT : null, lapEff,
         drift == null ? null : math.max(-50.0, math.min(50.0, drift)), paceZoneSec);
+  }
+}
+
+/// Totals for the window of a workout: the watch's own where the file has them, else counted.
+class InfoTotals {
+  final double moving; // seconds without the pauses
+  final double? pace; // min/km over [moving]
+  final double? avgHr, maxHr, up, kcal;
+  final int? effect; // see [WorkoutData.totals]
+  const InfoTotals({required this.moving, this.pace, this.avgHr, this.maxHr, this.up, this.kcal, this.effect});
+
+  static InfoTotals of(WorkoutData d, ProcessedSeries s) {
+    final g = d.totals;
+    final still = s.pauses.fold(0.0, (a, p) => a + p.len);
+    final moving = math.min(g['timer'] ?? math.max(0.0, d.durationSec - still), d.durationSec);
+    var sum = 0.0, sec = 0.0, hi = 0.0;
+    for (var i = 0; i < s.t.length; i++) {
+      final v = s.hr[i];
+      if (!v.isFinite) continue;
+      final dt = i + 1 < s.t.length ? math.min(s.t[i + 1] - s.t[i], 30.0) : 0.0;
+      sum += v * dt;
+      sec += dt;
+      hi = math.max(hi, v);
+    }
+    final km = d.totalDistanceM / 1000;
+    final ups = [for (final l in s.laps) l.ascentM];
+    return InfoTotals(
+      moving: moving,
+      pace: km > .05 && moving > 0 ? moving / 60 / km : null,
+      avgHr: g['avgHr'] ?? (sec > 0 ? sum / sec : null),
+      maxHr: g['maxHr'] ?? (hi > 0 ? hi : null),
+      up: g['up'] ?? (ups.isNotEmpty && ups.every((v) => v != null) ? ups.fold(0.0, (a, v) => a! + v!) : null),
+      kcal: g['kcal'],
+      effect: g['effect']?.round(),
+    );
   }
 }
