@@ -148,13 +148,14 @@ class VolDeco extends Decoration {
 
 /// What [draw] paints round [r] (its corner at zero), painted once and kept as a picture under
 /// [key]; [pad]: room for what sticks out. The picture is made for its very place between the
-/// pixels, so that it is as sharp as the drawing itself.
-void ready(Canvas canvas, Rect r, Object key, void Function(Canvas) draw, {double pad = 6}) {
+/// pixels, so that it is as sharp as the drawing itself; [glide]: it is on the way sideways, one
+/// picture is laid between the pixels.
+void ready(Canvas canvas, Rect r, Object key, void Function(Canvas) draw, {double pad = 6, bool glide = false}) {
   final dpr = WidgetsBinding.instance.platformDispatcher.implicitView?.devicePixelRatio ?? 1.0;
   final edge = (pad * dpr).ceilToDouble(); // whole pixels: figures are cut when they fall in between
   final x = r.left * dpr - edge, y = r.top * dpr - edge;
   final px = x.floorToDouble(), py = y.floorToDouble();
-  final fx = ((x - px) * 16).round() / 16, fy = ((y - py) * 16).round() / 16;
+  final fx = glide ? 0.0 : ((x - px) * 16).round() / 16, fy = ((y - py) * 16).round() / 16;
   final w = (r.width * dpr + 2 * edge + 1).ceil(), h = (r.height * dpr + 2 * edge + 1).ceil();
   if (w * h > 2400 * 2400) {
     canvas.save();
@@ -171,11 +172,17 @@ void ready(Canvas canvas, Rect r, Object key, void Function(Canvas) draw, {doubl
   // on the screen the place may still fall right between two pixels (what is around starts at half
   // a pixel): a hair to one side, or some rows go up and some down and one of them is lost
   const hair = 1 / 32;
+  if (glide) {
+    canvas.drawImageRect(img, Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+        Rect.fromLTWH(x / dpr, py / dpr, w / dpr, h / dpr), _slidePaint);
+    return;
+  }
   canvas.drawImageRect(img, Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
       Rect.fromLTWH((px + hair) / dpr, (py + hair) / dpr, w / dpr, h / dpr), _plainPaint);
 }
 
 final _plainPaint = Paint()..filterQuality = FilterQuality.none;
+final _slidePaint = Paint()..filterQuality = FilterQuality.low;
 
 /// An icon with a soft shadow. The blur is worked out once: a text with a blurred shadow takes
 /// passes of its own on the video chip in every frame.

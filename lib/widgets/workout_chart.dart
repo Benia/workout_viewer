@@ -100,6 +100,7 @@ class WorkoutChart extends StatefulWidget {
   /// workout, a finger on it goes to [onOverSeek].
   final Widget? over;
   final ViewRange? overRange;
+  final List<ViewRange> overOthers; // may be gone to with a finger on the strip: pale frames
   final ValueChanged<double>? onOverSeek;
   final bool showHr, showPace; // their lines, tags and scales
   final bool showEff; // efficiency line (metres per heartbeat)
@@ -140,6 +141,7 @@ class WorkoutChart extends StatefulWidget {
     this.bare = false,
     this.over,
     this.overRange,
+    this.overOthers = const [],
     this.onOverSeek,
     this.showHr = true,
     this.showPace = true,
@@ -305,9 +307,29 @@ class WorkoutChartState extends State<WorkoutChart>
   @override
   void dispose() {
     _noteTimer?.cancel();
+    _restTimer?.cancel();
     _glide.dispose();
     _fling.dispose();
     super.dispose();
+  }
+
+  // While the chart moves it stands between the pixels too: in whole pixels a slow move went in
+  // steps, one in every eight frames or so. At rest it comes to a whole pixel, where thin lines
+  // and figures are sharp.
+  bool _gliding = false;
+  Timer? _restTimer;
+  double? _wasAt;
+
+  void _watchMoves() {
+    final at = _vl * _pps;
+    if (_wasAt != null && (at - _wasAt!).abs() > 1e-3) {
+      _gliding = true;
+      _restTimer?.cancel();
+      _restTimer = Timer(const Duration(milliseconds: 160), () {
+        if (mounted) setState(() => _gliding = false);
+      });
+    }
+    _wasAt = at;
   }
 
   // ---- public API --------------------------------------------------------
@@ -334,6 +356,22 @@ class WorkoutChartState extends State<WorkoutChart>
     _tLeft = (a + b) / 2 - _span / 2;
     _clamp();
     setState(() {});
+  }
+
+  /// Slide so that [t0, t1] stands in the middle; the zoom stays, unless the stretch does not fit.
+  void goTo(double t0, double t1) {
+    final a = s.toD(t0), b = s.toD(t1);
+    if (b - a > _span * .94) return showRange(t0, t1, glide: true);
+    _fling.stop();
+    _gPps = _pps;
+    _gMid = (a + b) / 2;
+    // from afar: the last screen of the way is enough to see where from
+    final away = _gMid - (_tLeft + _span / 2);
+    if (away.abs() > _span) _tLeft = _gMid - away.sign * _span - _span / 2;
+    if (!_glide.isActive) {
+      _gLast = Duration.zero;
+      _glide.start();
+    }
   }
 
   // smooth move to a range asked by the map: zoom (on a log scale) and middle close
@@ -631,6 +669,7 @@ class WorkoutChartState extends State<WorkoutChart>
         _laidOut = true;
         _clamp();
       }
+      _watchMoves();
       return Column(
         children: [
           _Overview(
@@ -639,6 +678,7 @@ class WorkoutChartState extends State<WorkoutChart>
             t0: widget.over == null ? s.fromD(_vl) : widget.overRange!.t0,
             t1: widget.over == null ? s.fromD(_vl + _span) : widget.overRange!.t1,
             cursorT: widget.over == null ? _cursor : widget.cursorT,
+            others: widget.over == null ? const [] : widget.overOthers,
             onSeek: widget.over == null ? centerOn : widget.onOverSeek!,
             pal: widget.palette,
             left: _lw,
@@ -682,6 +722,7 @@ class WorkoutChartState extends State<WorkoutChart>
               child: CustomPaint(
                 size: Size.infinite,
                 painter: _ChartPainter(
+                  gliding: _gliding,
                   plotTop: _Overview.padFor(land),
                   hrLo: widget.leftAuto ? _hrFit.$1 : hrScaleLo,
                   hrHi: widget.leftAuto ? _hrFit.$2 : hrScaleHi,
@@ -823,7 +864,7 @@ class WorkoutChartState extends State<WorkoutChart>
           behavior: HitTestBehavior.opaque,
           onTap: () => widget.onSetSlide?.call(slide),
           child: Container(
-            width: _btnW / 2,
+            width: _btnW / 2 - 1, // less the rim
             height: 26,
             alignment: Alignment.center,
             decoration: BoxDecoration(
@@ -868,6 +909,7 @@ class _Overview extends StatelessWidget {
   final VoidCallback? onToggle;
   final bool laps;
   final bool land;
+  final List<ViewRange> others;
 
   /// Width of the ♥ / ⏱ switch at the left end of the strip.
   static const switchW = 22.0;
@@ -878,6 +920,7 @@ class _Overview extends StatelessWidget {
   static double heightFor(bool land) => land ? 28.0 : 30.0;
 
   const _Overview({
+    this.others = const [],
     required this.series,
     required this.t0,
     required this.t1,
@@ -914,7 +957,7 @@ class _Overview extends StatelessWidget {
         onHorizontalDragUpdate: (d) => onSeek(tAt(d.localPosition.dx)),
         child: CustomPaint(
           size: Size(box.maxWidth, _Overview.heightFor(land)),
-          painter: _OverviewPainter(series, t0, t1, cursorT, pal, left, right, pace, laps, _Overview.padFor(land)),
+          painter: _OverviewPainter(series, t0, t1, cursorT, pal, left, right, pace, laps, _Overview.padFor(land), others),
         ),
       );
     });
@@ -930,8 +973,10 @@ class _OverviewPainter extends CustomPainter {
   final bool pace;
   final bool laps;
   final double pad;
+  final List<ViewRange> others;
   _OverviewPainter(
-      this.s, this.t0, this.t1, this.cursorT, this.pal, this.left, this.right, this.pace, this.laps, this.pad);
+      this.s, this.t0, this.t1, this.cursorT, this.pal, this.left, this.right, this.pace, this.laps, this.pad,
+      [this.others = const []]);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1015,13 +1060,24 @@ class _OverviewPainter extends CustomPainter {
     final winColor = pace ? pal.hr : pal.pace; // stands out against the line drawn
     // a raised frame, never thinner than 5 px; the line shows through it as it is
     final slider = win.width < 5 ? Rect.fromCenter(center: win.center, width: 5, height: win.height) : win;
+    // other groups of loops, pale: a finger there goes to them
+    for (final o in others) {
+      final a = x(o.t0), b = math.max(x(o.t1), a + 5);
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTRB(a, r.top, b, r.bottom).deflate(.5), const Radius.circular(3)),
+          Paint()
+            ..color = winColor.withOpacity(.5)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1);
+    }
     // while the chart is scrolled the frame keeps its size: a ready picture goes along
     final keeps = (slider.width - _lastWidth).abs() < .05;
     _lastWidth = slider.width;
     if (keeps) {
       final w = (slider.width * 10).round() / 10;
       ready(canvas, Rect.fromLTWH(slider.left, slider.top, w, slider.height), ('frame', winColor),
-          (c) => _slider(c, Rect.fromLTWH(0, 0, w, slider.height), winColor));
+          (c) => _slider(c, Rect.fromLTWH(0, 0, w, slider.height), winColor),
+          glide: true);
     } else {
       _slider(canvas, slider, winColor);
     }
@@ -1062,7 +1118,7 @@ class _OverviewPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _OverviewPainter o) =>
-      o.t0 != t0 || o.t1 != t1 || o.cursorT != cursorT || o.s != s || o.pal != pal || o.left != left || o.right != right || o.pace != pace || o.laps != laps || o.pad != pad;
+      o.t0 != t0 || o.t1 != t1 || o.cursorT != cursorT || o.others.length != others.length || o.s != s || o.pal != pal || o.left != left || o.right != right || o.pace != pace || o.laps != laps || o.pad != pad;
 }
 
 // ---------------------------------------------------------------------------
@@ -1091,7 +1147,10 @@ class _ChartPainter extends CustomPainter {
   final double speedTop; // top of the speed scale of a ride
   final (double, double) pace; // pace scale of a run
 
+  final bool gliding; // on the move: between the pixels too
+
   _ChartPainter({
+    this.gliding = false,
     required this.plotTop,
     required this.hrLo,
     required this.hrHi,
@@ -1133,9 +1192,10 @@ class _ChartPainter extends CustomPainter {
   double get cadLo => speedMode ? 30.0 : 110.0; // a ride: pedal revolutions
   double get cadHi => speedMode ? 130.0 : 195.0;
 
-  /// Left edge of the window on whole pixels of the screen: texts, tags and thin lines move all
-  /// together and stay sharp, instead of trembling each in its own share of a pixel.
+  /// Left edge of the window; at rest on whole pixels of the screen, so that texts, tags and thin
+  /// lines are sharp.
   late final double _d0 = () {
+    if (gliding) return d0;
     final dpr = WidgetsBinding.instance.platformDispatcher.views.first.devicePixelRatio;
     return (d0 * pps * dpr).roundToDouble() / (dpr * pps);
   }();
@@ -1244,7 +1304,7 @@ class _ChartPainter extends CustomPainter {
       if (r.width < 3) continue; // distance axis: a pause takes no room
       // the hatching is some fifty lines: while the zoom stays, a ready picture goes along
       still
-          ? ready(c, r, ('pause', pal.dark, pal.muted), (c) => band(c, Offset.zero & r.size), pad: 0)
+          ? ready(c, r, ('pause', pal.dark, pal.muted), (c) => band(c, Offset.zero & r.size), pad: 0, glide: gliding)
           : band(c, r);
       final cx = r.center.dx;
       final lbl = _pauseText(p);
@@ -1887,7 +1947,7 @@ class _ChartPainter extends CustomPainter {
     final still = _samePps(pps, _lastPps); // while the zoom changes, every tag is new in every frame
     void draw(_Tag t, Rect box) {
       if (still) {
-        ready(c, box, (t.tp, t.color, pal.dark), (c) => plate(c, t, Offset.zero & box.size), pad: 5);
+        ready(c, box, (t.tp, t.color, pal.dark), (c) => plate(c, t, Offset.zero & box.size), pad: 5, glide: gliding);
         return;
       }
       c.save();
@@ -2187,6 +2247,7 @@ class _ChartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ChartPainter old) =>
+      old.gliding != gliding ||
       old.plotTop != plotTop ||
       old.hrLo != hrLo ||
       old.hrHi != hrHi ||

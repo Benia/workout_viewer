@@ -46,7 +46,7 @@ void main() {
   const there = [(-900.0, -400.0), (0.0, 0.0)], back = [(-900.0, -400.0)];
 
   test('three loops with a way there and back', () {
-    final l = run([...there, ...ring, ...ring, ...ring, ...back]).loops;
+    final l = run([...there, ...ring, ...ring, ...ring, ...back]).loops.single;
     final whole = l.all.where((q) => q.whole).toList();
     expect(whole.length, 3);
     expect(l.length, closeTo(1000, 30));
@@ -59,7 +59,7 @@ void main() {
   });
 
   test('a loop left early is not a whole one', () {
-    final l = run([...there, ...ring, ...ring, (300, 0), (300, 200), (150, 200), (150, 900)]).loops;
+    final l = run([...there, ...ring, ...ring, (300, 0), (300, 200), (150, 200), (150, 900)]).loops.single;
     expect(l.all.where((q) => q.whole).length, 2);
     final last = l.all.last;
     expect(last.whole, isFalse);
@@ -67,34 +67,52 @@ void main() {
   });
 
   test('no loops: one time round, there and back, a straight way, no GPS', () {
-    expect(run([...there, ...ring, ...back]).loops.all, isEmpty);
-    expect(run([(0, 0), (1500, 0), (0, 0)]).loops.all, isEmpty);
-    expect(run([(0, 0), (4000, 0)]).loops.all, isEmpty);
-    expect(run([...there, ...ring, ...ring], gps: false).loops.all, isEmpty);
+    expect(run([...there, ...ring, ...back]).loops, isEmpty);
+    expect(run([(0, 0), (1500, 0), (0, 0)]).loops, isEmpty);
+    expect(run([(0, 0), (4000, 0)]).loops, isEmpty);
+    expect(run([...there, ...ring, ...ring], gps: false).loops, isEmpty);
+  });
+
+  test('strides after the loops: a group of their own, by one', () {
+    // 100 m there and 100 m back, five times
+    final strides = [for (var k = 0; k < 5; k++) ...const [(100.0, -40.0), (0.0, -40.0)]];
+    final g = run([...there, ...ring, ...ring, (0, -40), ...strides, ...back]).loops;
+    expect(g.length, 2);
+    expect(g[0].all.where((q) => q.whole).length, 2);
+    expect(g[1].length, closeTo(200, 15));
+    expect(g[1].all.where((q) => q.whole).length, inInclusiveRange(4, 5));
+    expect(g[1].t0, greaterThanOrEqualTo(g[0].t1 - .01));
+  });
+
+  test('there and back once or twice is not strides', () {
+    expect(run([...there, (100, 0), (0, 0), (100, 0), (0, 0), ...back]).loops, isEmpty);
   });
 
   test('two loops of different ways are not compared', () {
-    expect(run([...ring, (300, 0), (300, -900), (0, -900), (0, 0)]).loops.all, isEmpty);
+    expect(run([...ring, (300, 0), (300, -900), (0, -900), (0, 0)]).loops, isEmpty);
   });
 
   test('the sample workout does not fail', () async {
     final s = SeriesProcessor.process(await WorkoutLoader.load('assets/sample_run.fit'));
-    expect(s.loops.all.where((q) => q.whole).length, isNot(1));
+    for (final g in s.loops) {
+      expect(g.all.where((q) => q.whole).length, greaterThan(1));
+    }
   });
 
   test('place on the way and back to the time; the moment belongs to its loop', () {
     final s = run([...there, ...ring, ...ring, ...ring, ...back]);
-    for (var k = 0; k < s.loops.all.length; k++) {
-      final q = s.loops.all[k];
+    final l = s.loops.single;
+    for (var k = 0; k < l.all.length; k++) {
+      final q = l.all[k];
       for (final u in [0.0, .3, .5, .99, 1.0]) {
         final m = q.from + (q.to - q.from) * u;
         final t = LoopsChart.timeOf(s, q, m);
-        expect(LoopsChart.loopAt(s.loops, t), k);
+        expect(LoopsChart.loopAt(l, t), k);
         expect(LoopsChart.metres(s, q, t), closeTo(m, 5));
       }
     }
-    expect(LoopsChart.loopAt(s.loops, 0), -1);
-    expect(LoopsChart.loopAt(s.loops, null), -1);
+    expect(LoopsChart.loopAt(l, 0), -1);
+    expect(LoopsChart.loopAt(l, null), -1);
   });
 
   test('colours: heart rate red, pace blue, all different', () {

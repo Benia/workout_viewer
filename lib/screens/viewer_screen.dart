@@ -22,6 +22,7 @@ import '../services/archive_import.dart';
 import '../services/folder_store.dart';
 import '../services/frame_meter.dart';
 import '../services/series_processor.dart';
+import '../services/loops.dart';
 import '../services/owners.dart';
 import '../services/premium.dart';
 import 'paywall_screen.dart';
@@ -268,9 +269,9 @@ class _ViewerScreenState extends State<ViewerScreen>
   bool _lapFlags = false; // lap flags on the map and the chart (off at start)
   int _speedIdx = 1; // ×3
   // one step per screen frame (a 16 ms timer beat against the display and made the steps uneven)
-  late final Ticker _playTicker = createTicker((_) => _playStep());
+  late final Ticker _playTicker = createTicker(_playStep);
   double _playT = 0;
-  DateTime _playLast = DateTime.now();
+  Duration _playLast = Duration.zero;
 
   bool get _playing => _playTicker.isActive;
 
@@ -301,17 +302,18 @@ class _ViewerScreenState extends State<ViewerScreen>
     if (_playing) return _stopPlay();
     _playT = _cursorT ?? s.tMin;
     if (_playT >= s.tMax - 1) _playT = s.tMin;
-    _playLast = DateTime.now();
+    _playLast = Duration.zero;
     _playTicker.start();
     setState(() {});
   }
 
-  void _playStep() {
+  /// [el]: the time of this very frame. By the clock the steps were uneven: a frame is not begun
+  /// at the same moment of its share every time.
+  void _playStep(Duration el) {
     final s = _series;
     if (s == null || !mounted) return _stopPlay();
-    final now = DateTime.now();
-    final dt = now.difference(_playLast).inMicroseconds / 1e6;
-    _playLast = now;
+    final dt = (el - _playLast).inMicroseconds / 1e6;
+    _playLast = el;
     var adv = dt * _speeds[_speedIdx];
     // pauses are squeezed on the chart: cross them at the same squeezed pace
     final p = s.pauseAt(_playT);
@@ -435,7 +437,9 @@ class _ViewerScreenState extends State<ViewerScreen>
         _marks = [];
         _sel = null;
         _loopsOn = false;
-        _loopHot = null;
+        _loopSet = 0;
+        _loopHot = {};
+        _loopLast = null;
         _mapOpen = r.series.lat.any((e) => e != null); // chart + map by default
         _excluded = Premium.pro.value ? (saved ?? {}) : {}; // all laps count as working until marked (free: always)
         _loading = false;
@@ -1038,26 +1042,76 @@ class _ViewerScreenState extends State<ViewerScreen>
 
   // ---- the loops over one another -------------------------------------------
   bool _loopsOn = false;
-  int? _loopHot; // the only bright one
+  int _loopSet = 0; // which group of loops
+  Set<int> _loopHot = {}; // the bright ones; none: all are
+  int? _loopLast; // of them the one tapped last: a finger on the chart goes along it
 
   void _toggleLoops() {
-    if (!_loopsOn && !_gate()) return;
+    final s = _series;
+    if (s == null || !_loopsOn && !_gate()) return;
     setState(() {
       _loopsOn = !_loopsOn;
-      _loopHot = null;
+      if (_loopsOn) {
+        // the group the cursor is in, else the longest way
+        final ct = _cursorT;
+        var k = ct == null ? -1 : s.loops.indexWhere((g) => ct >= g.t0 && ct <= g.t1);
+        if (k < 0) {
+          double way(Loops g) => g.length * g.all.length;
+          k = 0;
+          for (var i = 1; i < s.loops.length; i++) {
+            if (way(s.loops[i]) > way(s.loops[k])) k = i;
+          }
+        }
+        _loopSet = k;
+      }
+      _loopHot = {};
+      _loopLast = null;
       if (_mapOpen) _fitToken++;
     });
   }
 
+  /// A tap on the number of a loop: bright or not; the last one put out: all are bright again.
   void _pickLoop(int k) => setState(() {
-        _loopHot = _loopHot == k ? null : k;
+        _loopHot = {..._loopHot};
+        if (_loopHot.remove(k)) {
+          _loopLast = _loopHot.lastOrNull;
+        } else {
+          _loopHot.add(k);
+          _loopLast = k;
+        }
         if (_mapOpen) _fitToken++;
       });
 
-  /// What the strip and the map show meanwhile: the bright loop, or all of them.
+  /// What the strip and the map show meanwhile: the bright loop; of several, or of none, the group.
   ViewRange _loopRange(ProcessedSeries s) {
-    final all = s.loops.all, k = _loopHot;
-    return k != null ? ViewRange(all[k].t0, all[k].t1) : ViewRange(all.first.t0, all.last.t1);
+    final g = s.loops[_loopSet];
+    if (_loopHot.length != 1) return ViewRange(g.t0, g.t1);
+    final q = g.all[_loopHot.first];
+    return ViewRange(q.t0, q.t1);
+  }
+
+  /// Several bright ones: their stretches of the map.
+  List<ViewRange> _loopMarks(ProcessedSeries s) => _loopHot.length < 2
+      ? const []
+      : [for (final k in _loopHot.toList()..sort()) ViewRange(s.loops[_loopSet].all[k].t0, s.loops[_loopSet].all[k].t1)];
+
+  /// A finger on the strip: in the frame of another group, over to that group.
+  void _loopStrip(double t) {
+    final s = _series;
+    if (s == null) return;
+    bool holds(Loops g) => t >= g.t0 && t <= g.t1;
+    if (!holds(s.loops[_loopSet])) {
+      final k = s.loops.indexWhere(holds);
+      if (k >= 0) {
+        setState(() {
+          _loopSet = k;
+          _loopHot = {};
+          _loopLast = null;
+          if (_mapOpen) _fitToken++;
+        });
+      }
+    }
+    _loopSeek(t);
   }
 
   /// A finger on the loops or on the strip over them. The chart under them goes along, so it
@@ -1180,6 +1234,18 @@ class _ViewerScreenState extends State<ViewerScreen>
       return;
     }
     _chartKey.currentState?.showRange(sel.t0, sel.t1);
+  }
+
+  /// A tap on the figures of the chosen stretch: back to it, with the runner in its middle.
+  void _goToSelection() {
+    final sel = _sel;
+    if (sel == null) return;
+    _stopPlay();
+    if (!_lock && (_cursorT == null || _cursorT! < sel.t0 || _cursorT! > sel.t1)) {
+      _cursorT = (sel.t0 + sel.t1) / 2;
+      _moved.value++;
+    }
+    _chartKey.currentState?.goTo(sel.t0, sel.t1);
   }
 
   /// A tap on a scale folds / unfolds it; what the scale is fitted to stays.
@@ -2104,7 +2170,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       pal: pal,
       onShare: _shareView,
       loopsOn: _loopsOn,
-      onLoops: _loopsOn || s.loops.all.isNotEmpty ? _toggleLoops : null,
+      onLoops: _loopsOn || s.loops.isNotEmpty ? _toggleLoops : null,
       viewport: _viewport,
       onReset: () => _chartKey.currentState?.resetZoom(),
       onFitAll: () => _chartKey.currentState?.fitAll(),
@@ -2132,7 +2198,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       ? RepaintBoundary(
           key: _barShot,
           child: LoopsBar(
-            loops: s.loops,
+            loops: s.loops[_loopSet],
             pal: pal,
             hot: _loopHot,
             onTap: _pickLoop,
@@ -2176,10 +2242,23 @@ class _ViewerScreenState extends State<ViewerScreen>
       key: _chartKey,
       over: _loopsOn
           ? LoopsChart(
-              series: s, zones: _zonesNow, pal: pal, hot: _loopHot, cursorT: _cursorT, onSeek: _loopSeek)
+              series: s,
+              loops: s.loops[_loopSet],
+              zones: _zonesNow,
+              pal: pal,
+              hot: _loopHot,
+              last: _loopLast,
+              cursorT: _cursorT,
+              onSeek: _loopSeek)
           : null,
       overRange: _loopsOn ? _loopRange(s) : null,
-      onOverSeek: _loopSeek,
+      overOthers: _loopsOn
+          ? [
+              for (var k = 0; k < s.loops.length; k++)
+                if (k != _loopSet) ViewRange(s.loops[k].t0, s.loops[k].t1)
+            ]
+          : const [],
+      onOverSeek: _loopStrip,
       series: s,
       zones: _zonesNow,
       showCadence: _showCadence && (_data?.hasCadence ?? false),
@@ -2260,7 +2339,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             series: s,
             segT0: a,
             segT1: b,
-            marks: _loopsOn ? const [] : _marks,
+            marks: _loopsOn ? _loopMarks(s) : _marks,
             cursorT: _cursorT,
             fitToken: _fitToken,
             satellite: _satellite && Premium.pro.value,
@@ -2355,6 +2434,7 @@ class _ViewerScreenState extends State<ViewerScreen>
                       byDistance: _byDistance,
                       onEditTime: () => _editLength(dist: false),
                       onEditDist: () => _editLength(dist: true),
+                      onGo: _goToSelection,
                     ),
                   ),
                 Expanded(child: main),
@@ -2407,6 +2487,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             byDistance: _byDistance,
             onEditTime: () => _editLength(dist: false),
             onEditDist: () => _editLength(dist: true),
+            onGo: _goToSelection,
           )),
         Expanded(child: SizedBox.expand(child: RepaintBoundary(key: _shot, child: main))),
         const SizedBox(height: 2),
@@ -2951,8 +3032,10 @@ class _SelectionBar extends StatelessWidget {
   final VoidCallback onSlide;
   final bool byDistance;
   final VoidCallback onEditTime, onEditDist;
+  final VoidCallback onGo; // a tap beside the two figures that are edited
   const _SelectionBar(
       {required this.stats,
+      required this.onGo,
       required this.onEditTime,
       required this.onEditDist,
       required this.pal,
@@ -2963,7 +3046,10 @@ class _SelectionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = stats;
-    return Container(
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onGo,
+      child: Container(
       height: 32,
       color: Color.alphaBlend(pal.selection.withOpacity(0.35), pal.bg), // opaque: it sits on the gap colour
       child: Row(
@@ -2989,6 +3075,7 @@ class _SelectionBar extends StatelessWidget {
             ),
           ),
         ],
+      ),
       ),
     );
   }

@@ -146,8 +146,8 @@ class ProcessedSeries {
     this.recoveries = const [],
   });
 
-  /// Real loops, by the track (found in the background when a file is opened).
-  late final Loops loops = Loops.of(this);
+  /// Real loops, by the track, in groups (found in the background when a file is opened).
+  late final List<Loops> loops = Loops.groups(this);
 
   // ---- chart time ("display" time: pauses squeezed) ------------------------
 

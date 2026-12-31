@@ -25,14 +25,14 @@ Color loopColor(bool dark, int k, int n, {required bool hr}) {
 class LoopsBar extends StatelessWidget {
   final Loops loops;
   final Palette pal;
-  final int? hot;
+  final Set<int> hot; // empty: all are bright
   final ValueChanged<int> onTap;
   final bool land; // one row
-  const LoopsBar({super.key, required this.loops, required this.pal, this.hot, required this.onTap, this.land = false});
+  const LoopsBar({super.key, required this.loops, required this.pal, this.hot = const {}, required this.onTap, this.land = false});
 
   @override
   Widget build(BuildContext context) =>
-      Still((loops, pal, hot, land, Lang.code.value, MediaQuery.textScalerOf(context)), () => _bar());
+      Still((loops, pal, hot.join(' '), land, Lang.code.value, MediaQuery.textScalerOf(context)), () => _bar());
 
   Widget _bar() {
     final all = loops.all, n = all.length;
@@ -75,7 +75,7 @@ class LoopsBar extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTap: () => onTap(k),
           child: Opacity(
-            opacity: hot == null || hot == k ? 1 : .4,
+            opacity: hot.isEmpty || hot.contains(k) ? 1 : .4,
             child: land
                 ? Row(mainAxisAlignment: MainAxisAlignment.center, children: parts)
                 : Column(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: parts),
@@ -105,9 +105,11 @@ class LoopsBar extends StatelessWidget {
 /// place where a loop begins. Stands in place of the chart.
 class LoopsChart extends StatelessWidget {
   final ProcessedSeries series;
+  final Loops loops;
   final HrZones zones;
   final Palette pal;
-  final int? hot;
+  final int? last; // of the bright ones the one that was tapped last
+  final Set<int> hot; // empty: all are bright
   final double? cursorT;
 
   /// A finger on the chart: that moment of the bright loop, else of the one the cursor is in.
@@ -115,13 +117,15 @@ class LoopsChart extends StatelessWidget {
   const LoopsChart(
       {super.key,
       required this.series,
+      required this.loops,
+      this.last,
       required this.zones,
       required this.pal,
-      this.hot,
+      this.hot = const {},
       this.cursorT,
       required this.onSeek});
 
-  static const left = 24.0, right = 27.0;
+  static const left = 24.0, right = 33.0; // "12:00" has to go in
 
   /// The loop with the moment [t]; -1: none.
   static int loopAt(Loops l, double? t) =>
@@ -144,12 +148,16 @@ class LoopsChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final loops = series.loops;
     return LayoutBuilder(builder: (_, box) {
       final w = box.maxWidth - left - right;
       final at = loopAt(loops, cursorT);
       void seek(Offset p) {
-        final q = loops.all[hot ?? (at >= 0 ? at : loops.all.indexWhere((l) => l.whole))];
+        final k = hot.isNotEmpty
+            ? (last ?? hot.first)
+            : at >= 0
+                ? at
+                : loops.all.indexWhere((l) => l.whole);
+        final q = loops.all[k];
         onSeek(timeOf(series, q, (p.dx - left) / w * loops.length));
       }
 
@@ -162,7 +170,7 @@ class LoopsChart extends StatelessWidget {
         child: Stack(fit: StackFit.expand, children: [
           RepaintBoundary(
               child: CustomPaint(
-                  painter: _LoopsPainter(series, zones, pal, hot, speedMode, Lang.code.value))),
+                  painter: _LoopsPainter(series, loops, zones, pal, hot, speedMode, Lang.code.value))),
           CustomPaint(painter: _LinePainter(x, pal.cursor.withOpacity(.4))),
         ]),
       );
@@ -192,25 +200,26 @@ class _LinePainter extends CustomPainter {
 
 class _LoopsPainter extends CustomPainter {
   final ProcessedSeries s;
+  final Loops group;
   final HrZones zones;
   final Palette pal;
-  final int? hot;
+  final Set<int> hot; // empty: all are bright
   final bool speed;
   final String lang;
 
   /// The zones are made anew at every build: told apart by their bounds.
   late final String _bands = [for (final z in zones.bands) '${z.low}-${z.high}'].join(',');
-  _LoopsPainter(this.s, this.zones, this.pal, this.hot, this.speed, this.lang);
+  _LoopsPainter(this.s, this.group, this.zones, this.pal, this.hot, this.speed, this.lang);
 
   // painted once, then the ready picture lies under the cursor
   @override
-  void paint(Canvas c, Size size) => ready(c, Offset.zero & size, ('loops', s, _bands, pal, hot, speed, lang),
+  void paint(Canvas c, Size size) => ready(c, Offset.zero & size, ('loops', s, group, _bands, pal, hot.join(' '), speed, lang),
       (c) => _draw(c, size),
       pad: 0);
 
   void _draw(Canvas c, Size size) {
     const l = LoopsChart.left, r = LoopsChart.right, band = chartBottomBand;
-    final loops = s.loops.all, len = s.loops.length;
+    final loops = group.all, len = group.length;
     c.drawRect(Offset.zero & size, Paint()..color = pal.gap);
     c.drawRect(Rect.fromLTRB(0, 0, size.width, size.height - band), Paint()..color = pal.bg);
     paintVol(c, Rect.fromLTRB(0, size.height - band + 2, size.width, size.height), VolDeco.panel(pal.dark));
@@ -272,6 +281,7 @@ class _LoopsPainter extends CustomPainter {
 
     // round steps of the way: about six figures, twice to five times as many thin lines
     final (mark, thin) = switch (len) {
+      <= 260 => (50.0, 10.0),
       <= 700 => (100.0, 50.0),
       <= 1500 => (200.0, 50.0),
       <= 3500 => (500.0, 100.0),
@@ -294,8 +304,8 @@ class _LoopsPainter extends CustomPainter {
       // the bright one over the others
       for (final k in [
         for (var i = 0; i < loops.length; i++)
-          if (i != hot) i,
-        if (hot != null) hot!
+          if (!hot.contains(i)) i,
+        ...hot
       ]) {
         final (a, b) = spans[k];
         final p = Path();
@@ -310,7 +320,7 @@ class _LoopsPainter extends CustomPainter {
         c.drawPath(
             p,
             Paint()
-              ..color = loopColor(pal.dark, k, loops.length, hr: hr).withOpacity(hot == null || hot == k ? 1 : .28)
+              ..color = loopColor(pal.dark, k, loops.length, hr: hr).withOpacity(hot.isEmpty || hot.contains(k) ? 1 : .28)
               ..style = PaintingStyle.stroke
               ..strokeWidth = 2
               ..strokeJoin = StrokeJoin.round);
@@ -366,7 +376,7 @@ class _LoopsPainter extends CustomPainter {
     final low = size.height - band / 2 + 1;
     for (var k = 0; k * mark < len - 30; k++) {
       final m = k * mark / 1000;
-      final t = k == 0 ? '0' : Lang.num(mark >= 1000 ? '${m.round()}' : m.toStringAsFixed(1));
+      final t = k == 0 ? '0' : Lang.num(mark >= 1000 ? '${m.round()}' : m.toStringAsFixed(mark < 100 ? 2 : 1));
       if (x(k * mark) < size.width - r - 6) text(t, Offset(x(k * mark), low), pal.distAxis, 10);
     }
     text(tr('км', 'km'), Offset(size.width - r + 6, low), pal.distAxis, 10, ax: 0);
@@ -374,5 +384,5 @@ class _LoopsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_LoopsPainter o) =>
-      o.s != s || o._bands != _bands || o.pal != pal || o.hot != hot || o.speed != speed || o.lang != lang;
+      o.s != s || o.group != group || o._bands != _bands || o.pal != pal || o.hot.join(' ') != hot.join(' ') || o.speed != speed || o.lang != lang;
 }

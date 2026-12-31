@@ -171,9 +171,10 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     // zooming out (the stretch would leave the screen) goes briskly; zooming in eases in
     // slowly, so bends of the route do not make the map breathe
     final kz = 1 - math.exp(-dtMs.clamp(0.0, 100.0) / (dZ < 0 ? 90.0 : 300.0));
-    // close enough (well under a pixel, a hair of a zoom level): snap and stop
+    // close enough (well under a pixel, at the edge of the map too): snap and stop. A coarser
+    // step of the zoom showed as a twitch every half a second while the chart went slowly
     final degPerPx = 360 / (256 * math.pow(2, cam.zoom));
-    if (dLat.abs() < degPerPx * 0.3 && dLon.abs() < degPerPx * 0.3 && dZ.abs() < 0.004) {
+    if (dLat.abs() < degPerPx * 0.3 && dLon.abs() < degPerPx * 0.3 && dZ.abs() < 0.0003) {
       _ctrl.move(tgt, zt);
       _stopGlide();
       return;
@@ -669,7 +670,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       final zNow = _camZoom ?? _ctrl.camera.zoom;
       // the stretch always fits the screen: the zoom follows the fitting zoom continuously
       // (no 0.05 steps, they showed as small jumps); see _camStep for how fast it goes
-      final double? z = (cam.zoom - zNow).abs() > 0.002 ? cam.zoom : null;
+      final double? z = (cam.zoom - zNow).abs() > 0.0002 ? cam.zoom : null;
       if (widget.followRunner) {
         final c = (widget.showRunner ? _cursor() : null) ?? b.center;
         _glideTo(c, zoom: z);

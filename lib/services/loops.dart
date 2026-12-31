@@ -20,6 +20,11 @@ class Loops {
   static const _step = 10.0; // m between the points looked at
   static const _near = 25.0; // m: the same place
   static const _shortest = 400.0, _longest = 12000.0;
+
+  /// Repeats there and back on a short stretch: from this long, and three of them at least, so
+  /// that a walk to and fro is not taken for them.
+  static const _repeat = 150.0;
+  static const _slowest = .8; // m/s: slower is GPS wandering round a person who stands or sits
   static const _probes = 40; // places where two loops are compared
 
   final double length; // m, the middle one of the whole loops
@@ -28,7 +33,32 @@ class Loops {
 
   static const none = Loops(0, []);
 
-  static Loops of(ProcessedSeries s) {
+  double get t0 => all.first.t0;
+  double get t1 => all.last.t1;
+
+  /// Every group of loops of a workout, in time order.
+  static List<Loops> groups(ProcessedSeries s) {
+    final out = <Loops>[];
+    void look(double step, double least, double most, int times) {
+      for (var k = 0; k < 6; k++) {
+        final l = of(s, step: step, least: least, most: most, times: times, taken: out);
+        if (l.all.isEmpty) return;
+        out.add(l);
+      }
+    }
+
+    // the short ones first: two strides in a row would do for one longer loop
+    look(5, _repeat, _shortest, 3);
+    look(_step, _shortest, _longest, 2);
+    return out..sort((a, b) => a.t0.compareTo(b.t0));
+  }
+
+  static Loops of(ProcessedSeries s,
+      {double step = _step,
+      double least = _shortest,
+      double most = _longest,
+      int times = 2,
+      List<Loops> taken = const []}) {
     // points every 10 m, in metres on the plane
     final xs = <double>[], ys = <double>[], ts = <double>[], ds = <double>[];
     double? lat0, lon0, kx, px, py, pt, pd;
@@ -50,7 +80,7 @@ class Loops {
           ys.add(py! + (y - py) * u);
           ts.add(pt! + (s.t[i] - pt) * u);
           ds.add(next);
-          next += _step;
+          next += step;
         }
       }
       if (pd == null || d >= pd) {
@@ -61,7 +91,7 @@ class Loops {
       }
     }
     final n = xs.length;
-    if (n < 2 * _shortest / _step) return none;
+    if (n < times * least / step) return none;
     final X = Float64List.fromList(xs), Y = Float64List.fromList(ys);
     final hx = Float64List(n), hy = Float64List(n);
     for (var i = 0; i < n; i++) {
@@ -86,16 +116,25 @@ class Loops {
       return sum / _probes < 35 && off <= _probes ~/ 10;
     }
 
-    final least = _shortest ~/ _step, most = _longest ~/ _step;
+    final lo = least ~/ step, hi = most ~/ step;
+    // points of the groups found before are out of the game
+    final free = [for (final t in ts) !taken.any((g) => t > g.t0 && t < g.t1)];
+    // is the whole of a..b free
+    final busy = List<int>.filled(n + 1, 0);
+    for (var i = 0; i < n; i++) {
+      busy[i + 1] = busy[i] + (free[i] ? 0 : 1);
+    }
+    bool clear(int a, int b) => busy[b] == busy[a];
     var best = <(int, int)>[];
     var cover = 0;
-    for (var g = 3; g < n - least; g += 3) {
+    for (var g = 3; g < n - lo; g += 3) {
+      if (!free[g]) continue;
       // when the place is passed in the same direction
       final pass = <int>[];
       var at = -1, last = -100;
       var far = double.infinity;
       void done() {
-        if (at >= 0 && (pass.isEmpty || at - pass.last >= least)) pass.add(at);
+        if (at >= 0 && (pass.isEmpty || at - pass.last >= lo)) pass.add(at);
         at = -1;
         far = double.infinity;
       }
@@ -113,15 +152,17 @@ class Loops {
       done();
       final seg = [
         for (var k = 0; k + 1 < pass.length; k++)
-          if (pass[k + 1] - pass[k] <= most) (pass[k], pass[k + 1])
+          if (pass[k + 1] - pass[k] <= hi &&
+              clear(pass[k], pass[k + 1]) &&
+              (pass[k + 1] - pass[k]) * step >= _slowest * (ts[pass[k + 1]] - ts[pass[k]])) (pass[k], pass[k + 1])
       ];
-      if (seg.length < 2) continue;
+      if (seg.length < times) continue;
       for (final r in seg) {
         final same = [
           for (final q in seg)
             if (alike(r.$1, r.$2 - r.$1, q.$1, q.$2 - q.$1)) q
         ];
-        if (same.length < 2) continue;
+        if (same.length < times) continue;
         final c = same.fold(0, (a, q) => a + q.$2 - q.$1);
         if (c > cover * 1.01) {
           cover = c;
@@ -133,7 +174,7 @@ class Loops {
 
     final sizes = [for (final q in best) q.$2 - q.$1]..sort();
     final size = sizes[sizes.length ~/ 2];
-    final length = size * _step;
+    final length = size * step;
     final out = [for (final q in best) Loop(ts[q.$1], ts[q.$2], 0, length, true)];
     // before the first and after the last: a loop that was joined on the way or left early
     final (p, e) = best.first;
@@ -142,7 +183,7 @@ class Loops {
       var good = 0, off = 0;
       for (var k = 1; k < size; k++) {
         final i = from + dir * k;
-        if (i < 0 || i >= n) break;
+        if (i < 0 || i >= n || !free[i]) break;
         final j = onWay(k);
         final dx = X[i] - X[j], dy = Y[i] - Y[j];
         if (dx * dx + dy * dy < 40 * 40) {
@@ -157,9 +198,9 @@ class Loops {
 
     final end = best.last.$2;
     final after = follow(end, 1, (k) => p + (k / size * way).round());
-    if (after >= size / 2) out.add(Loop(ts[end], ts[end + after], 0, after * _step, false));
+    if (after >= size / 2) out.add(Loop(ts[end], ts[end + after], 0, after * step, false));
     final before = follow(p, -1, (k) => e - (k / size * way).round());
-    if (before >= size / 2) out.insert(0, Loop(ts[p - before], ts[p], length - before * _step, length, false));
+    if (before >= size / 2) out.insert(0, Loop(ts[p - before], ts[p], length - before * step, length, false));
     return Loops(length, out);
   }
 }
