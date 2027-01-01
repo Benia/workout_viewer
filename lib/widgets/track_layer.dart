@@ -1,8 +1,11 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' show LatLng;
+
+import '../map/ribbon.dart';
 
 /// A short stretch of the track of one colour, laid out once in px of [TrackPiece.zoom] from a
 /// fixed origin: the map moves and zooms it, nothing is worked out again in every frame.
@@ -57,7 +60,6 @@ class TrackPiece {
   }();
   TrackPiece(this.pts, this.t, this.color);
 
-  static Path pathOf(List<Offset> pts) => Path()..addPolygon(pts, false);
 }
 
 /// The whole track cut into [pieces].
@@ -81,29 +83,22 @@ class TrackShape {
     }
   }
 
-  final _lines = <int, (int, List<(Path, Color)>)>{};
+  final _lines = <int, (int, List<(List<Offset>, Color)>)>{};
 
   /// Pieces of the track in [seen], from [from] to [to], joined into lines of one colour. Kept,
   /// one set for every [slot], while the same pieces are seen at the same whole zoom [z].
-  /// [one]: all in one shape, so that a see-through line is not darker where the way goes twice.
-  List<(Path, Color)> lines(int slot, Rect seen, int z, int from, int to, {bool one = false}) {
+  List<(List<Offset>, Color)> lines(int slot, Rect seen, int z, int from, int to) {
     var key = Object.hash(z, from, to);
     for (var n = from; n < to; n++) {
       if (pieces[n].bounds.overlaps(seen)) key = Object.hash(key, n);
     }
     final hit = _lines[slot];
     if (hit != null && hit.$1 == key) return hit.$2;
-    final out = <(Path, Color)>[];
+    final out = <(List<Offset>, Color)>[];
     var line = <Offset>[];
     Color? col;
     void close() {
-      if (line.length > 1) {
-        if (one && out.isNotEmpty) {
-          out.first.$1.addPolygon(line, false);
-        } else {
-          out.add((TrackPiece.pathOf(line), col!));
-        }
-      }
+      if (line.length > 1) out.add((line, col!));
       line = [];
     }
 
@@ -125,6 +120,40 @@ class TrackShape {
     close();
     _lines[slot] = (key, out);
     return out;
+  }
+
+  (Object, Path)? _whole;
+
+  /// The same lines in one shape, so that a see-through line is not darker where the way goes twice.
+  Path whole(List<(List<Offset>, Color)> lines) {
+    final hit = _whole;
+    if (hit != null && identical(hit.$1, lines)) return hit.$2;
+    final p = Path();
+    for (final (pts, _) in lines) {
+      p.addPolygon(pts, false);
+    }
+    _whole = (lines, p);
+    return p;
+  }
+
+  /// The coloured track ready to be drawn, for its [lines] and the width of this zoom.
+  (Object, double, List<ui.Vertices>)? _base;
+  List<ui.Vertices> base(List<(List<Offset>, Color)> lines, double width, double px) {
+    final hit = _base;
+    if (hit != null && identical(hit.$1, lines) && hit.$2 == width) return hit.$3;
+    for (final v in hit?.$3 ?? const <ui.Vertices>[]) {
+      v.dispose();
+    }
+    final r = Ribbon();
+    addLines(r, lines, width, null, px);
+    return (_base = (lines, width, r.take())).$3;
+  }
+
+  static void addLines(Ribbon r, List<(List<Offset>, Color)> lines, double width, Color? one, double px) {
+    for (final (n, (pts, col)) in lines.indexed) {
+      final on = n + 1 < lines.length && lines[n + 1].$1.first == pts.last;
+      r.add(pts, width, one ?? col, end: !on, px: px);
+    }
   }
 }
 
@@ -180,16 +209,9 @@ class _TrackPainter extends CustomPainter {
     c.translate(at.dx, at.dy);
     c.scale(k);
     final z = cam.zoom.ceil(), all = shape.pieces.length;
-    if (w.thin case final t?) {
-      for (final (path, _) in shape.lines(-1, seen, z, 0, all, one: true)) {
-        c.drawPath(path, line(t.$1, t.$2));
-      }
-    }
-    if (w.base) {
-      for (final (path, col) in shape.lines(-2, seen, z, 0, all)) {
-        c.drawPath(path, line(col, w.width));
-      }
-    }
+    if (w.thin case final t?) c.drawPath(shape.whole(shape.lines(-1, seen, z, 0, all)), line(t.$1, t.$2));
+    if (w.base) Ribbon.draw(c, shape.base(shape.lines(-2, seen, z, 0, all), w.width / k, k));
+    final ribbon = Ribbon();
     for (final (slot, s) in w.stretches.indexed) {
       // the pieces that lie in the stretch whole; one more on each side is cut
       var a = 0;
@@ -201,7 +223,7 @@ class _TrackPainter extends CustomPainter {
         b++;
       }
       if (a == b) continue;
-      List<(Path, Color)> cut(int n) {
+      List<(List<Offset>, Color)> cut(int n) {
         final p = shape.pieces[n];
         final pts = <Offset>[
           if (p.t.first < s.t0 && s.p0 != null) shape.place(s.p0!),
@@ -209,7 +231,7 @@ class _TrackPainter extends CustomPainter {
             if (p.t[i] >= s.t0 && p.t[i] <= s.t1) p.pts[i],
           if (p.t.last > s.t1 && s.p1 != null) shape.place(s.p1!),
         ];
-        return [if (pts.length >= 2) (TrackPiece.pathOf(pts), p.color)];
+        return [if (pts.length >= 2) (pts, p.color)];
       }
 
       bool whole(int n) => shape.pieces[n].t.first >= s.t0 && shape.pieces[n].t.last <= s.t1;
@@ -219,14 +241,10 @@ class _TrackPainter extends CustomPainter {
         if (to > from) ...shape.lines(slot, seen, z, from, to),
         if (to < b) ...cut(b - 1),
       ];
-      final under = line(w.contourColor, w.contour);
-      for (final (path, _) in parts) {
-        c.drawPath(path, under);
-      }
-      for (final (path, col) in parts) {
-        c.drawPath(path, line(col, w.width));
-      }
+      TrackShape.addLines(ribbon, parts, w.contour / k, w.contourColor, k);
+      TrackShape.addLines(ribbon, parts, w.width / k, null, k);
     }
+    Ribbon.draw(c, ribbon.take());
     c.restore();
   }
 

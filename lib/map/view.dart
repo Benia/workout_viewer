@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import '../widgets/track_layer.dart';
 import 'ground.dart';
+import 'ribbon.dart';
 import 'tiles.dart';
 
 /// The camera: [cx], [cy] in shares of the world, [zoom] as on maps of 256 px tiles.
@@ -404,55 +405,49 @@ class MapPainter extends CustomPainter {
       }
       seen[n] = !far && r >= view.left && l <= view.right && d >= view.top && u <= view.bottom;
     }
-    void line(List<(List<Offset>, Color)> parts, double width, Color? one) {
-      Path? path;
-      Color? col;
-      Offset? end;
-      void close() {
-        if (path != null) {
-          c.drawPath(
-              path!,
-              Paint()
-                ..color = col!
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = width
-                ..strokeCap = StrokeCap.round
-                ..strokeJoin = StrokeJoin.round);
-        }
-        path = null;
-      }
-
-      for (final (pts, own) in parts) {
-        final now = one ?? own;
-        if (now != col) {
-          close();
-          col = now;
-          end = null;
-        }
-        path ??= Path();
-        for (var i = 0; i < pts.length; i++) {
-          final s = on(pts[i]);
-          if (s == null) {
-            end = null;
-            continue;
+    // the lines as they lie on the screen; what is under the eye is left out
+    List<(List<Offset>, Color)> laid(List<(List<Offset>, Color)> parts) {
+      final out = <(List<Offset>, Color)>[];
+      for (final (pts, col) in parts) {
+        // pieces of one colour that follow one another are one line
+        var run = <Offset>[];
+        for (final p in pts) {
+          final s = on(p);
+          if (s != null) {
+            run.add(s);
+          } else if (run.isNotEmpty) {
+            if (run.length > 1) out.add((run, col));
+            run = [];
           }
-          if (end == null) {
-            path!.moveTo(s.dx, s.dy);
-          } else if (i > 0 || end != pts[i]) {
-            path!.lineTo(s.dx, s.dy);
-          }
-          end = pts[i];
         }
-        end = pts.last;
+        if (run.length < 2) continue;
+        if (out.isNotEmpty && out.last.$2 == col && out.last.$1.last == run.first) {
+          out.last.$1.addAll(run.skip(1));
+        } else {
+          out.add((run, col));
+        }
       }
-      close();
+      return out;
     }
 
+    final ribbon = Ribbon();
     final whole = <(List<Offset>, Color)>[];
     for (var n = 0; n < all; n++) {
       if (seen[n]) whole.add((t.shape.pieces[n].at(z), t.shape.pieces[n].color));
     }
-    _joined(whole, (p) => line(p, t.thin?.$2 ?? t.width, t.thin?.$1));
+    final way = laid(whole);
+    if (t.thin case final h?) {
+      c.drawPath(
+          t.shape.whole(way),
+          Paint()
+            ..color = h.$1
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = h.$2
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round);
+    } else {
+      TrackShape.addLines(ribbon, way, t.width, null, 1);
+    }
     for (final s in t.stretches) {
       final parts = <(List<Offset>, Color)>[];
       for (var n = 0; n < all; n++) {
@@ -470,22 +465,11 @@ class MapPainter extends CustomPainter {
         ];
         if (pts.length >= 2) parts.add((pts, p.color));
       }
-      _joined(parts, (p) => line(p, t.rim, t.rimColor));
-      _joined(parts, (p) => line(p, t.width, null));
+      final lines = laid(parts);
+      TrackShape.addLines(ribbon, lines, t.rim, t.rimColor, 1);
+      TrackShape.addLines(ribbon, lines, t.width, null, 1);
     }
-  }
-
-  /// Pieces that do not follow one another are drawn apart.
-  static void _joined(List<(List<Offset>, Color)> parts, void Function(List<(List<Offset>, Color)>) draw) {
-    var run = <(List<Offset>, Color)>[];
-    for (final p in parts) {
-      if (run.isNotEmpty && run.last.$1.last != p.$1.first) {
-        draw(run);
-        run = [];
-      }
-      run.add(p);
-    }
-    if (run.isNotEmpty) draw(run);
+    Ribbon.draw(c, ribbon.take());
   }
 
   // ---- names and signs: the important ones first, none over another ----

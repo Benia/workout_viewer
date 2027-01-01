@@ -147,7 +147,7 @@ class SettingsStore {
     'overview_pace': false,
     'trail': true,
     'bubble': false,
-    'loops_hr': true, // the two charts of the loops
+    'loops_hr': true, // the scales of the loops: unfolded
     'loops_pace': true,
     'own_map': true, // Lab: the map the app draws by itself
     'follow_runner': true,

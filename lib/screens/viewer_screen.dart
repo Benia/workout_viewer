@@ -1052,7 +1052,7 @@ class _ViewerScreenState extends State<ViewerScreen>
   // ---- the loops over one another -------------------------------------------
   bool _loopsOn = false;
   int _loopSet = 0; // which group of loops
-  bool _loopsHr = true, _loopsPace = true; // the charts shown
+  bool _loopsHr = true, _loopsPace = true; // the scales unfolded
   Set<int> _loopHot = {}; // the ones switched on, at first all
   int? _loopLast; // of them the one switched on last: a finger on the chart goes along it
 
@@ -1064,7 +1064,6 @@ class _ViewerScreenState extends State<ViewerScreen>
     setState(() {
       _loopsOn = !_loopsOn;
       if (_loopsOn) {
-        if (!_loopsHr && !_loopsPace) _loopsHr = _loopsPace = true; // not an empty field to begin with
         // the group the cursor is in, else the longest way
         final ct = _cursorT;
         var k = ct == null ? -1 : s.loops.indexWhere((g) => ct >= g.t0 && ct <= g.t1);
@@ -1083,7 +1082,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     });
   }
 
-  /// A tap on a scale of the loops: its chart goes, the other one takes the room.
+  /// A tap on a scale of the loops folds or unfolds it.
   void _loopsScale(bool left) {
     setState(() => left ? _loopsHr = !_loopsHr : _loopsPace = !_loopsPace);
     SettingsStore.setFlag(left ? 'loops_hr' : 'loops_pace', left ? _loopsHr : _loopsPace);
@@ -1700,13 +1699,27 @@ class _ViewerScreenState extends State<ViewerScreen>
         arrow(-1),
         Expanded(
           child: Column(children: [
-            Text(day,
-                maxLines: 1,
-                softWrap: false,
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: pal.title)),
+            // the date opens the window in the header and closes it here
+            Semantics(
+              button: true,
+              label: MaterialLocalizations.of(ctx).closeButtonLabel,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => Navigator.pop(ctx),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text(day,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: pal.pace)),
+                    const SizedBox(height: 2),
+                    Text(hours, style: TextStyle(fontSize: 14, color: pal.muted)),
+                  ]),
+                ),
+              ),
+            ),
             const SizedBox(height: 2),
-            Text(hours, style: TextStyle(fontSize: 14, color: pal.muted)),
-            const SizedBox(height: 4),
             Text(d.name ?? '',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -1735,10 +1748,6 @@ class _ViewerScreenState extends State<ViewerScreen>
                 '${tr('Основной эффект', 'Primary effect')}\n${effect == null ? '' : _effectKind(effect)}'),
           ]),
         ]),
-      ),
-      Align(
-        alignment: Alignment.centerRight,
-        child: TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
       ),
     ]);
   }
@@ -2282,7 +2291,7 @@ class _ViewerScreenState extends State<ViewerScreen>
               pal: pal,
               hot: _loopHot,
               last: _loopLast,
-              shown: (_loopsHr, _loopsPace),
+              scales: (_loopsHr, _loopsPace),
               onScale: _loopsScale,
               cursorT: _cursorT,
               onSeek: _loopSeek)
@@ -2593,7 +2602,7 @@ class _MeterTabs extends StatefulWidget {
   static String get chart => _chart.isEmpty ? tr('График', 'Chart') : _chart;
   static void look({required bool map, required bool d3, required bool own, required bool loops}) {
     final was = chart;
-    _chart = [loops ? tr('Круги на графике', 'Loops') : tr('График', 'Chart'), if (map) d3 ? '3D' : own ? tr('новая карта', 'new map') : tr('карта', 'map')].join(' + ');
+    _chart = [loops ? tr('Круги', 'Loops') : tr('График', 'Chart'), if (map) d3 ? '3D' : own ? tr('новая карта', 'new map') : tr('карта', 'map')].join(' + ');
     if (FrameMeter.place == was) FrameMeter.place = _chart;
   }
 
@@ -2605,7 +2614,7 @@ class _MeterTabs extends StatefulWidget {
 class _MeterTabsState extends State<_MeterTabs> {
   TabController? _c;
   void _tell() =>
-      FrameMeter.place = [tr('Круги', 'Laps'), tr('Сводка', 'Summary'), tr('Анализ', 'Analysis')][_c!.index];
+      FrameMeter.place = [tr('Таблица кругов', 'Laps'), tr('Сводка', 'Summary'), tr('Анализ', 'Analysis')][_c!.index];
 
   @override
   void didChangeDependencies() {

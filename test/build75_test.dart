@@ -61,7 +61,7 @@ void main() {
     const sq = [(0.0, 0.0), (0.0, 500.0), (-500.0, 500.0), (-500.0, 0.0), (0.0, 0.0)];
     final s = run([...sq, ...sq.skip(1), ...sq.skip(1)]), g = s.loops.single;
     double? at = g.all.first.t0 + 200;
-    var shown = (true, true);
+    var scales = (true, true);
     await w.pumpWidget(MaterialApp(
         home: StatefulBuilder(
             builder: (_, set) => LoopsChart(
@@ -71,8 +71,8 @@ void main() {
                 pal: Palette.of(true),
                 hot: const {0, 1},
                 cursorT: at,
-                shown: shown,
-                onScale: (l) => set(() => shown = l ? (!shown.$1, shown.$2) : (shown.$1, !shown.$2)),
+                scales: scales,
+                onScale: (l) => set(() => scales = l ? (!scales.$1, scales.$2) : (scales.$1, !scales.$2)),
                 onSeek: (t) => set(() => at = t)))));
     (double, double) view() => (w
             .widgetList<CustomPaint>(find.descendant(of: find.byType(LoopsChart), matching: find.byType(CustomPaint)))
@@ -99,17 +99,17 @@ void main() {
     await w.tapAt(Offset(LoopsChart.left + 10, c.dy));
     await w.pump();
     expect(view(), (0.0, g.length));
-    // the scales: each switches its own chart, the cursor stays
+    // the scales: each folds by itself, the cursor stays
     final was = at;
     await w.tapAt(Offset(8, c.dy));
     await w.pump();
-    expect(shown, (false, true));
+    expect(scales, (false, true));
     await w.tapAt(Offset(c.dx * 2 - 8, c.dy));
     await w.pump();
-    expect(shown, (false, false));
+    expect(scales, (false, false));
     await w.tapAt(Offset(8, c.dy));
     await w.pump();
-    expect(shown, (true, false));
+    expect(scales, (true, false));
     expect(at, was);
     expect(w.takeException(), isNull);
   });
