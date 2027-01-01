@@ -349,6 +349,8 @@ class _LoopsChartState extends State<LoopsChart> with SingleTickerProviderStateM
                       painter: _LoopsPainter(w.series, w.loops, w.zones, w.pal, w.hot, speedMode, Lang.code.value, view, w.scales,
                           moving: _at.length > 1 || _edge.isActive || _span < _len && _sought == null))),
               CustomPaint(painter: _LinePainter(x, w.pal.cursor.withOpacity(.4))),
+              CustomPaint(
+                  painter: _WayPainter(w.pal, Lang.code.value, view, LoopsChart.sides(w.scales), x == null ? null : (x, m!), w.loops.length)),
               if (x != null) CustomPaint(painter: _ValuesPainter(w.series, w.loops, w.hot, w.pal, speedMode, w.scales, m!, x, at)),
             ]),
           ),
@@ -561,6 +563,82 @@ class _LinePainter extends CustomPainter {
   bool shouldRepaint(_LinePainter o) => o.x != x || o.color != color;
 }
 
+/// Round steps of the way for [span] metres: about six figures, twice to five times as many thin lines.
+(double, double) _steps(double span) => switch (span) {
+      <= 130 => (20.0, 10.0),
+      <= 260 => (50.0, 10.0),
+      <= 700 => (100.0, 50.0),
+      <= 1500 => (200.0, 50.0),
+      <= 3500 => (500.0, 100.0),
+      <= 7000 => (1000.0, 200.0),
+      _ => (2000.0, 500.0),
+    };
+
+/// The scale of the way and, on the cursor, how far along the loop it stands. The figures it covers
+/// are left out.
+class _WayPainter extends CustomPainter {
+  final Palette pal;
+  final String lang;
+  final (double, double) view; // the part of the way on the screen, metres
+  final (double, double) sides; // the scales at the left and at the right
+  final (double, double)? cursor; // on the screen and on the way
+  final double length; // of a loop: a short one is told to a metre
+  _WayPainter(this.pal, this.lang, this.view, this.sides, this.cursor, this.length);
+
+  static final _text = <(String, int, double), TextPainter>{};
+  static TextPainter _tp(String t, Color col, double fs) => _text[(t, col.toARGB32(), fs)] ??= () {
+        if (_text.length > 400) _text.clear();
+        return TextPainter(
+            text: TextSpan(text: t, style: TextStyle(fontSize: fs, fontWeight: FontWeight.w800, color: col)),
+            textDirection: TextDirection.ltr)
+          ..layout();
+      }();
+
+  @override
+  void paint(Canvas c, Size size) {
+    final (m0, m1) = view;
+    final (l, r) = sides;
+    final span = m1 - m0, low = size.height - chartBottomBand / 2 + 1;
+    final (mark, _) = _steps(span);
+    double x(double m) => l + (m - m0) / span * (size.width - l - r);
+
+    RRect? box;
+    TextPainter? now;
+    if (cursor case (final at, final m)) {
+      now = _tp(Lang.num((m / 1000).toStringAsFixed(length < 400 ? 3 : 2)), pal.distAxis, 11.5);
+      final wide = now.width + 12;
+      box = RRect.fromRectAndRadius(
+          Rect.fromLTWH((at - wide / 2).clamp(2.0, size.width - wide - 2), low - 10, wide, 20), const Radius.circular(5));
+    }
+    void text(String t, double at, double ax) {
+      final tp = _tp(t, pal.distAxis, 10), left = at - tp.width * ax;
+      if (box != null && left < box.right + 4 && left + tp.width > box.left - 4) return;
+      tp.paint(c, Offset(left, low - tp.height / 2));
+    }
+
+    for (var k = (m0 / mark - 1e-6).ceil(); k * mark < m1 - .012 * span; k++) {
+      final m = k * mark / 1000;
+      final t = k == 0 ? '0' : Lang.num(mark >= 1000 ? '${m.round()}' : m.toStringAsFixed(mark < 100 ? 2 : 1));
+      // "km" keeps its place at the right; a figure is not cut by the edge at the left
+      if (x(k * mark) < size.width - LoopsChart.right - 6) text(t, k == 0 ? x(0) : math.max(x(k * mark), 14), .5);
+    }
+    text(tr('км', 'km'), size.width - LoopsChart.right + 6, 0);
+    if (box == null || now == null) return;
+    c.drawRRect(box, Paint()..color = pal.dark ? const Color(0xFF222222) : Colors.white);
+    c.drawRRect(
+        box.deflate(.5),
+        Paint()
+          ..color = pal.distAxis
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1);
+    now.paint(c, box.center - Offset(now.width / 2, now.height / 2));
+  }
+
+  @override
+  bool shouldRepaint(_WayPainter o) =>
+      o.cursor != cursor || o.view != view || o.sides != sides || o.pal != pal || o.lang != lang || o.length != length;
+}
+
 class _LoopsPainter extends CustomPainter {
   final ProcessedSeries s;
   final Loops group;
@@ -615,16 +693,7 @@ class _LoopsPainter extends CustomPainter {
       tp.dispose();
     }
 
-    // round steps of the way: about six figures, twice to five times as many thin lines
-    final (mark, thin) = switch (span) {
-      <= 130 => (20.0, 10.0),
-      <= 260 => (50.0, 10.0),
-      <= 700 => (100.0, 50.0),
-      <= 1500 => (200.0, 50.0),
-      <= 3500 => (500.0, 100.0),
-      <= 7000 => (1000.0, 200.0),
-      _ => (2000.0, 500.0),
-    };
+    final (mark, thin) = _steps(span);
 
     void lines(Rect box, List<Float64List> v, double Function(double) y, {required bool hr}) {
       for (var k = (m0 / thin - 1e-6).ceil(); k * thin <= m1 + 1e-6; k++) {
@@ -709,17 +778,6 @@ class _LoopsPainter extends CustomPainter {
       icon(Icons.timer_outlined, Offset(paceBox.left + 11, paceBox.top + 11), pal.pace);
     }
     if (both) c.drawRect(Rect.fromLTRB(0, hrBox.bottom, size.width, paceBox.top), Paint()..color = pal.gap);
-
-    final low = size.height - band / 2 + 1;
-    for (var k = (m0 / mark - 1e-6).ceil(); k * mark < m1 - .012 * span; k++) {
-      final m = k * mark / 1000;
-      final t = k == 0 ? '0' : Lang.num(mark >= 1000 ? '${m.round()}' : m.toStringAsFixed(mark < 100 ? 2 : 1));
-      // "km" keeps its place at the right; a figure is not cut by the edge at the left
-      if (x(k * mark) < size.width - LoopsChart.right - 6) {
-        text(t, Offset(k == 0 ? x(0) : math.max(x(k * mark), 14), low), pal.distAxis, 10);
-      }
-    }
-    text(tr('км', 'km'), Offset(size.width - LoopsChart.right + 6, low), pal.distAxis, 10, ax: 0);
   }
 
   @override

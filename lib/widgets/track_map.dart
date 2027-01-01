@@ -586,8 +586,37 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
     _pictures3 = d3;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    return _pictures = d3 ? MapPictures(math.min(dpr, 2), 44) : MapPictures(dpr * 1.19, 22);
+    return _pictures = d3 ? MapPictures(math.min(dpr, 2), 64) : MapPictures(dpr * 1.19, 40);
   }
+
+  /// Where the map goes when the chart is moved: places of the track on both sides of the runner and
+  /// the zoom that will fit the stretch round each of them ([zoom]: this one, in 3D).
+  List<(double, double, double)> _ahead([double? zoom]) {
+    final s = widget.series, room = widget.segT1 - widget.segT0, mid = widget.cursorT ?? (widget.segT0 + widget.segT1) / 2;
+    if (zoom == null && !_ready || !widget.syncZoom || widget.loops || room <= 0 || s.t.isEmpty) return const [];
+    final key = (s, mid, room, zoom ?? _ctrl.camera.size);
+    if (key == _aheadKey) return _aheadWas;
+    final out = <(double, double, double)>[];
+    for (var k = 1; k <= 15; k++) {
+      for (final t in [mid + room * k / 3, mid - room * k / 3]) {
+        if (t < s.t.first || t > s.t.last) continue;
+        final at = _pointAt(t);
+        if (at == null) continue;
+        if (zoom != null) {
+          out.add((MapCam.xOf(at.longitude), MapCam.yOf(at.latitude), zoom));
+          continue;
+        }
+        final part = [for (var i = -8; i <= 8; i++) _pointAt(t + room * i / 16)].whereType<LatLng>().toList();
+        final cam = CameraFit.bounds(bounds: LatLngBounds.fromPoints(part), padding: _fitPad, maxZoom: 19).fit(_ctrl.camera);
+        out.add((MapCam.xOf(at.longitude), MapCam.yOf(at.latitude), cam.zoom));
+      }
+    }
+    _aheadKey = key;
+    return _aheadWas = out;
+  }
+
+  Object? _aheadKey;
+  List<(double, double, double)> _aheadWas = const [];
 
   /// The same widths and colours as on the ordinary map.
   /// All the loops are off: nothing is chosen on the map.
@@ -626,6 +655,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         dark: widget.dark,
         pictures: _ground(true),
         track: _track3,
+        ahead: () => _ahead(_pose.value?.zoom),
         stretch: _segment(),
         whole: _all,
         aim: _cursor(),
@@ -1320,7 +1350,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                 tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
               )
             else if (widget.ownMap)
-              OwnMapLayer(pictures: _ground(false), dark: dark)
+              OwnMapLayer(pictures: _ground(false), dark: dark, ahead: _ahead)
             else
               TileLayer(
                 urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',

@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import '../services/frame_meter.dart';
 import 'ground.dart';
 
 typedef TileId = (int z, int x, int y);
@@ -177,8 +178,14 @@ class MapPictures extends ChangeNotifier {
   final _img = <TileId, Map<Look, ui.Image>>{};
   final _use = <(TileId, Look)>{}; // in the order of use
   final _want = <(TileId, Look)>[];
-  bool _due = false, _gone = false, _moving = false;
+  final _soon = <(TileId, Look)>[]; // not on the screen yet: drawn while the map stands
+  final _held = <(TileId, Look)>{}; // the same with those ready already: kept longer than others
+  bool _due = false, _gone = false, _moving = false, _fast = false;
+  Timer? _rest;
   _Job? _job;
+
+  /// The map has stood for a moment: there is time to draw.
+  bool get still => _rest == null;
 
   void _told() {
     if (!_gone) notifyListeners();
@@ -196,14 +203,54 @@ class MapPictures extends ChangeNotifier {
     _img.clear();
     _job?.sofar?.dispose();
     _job = null;
+    _rest?.cancel();
     super.dispose();
   }
 
   /// A new frame asks for its tiles anew: what is no longer on the screen is not drawn.
-  /// [moving]: the map moves, every frame has to be in time.
-  void begin(bool moving) {
+  /// [moving]: the map moves, every frame has to be in time. [fast]: so fast that a late frame is seen
+  /// as a jerk, and a picture a little too large or too small is not seen: nothing is drawn then where
+  /// one can stand in.
+  void begin(bool moving, {bool fast = false}) {
     _moving = moving;
+    _fast = fast;
     _want.clear();
+    if (!moving) return;
+    _soon.clear();
+    _rest?.cancel();
+    _rest = Timer(const Duration(milliseconds: 250), () {
+      _rest = null;
+      _told();
+    });
+  }
+
+  /// The picture one size larger or the four one size smaller are there.
+  bool _covered(TileId id, Look look) {
+    final (z, x, y) = id;
+    return some(id, look) != null ||
+        some((z - 1, x >> 1, y >> 1), look) != null ||
+        const [(0, 0), (1, 0), (0, 1), (1, 1)].every((q) => some((z + 1, x * 2 + q.$1, y * 2 + q.$2), look) != null);
+  }
+
+  bool has(TileId id, Look look) => _img[id]?.containsKey(look) ?? false;
+
+  /// The map stands: these will be needed next, the nearest first. They are drawn when everything on
+  /// the screen is ready, so that later the map moves over pictures that are there already.
+  void soon(Iterable<TileId> ids, Look Function(TileId id) of) {
+    _soon.clear();
+    _held.clear();
+    for (final id in ids) {
+      final look = of(id);
+      _held.add((id, look));
+      if (has(id, look)) {
+        _use
+          ..remove((id, look))
+          ..add((id, look));
+      } else {
+        _soon.add((id, look));
+      }
+    }
+    if (_soon.isNotEmpty) _later();
   }
 
   ui.Image? find(TileId id, Look look) {
@@ -244,12 +291,14 @@ class MapPictures extends ChangeNotifier {
       _due = false;
       if (_gone) return;
       var job = _job;
-      if (job != null && !_want.contains((job.id, job.look))) {
+      final ahead = _want.isEmpty && still;
+      if (job != null && !(ahead ? _soon : _want).contains((job.id, job.look))) {
         job.sofar?.dispose(); // not on the screen any more
         job = _job = null;
       }
       if (job == null) {
-        for (final (id, look) in _want) {
+        for (final (id, look) in ahead ? _soon : _want) {
+          if (_fast && !ahead && _covered(id, look)) continue;
           final t = MapData.it.tile(source(id));
           if (t == null && !MapData.it.has(source(id))) continue; // on its way
           job = _job = _start(id, look, t);
@@ -257,10 +306,16 @@ class MapPictures extends ChangeNotifier {
         }
       }
       if (job == null) return;
-      if (_go(job, _moving ? _part : _part * 4)) {
+      FrameMeter.mark();
+      if (_go(job, _moving ? _part : ahead ? _part * 2 : _part * 4)) {
         _job = null;
         _keep(job.id, job.look, job.sofar!);
-        notifyListeners();
+        if (ahead) {
+          _soon.remove((job.id, job.look));
+          if (_soon.isNotEmpty) _later();
+        } else {
+          notifyListeners();
+        }
       } else {
         _later();
       }
@@ -272,7 +327,7 @@ class MapPictures extends ChangeNotifier {
     (_img[id] ??= {})[look] = img;
     _use.add((id, look));
     while (_use.length > most) {
-      final (i, l) = _use.first;
+      final (i, l) = _use.firstWhere((e) => !_held.contains(e), orElse: () => _use.first);
       _use.remove((i, l));
       final m = _img[i]!;
       m.remove(l)?.dispose();

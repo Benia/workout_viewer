@@ -16,14 +16,15 @@ import '../services/settings_store.dart';
 class OwnMapLayer extends StatelessWidget {
   final MapPictures pictures;
   final bool dark;
-  const OwnMapLayer({super.key, required this.pictures, required this.dark});
+  final List<(double, double, double)> Function()? ahead;
+  const OwnMapLayer({super.key, required this.pictures, required this.dark, this.ahead});
 
   @override
   Widget build(BuildContext context) {
     final c = MapCamera.of(context);
     final cam = MapCam(MapCam.xOf(c.center.longitude), MapCam.yOf(c.center.latitude), c.zoom,
         Size(c.size.x.toDouble(), c.size.y.toDouble()));
-    return CustomPaint(size: Size.infinite, painter: MapPainter(() => cam, pictures, MapInk(dark)));
+    return CustomPaint(size: Size.infinite, painter: MapPainter(() => cam, pictures, MapInk(dark), ahead: ahead));
   }
 }
 
@@ -33,6 +34,8 @@ class Map3D extends StatefulWidget {
   final bool dark;
   final MapPictures pictures;
   final MapTrack? Function() track;
+
+  final List<(double, double, double)> Function()? ahead;
 
   /// The stretch and the whole track, to fit them into the screen.
   final List<LatLng> stretch, whole;
@@ -61,6 +64,7 @@ class Map3D extends StatefulWidget {
     required this.dark,
     required this.pictures,
     required this.track,
+    this.ahead,
     required this.stretch,
     required this.whole,
     required this.aim,
@@ -390,7 +394,7 @@ class Map3DState extends State<Map3D> with SingleTickerProviderStateMixin {
             onScaleEnd: _end,
             child: Stack(fit: StackFit.expand, children: [
               CustomPaint(
-                  painter: MapPainter(() => cam, widget.pictures, MapInk(widget.dark), d3: true, track: widget.track)),
+                  painter: MapPainter(() => cam, widget.pictures, MapInk(widget.dark), d3: true, track: widget.track, ahead: widget.ahead)),
               IgnorePointer(child: Stack(clipBehavior: Clip.hardEdge, children: widget.over(cam))),
             ]),
           ),

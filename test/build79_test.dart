@@ -248,4 +248,46 @@ void main() {
     pics.dispose();
     expect(ui.Image, isNotNull);
   });
+
+  testWidgets('pictures of the map: the next ones while it stands, none in a fast movement', (t) async {
+    MapData.bench = (_) async => tile();
+    addTearDown(() => MapData.bench = null);
+    final pics = MapPictures(1, 20);
+    const Look look = (true, true, 0);
+    Look of(TileId _) => look;
+    Future<void> wait() async {
+      for (var i = 0; i < 12; i++) {
+        await t.runAsync(() => Future.delayed(const Duration(milliseconds: 20)));
+        await t.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    await t.pumpWidget(const SizedBox());
+    const big = (15, 19012, 11519), small = (16, 38025, 23038), far = (16, 38029, 23038);
+    // what is on the screen goes first, then what will be needed
+    pics.begin(false);
+    pics.find(big, look);
+    await wait();
+    pics.begin(false);
+    expect(pics.find(big, look), isNotNull);
+    pics.soon([far], of);
+    await wait();
+    pics.soon([far], of);
+    await wait();
+    expect(pics.has(far, look), isTrue);
+    // fast: the larger one stands in for the small one
+    pics.begin(true, fast: true);
+    expect(pics.still, isFalse);
+    pics.find(small, look);
+    await wait();
+    expect(pics.has(small, look), isFalse);
+    // slow: it is drawn
+    pics.begin(true);
+    pics.find(small, look);
+    await wait();
+    expect(pics.has(small, look), isTrue);
+    await t.pump(const Duration(milliseconds: 300));
+    expect(pics.still, isTrue);
+    pics.dispose();
+  });
 }

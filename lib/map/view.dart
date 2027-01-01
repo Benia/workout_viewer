@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'dart:ui' as ui;
 
 import '../widgets/track_layer.dart';
@@ -102,11 +103,24 @@ class MapPainter extends CustomPainter {
   final MapInk ink;
   final bool d3;
   final MapTrack? Function()? track;
-  MapPainter(this.camera, this.pictures, this.ink, {this.d3 = false, this.track, Listenable? moved})
+
+  /// Places the map will show next (shares of the world) and the zoom there, the nearest first.
+  final List<(double, double, double)> Function()? ahead;
+  MapPainter(this.camera, this.pictures, this.ink, {this.d3 = false, this.track, this.ahead, Listenable? moved})
       : super(repaint: Listenable.merge([pictures, moved]));
 
   late MapCam cam;
-  static Object? _at; // the camera of the frame before
+  static (double, double, double, double, double)? _at; // the camera of the frame before
+  static Duration _when = Duration.zero;
+
+  /// How fast the picture goes, px in a ms.
+  double _speed((double, double, double, double, double) at) {
+    final was = _at, now = SchedulerBinding.instance.currentSystemFrameTimeStamp, ms = (now - _when).inMicroseconds / 1000;
+    _when = now;
+    if (was == null || ms <= 0 || ms > 200) return 0;
+    final dx = at.$1 - was.$1, dy = at.$2 - was.$2, far = cam.size.longestSide / 2;
+    return (math.sqrt(dx * dx + dy * dy) * cam.world + (at.$3 - was.$3).abs() * far * math.ln2) / ms;
+  }
 
   @override
   void paint(Canvas c, Size size) {
@@ -115,18 +129,20 @@ class MapPainter extends CustomPainter {
     c.save();
     c.clipRect(Offset.zero & size);
     c.drawRect(Offset.zero & size, Paint()..color = ink(MapInk.land));
-    final tiles = _ground();
     final p = Paint()..filterQuality = FilterQuality.medium;
     // in 3D the lines have one width over the whole picture, as wide as the streets are
     final Look look = (ink.dark, !d3, d3 ? _style(cam.zoom) : 0);
+    Look of(TileId id) => d3 && id.$1 < 15 ? (ink.dark, true, look.$3) : look;
     final at = (cam.cx, cam.cy, cam.zoom, cam.bearing, cam.pitch);
     _new = at == _at ? 1000 : 3;
-    pictures.begin(at != _at);
+    final fast = at != _at && _speed(at) > .1;
+    pictures.begin(at != _at, fast: fast);
     _at = at;
+    final tiles = _ground(of, fast);
     // the middle of the screen is drawn first
     tiles.sort((a, b) => _away(a).compareTo(_away(b)));
     for (final id in tiles) {
-      final l = d3 && id.$1 < 15 ? (ink.dark, true, look.$3) : look;
+      final l = of(id);
       final img = pictures.find(id, l) ?? pictures.some(id, l);
       if (img != null) {
         _lay(c, id, img, Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), p);
@@ -142,7 +158,52 @@ class MapPainter extends CustomPainter {
     _labels(c, size, data);
     c.restore();
     if (_new < 0) pictures.again();
+    if (pictures.still) {
+      if (ahead?.call() case final a? when a.isNotEmpty) pictures.soon(_next(a, tiles), of);
+    }
   }
+
+  /// The tiles of the places [a] that are not on the screen now, as many as can be kept: near ones of
+  /// their own size, far ones larger, to stand in.
+  Iterable<TileId> _next(List<(double, double, double)> a, List<TileId> now) {
+    final out = <TileId>{}, room = pictures.most - now.length - 4, size = d3 ? Size.square(cam.size.longestSide * 1.1) : cam.size;
+    final most = d3 ? (cam.zoom - .322).ceil().clamp(0, 19) : _level;
+    bool take((double, double, double) p, int up) {
+      final (x, y, zoom) = p;
+      // zooming in goes slowly: the larger sizes are not needed while the chart moves
+      final z = math.max(0, math.min(_levelOf(zoom), most) - up), n = 1 << z, world = 256 * math.pow(2, zoom);
+      final w = size.width / world / 2, h = size.height / world / 2;
+      for (var j = ((y - h) * n).floor(); j <= ((y + h) * n).floor(); j++) {
+        for (var i = ((x - w) * n).floor(); i <= ((x + w) * n).floor(); i++) {
+          if (out.length >= room) return false;
+          final id = (z, i, j);
+          if (!now.contains(id)) out.add(id);
+        }
+      }
+      return true;
+    }
+
+    const near = 4;
+    a.take(near).every((p) => take(p, 0)) && a.every((p) => take(p, 1)) && a.skip(near).every((p) => take(p, 0));
+    return out;
+  }
+
+  /// Every tile of the size [z] on the screen has its picture.
+  bool _all(int z, Look Function(TileId id) of) {
+    final n = 1 << z, w = cam.size.width / cam.world / 2, h = cam.size.height / cam.world / 2;
+    for (var j = ((cam.cy - h) * n).floor(); j <= ((cam.cy + h) * n).floor(); j++) {
+      for (var i = ((cam.cx - w) * n).floor(); i <= ((cam.cx + w) * n).floor(); i++) {
+        if (!pictures.has((z, i, j), of((z, i, j)))) return false;
+      }
+    }
+    return true;
+  }
+
+  static int _levelOf(double zoom) => (zoom - .251).ceil().clamp(0, 19);
+
+  /// The size of the tiles of the flat map. While the map moves and its zoom breathes, the pictures it
+  /// has go on a little larger or smaller; once it stands, they are of the right size again.
+  static int _level = 0;
 
   /// Names that may be laid out in this frame: it takes long, in a moving map a few at a time.
   static int _new = 0;
@@ -187,9 +248,26 @@ class MapPainter extends CustomPainter {
   }
 
   /// The tiles to lay: smaller ones near, larger ones far away.
-  List<TileId> _ground() {
+  List<TileId> _ground(Look Function(TileId id) of, bool fast) {
     final out = <TileId>[];
-    final top = cam.zoom.ceil().clamp(1, 19), sharp = d3 ? 1.25 : 1.19;
+    final top = cam.zoom.ceil().clamp(1, 19), still = pictures.still;
+    if (!d3) {
+      final over = cam.zoom - _level;
+      // the smaller ones stay only while all of them are there: new ones would be many
+      if (still || over > (fast ? .9 : .46) || over < -1 || _levelOf(cam.zoom) < _level && !_all(_level, of)) {
+        _level = _levelOf(cam.zoom);
+      }
+    }
+    // 3D: in a moving map what is ready is good enough, a little larger or smaller than it should be
+    bool finer(int z, int x, int y, double scale) {
+      final want = scale > 1.25;
+      if (still || scale > (fast ? 2.2 : 1.6) || scale < .85) return want;
+      final four = [for (final (i, j) in const [(0, 0), (1, 0), (0, 1), (1, 1)]) (z + 1, x * 2 + i, y * 2 + j)];
+      final here = pictures.has((z, x, y), of((z, x, y))), ready = four.every((q) => pictures.has(q, of(q)));
+      // neither is there and it goes fast: one large picture is made sooner than four small ones
+      return here == ready ? want && (here || !fast) : ready;
+    }
+
     void look(int z, int x, int y) {
       final n = math.pow(2, z).toDouble();
       var near = 0.0, l = 1e9, t = 1e9, r = -1e9, b = -1e9;
@@ -219,7 +297,7 @@ class MapPainter extends CustomPainter {
       }
       if (near == 0 || r < 0 || b < 0 || l > cam.size.width || t > cam.size.height) return;
       final scale = cam.world / n / 256 * near; // how much its picture would be stretched
-      if (scale > sharp && z < math.min(19, top + 1)) {
+      if (z < math.min(19, top + 1) && (d3 ? finer(z, x, y, scale) : z < _level)) {
         for (final (i, j) in const [(0, 0), (1, 0), (0, 1), (1, 1)]) {
           look(z + 1, x * 2 + i, y * 2 + j);
         }
