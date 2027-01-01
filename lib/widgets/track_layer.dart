@@ -140,7 +140,8 @@ class TrackShape {
   (Object, double, List<ui.Vertices>)? _base;
   List<ui.Vertices> base(List<(List<Offset>, Color)> lines, double width, double px) {
     final hit = _base;
-    if (hit != null && identical(hit.$1, lines) && hit.$2 == width) return hit.$3;
+    // while the zoom glides the ready one goes along: a twentieth of the width is not seen
+    if (hit != null && identical(hit.$1, lines) && (hit.$2 / width - 1).abs() < .05) return hit.$3;
     for (final v in hit?.$3 ?? const <ui.Vertices>[]) {
       v.dispose();
     }
@@ -150,9 +151,11 @@ class TrackShape {
   }
 
   static void addLines(Ribbon r, List<(List<Offset>, Color)> lines, double width, Color? one, double px) {
+    double? way; // the direction the line before came in with, when this one goes on from it
     for (final (n, (pts, col)) in lines.indexed) {
       final on = n + 1 < lines.length && lines[n + 1].$1.first == pts.last;
-      r.add(pts, width, one ?? col, end: !on, px: px);
+      final a = r.add(pts, width, one ?? col, from: way, end: !on, px: px);
+      way = on ? a : null;
     }
   }
 }

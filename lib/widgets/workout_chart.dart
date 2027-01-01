@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
@@ -1233,20 +1234,11 @@ class _ChartPainter extends CustomPainter {
 
     canvas.save();
     canvas.clipRect(plot);
-    _grid(canvas);
-    _elevation(canvas);
-    _pauses(canvas);
-    _laps(canvas);
-    if (showHr) _hrMaxLine(canvas);
+    // ready strips go along with the chart; while they are not there yet, or the zoom changes,
+    // everything is drawn as it is
+    if (!_Strips.lay(canvas, this, size)) _moving(canvas);
+    if (showHr) _hrMaxWord(canvas);
     _cursorLine(canvas);
-    if (showEff) _effLine(canvas);
-    if (showPower) _powerLine(canvas);
-    if (showCadence) _cadence(canvas);
-    if (showPace) _line(canvas, 'pace', series.paceMin, yPace, (speedMode, speedTop, paceLo, paceHi), paceColor, 2.0,
-        gapColor: paceColor, keep: series.paceExtSet);
-    if (showHr) _line(canvas, 'hr', series.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), (hrLo, hrHi), hrColor, 2.2,
-        keep: series.hrExtSet,
-        gapColor: pal.hrGap);
     _selection(canvas);
     _excludedLaps(canvas);
     _valueLabels(canvas);
@@ -1257,6 +1249,63 @@ class _ChartPainter extends CustomPainter {
 
     _axes(canvas, size);
   }
+
+  /// What goes along with the chart and depends on nothing but its place and zoom.
+  void _moving(Canvas canvas) {
+    _grid(canvas);
+    _elevation(canvas);
+    _pauses(canvas);
+    _laps(canvas);
+    if (showHr) _hrMaxLine(canvas);
+    if (showEff) _effLine(canvas);
+    if (showPower) _powerLine(canvas);
+    if (showCadence) _cadence(canvas);
+    if (showPace) _line(canvas, 'pace', series.paceMin, yPace, (speedMode, speedTop, paceLo, paceHi), paceColor, 2.0,
+        gapColor: paceColor, keep: series.paceExtSet);
+    if (showHr) _line(canvas, 'hr', series.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), (hrLo, hrHi), hrColor, 2.2,
+        keep: series.hrExtSet,
+        gapColor: pal.hrGap);
+  }
+
+  /// The same chart, [width] px of it from the place [x] (px of the strip of the whole workout), at
+  /// the left edge of the canvas.
+  void _stretch(Canvas canvas, double x, double width) {
+    final p = _ChartPainter(
+        gliding: true,
+        plotTop: plotTop,
+        hrLo: hrLo,
+        hrHi: hrHi,
+        speedTop: speedTop,
+        pace: pace,
+        series: series,
+        zones: zones,
+        showCadence: showCadence,
+        d0: x / pps,
+        pps: pps,
+        pal: pal,
+        excluded: const {},
+        left: 0,
+        right: 0,
+        lang: lang,
+        showHr: showHr,
+        showPace: showPace,
+        showEff: showEff,
+        showPower: showPower,
+        curve: curve,
+        lapFlags: lapFlags);
+    p
+      ..plot = Rect.fromLTWH(0, plot.top, width, plot.height)
+      ..t0 = series.fromD(p.d0)
+      ..t1 = series.fromD(p.d0 + width / pps)
+      .._ranges()
+      .._moving(canvas);
+  }
+
+  /// Everything the look of [_moving] depends on.
+  List<Object?> _stripKey() => [
+        series, series.byDistance, pal, lang, plot.top, plot.bottom, hrLo, hrHi, speedTop, pace, speedMode, zones.hrMax, //
+        showHr, showPace, showCadence, showEff, showPower, curve, lapFlags, GrainFade.now,
+      ];
 
   void _ground(Canvas canvas, Size size) {
     // 2 px gaps (a tone darker) above the chart and above the time / km band, a raised plate
@@ -1731,6 +1780,10 @@ class _ChartPainter extends CustomPainter {
     // and gaps at the edges are bridged too
     var a2 = math.max(0, (a ~/ step) * step - 2 * step),
         b2 = math.min(series.length - 1, b + 2 * step);
+    // dashes start anew at the same points of the workout, whatever stretch is laid out: the
+    // strips meet without a break
+    const mend = 64;
+    if (dashedAll) a2 = (a2 ~/ mend) * mend;
     while (a2 > 0 && v[a2].isNaN) {
       a2--;
     }
@@ -1775,7 +1828,15 @@ class _ChartPainter extends CustomPainter {
     for (var k = 0; k < runs.length; k++) {
       final r = runs[k];
       if (dashedAll) {
-        _dashInto(solid.at, r, 6, 4);
+        final ix = runIdx[k];
+        for (var n = 0; n < r.length - 1;) {
+          var m = n + 1;
+          while (m < r.length - 1 && ix[m] % mend != 0) {
+            m++;
+          }
+          _dashInto(solid.at, r.sublist(n, m + 1), 6, 4);
+          n = m;
+        }
       } else if (curve <= 0 || r.length < 3) {
         solid.addLine(dense(r));
       } else {
@@ -1875,7 +1936,12 @@ class _ChartPainter extends CustomPainter {
           ..color = hrColor.withOpacity(.75)
           ..strokeWidth = 1.3
           ..strokeCap = StrokeCap.round);
-    _text(c, '${tr('макс', 'max')} ${zones.hrMax}', Offset(plot.left + 4, y - 13), hrColor, 9.5);
+  }
+
+  void _hrMaxWord(Canvas c) {
+    final m = zones.hrMax.toDouble();
+    if (m < hrLo || m > hrHi) return;
+    _text(c, '${tr('макс', 'max')} ${zones.hrMax}', Offset(plot.left + 4, yHr(m) - 13), hrColor, 9.5);
   }
 
   /// Appends a dashed version of polyline [pts] to [out] (cheap: no PathMetrics).
@@ -2273,6 +2339,75 @@ class _ChartPainter extends CustomPainter {
       old.showEff != showEff ||
       old.showPower != showPower ||
       old.curve != curve;
+}
+
+/// The moving part of the chart in ready strips, side by side: while it goes sideways they are only
+/// put in their places. Drawing the lines, the ground and the grid anew took half of every frame.
+class _Strips {
+  static const _px = 384; // width of a strip, dots of the screen
+  static const _pad = 1; // dots more on each side, for the places between the dots
+  static final _made = <int, ui.Image>{};
+  static List<Object?> _key = const [];
+  static double _pps = 0, _dpr = 0;
+
+  static void _clear() {
+    for (final i in _made.values) {
+      i.dispose();
+    }
+    _made.clear();
+  }
+
+  /// True: the strips lie in their places. One strip a frame is made, the nearest ones ahead.
+  static bool lay(Canvas c, _ChartPainter p, Size size) {
+    if (!_ChartPainter._samePps(p.pps, _ChartPainter._lastPps)) return false;
+    final dpr = WidgetsBinding.instance.platformDispatcher.views.first.devicePixelRatio;
+    final key = p._stripKey();
+    if (!listEquals(key, _key) || !_ChartPainter._samePps(p.pps, _pps) || dpr != _dpr) {
+      _clear();
+      _key = key;
+      _pps = p.pps;
+      _dpr = dpr;
+    }
+    final plot = p.plot, x0 = p._d0 * p.pps, w = _px / dpr;
+    final a = (x0 / w).floor(), b = ((x0 + plot.width) / w).ceil() - 1;
+    // the strip is made for its place between the dots at rest: the same sharpness as when drawn
+    final fx = plot.left * dpr % 1, top = (plot.top * dpr).floor(), h = (plot.bottom * dpr).ceil() - top;
+    for (final n in [for (var n = a; n <= b; n++) n, b + 1, a - 1]) {
+      if (_made.containsKey(n)) continue;
+      final rec = ui.PictureRecorder(), k = Canvas(rec);
+      k.translate(_pad + 0.0, -top.toDouble());
+      k.scale(dpr);
+      // more than the strip: a flag or the word of a pause may reach in from the one beside it
+      const more = 60.0;
+      k.clipRect(Rect.fromLTRB(-_pad / dpr, plot.top, w + _pad / dpr, plot.bottom));
+      k.translate(fx / dpr - more, 0);
+      p._stretch(k, n * w - more, w + 2 * more);
+      final pic = rec.endRecording();
+      _made[n] = pic.toImageSync(_px + 2 * _pad, h);
+      pic.dispose();
+      break;
+    }
+    _made.removeWhere((n, i) {
+      final far = n < a - 2 || n > b + 2;
+      if (far) i.dispose();
+      return far;
+    });
+    for (var n = a; n <= b; n++) {
+      if (!_made.containsKey(n)) return false;
+    }
+    final glide = p.gliding, paint = glide ? _slidePaint : _plainPaint;
+    for (var n = a; n <= b; n++) {
+      // dots of the screen from its left edge; whole ones at rest
+      var at = plot.left * dpr - fx + (n * w - x0) * dpr;
+      if (!glide) at = at.roundToDouble();
+      c.drawImageRect(_made[n]!, Rect.fromLTWH(_pad + 0.0, 0, _px + 0.0, h + 0.0),
+          Rect.fromLTWH(at / dpr, top / dpr, w, h / dpr), paint);
+    }
+    return true;
+  }
+
+  static final _plainPaint = Paint()..filterQuality = FilterQuality.none;
+  static final _slidePaint = Paint()..filterQuality = FilterQuality.low;
 }
 
 /// A line of the chart for a stretch of the workout, in px from [from] on the strip of the whole

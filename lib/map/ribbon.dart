@@ -60,8 +60,10 @@ class Ribbon {
   }
 
   /// The line through [pts], [width] wide. [end]: false, when the next line goes on from its end
-  /// and covers it with its own round start. [px]: how large one unit is on the screen.
-  void add(List<Offset> pts, double width, Color color, {bool start = true, bool end = true, double px = 1}) {
+  /// and covers it with its own round start. [from]: the direction the line before came in with, no
+  /// round start is needed when this one goes straight on. Gives the direction at the end.
+  /// [px]: how large one unit is on the screen.
+  double? add(List<Offset> pts, double width, Color color, {double? from, bool end = true, double px = 1}) {
     final r = width / 2, c = color.toARGB32();
     final fine = math.pi / math.max(5, (r * px * 2.4).ceil()); // the steps of the round parts
     var i = 0;
@@ -97,7 +99,7 @@ class Ribbon {
         if (ang != null) {
           // the outer side of the turn is round
           _fan(p.dx, p.dy, r, ang + (turn > 0 ? -math.pi / 2 : math.pi / 2), turn, c, fine);
-        } else if (start) {
+        } else if (from == null || math.cos(u - from) < .985) {
           _fan(p.dx, p.dy, r, u + math.pi / 2, math.pi, c, fine);
         }
         _grow(4, 6);
@@ -115,6 +117,7 @@ class Ribbon {
       i = k;
     }
     if (end && ang != null) _fan(pts.last.dx, pts.last.dy, r, ang - math.pi / 2, math.pi, c, fine);
+    return ang;
   }
 
   /// What has been added so far, ready to be drawn; the ribbon is empty again.
