@@ -10,9 +10,11 @@ import 'package:flutter/rendering.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/faults.dart';
 import '../l10n.dart';
 import '../models/hr_zones.dart';
 import '../models/palette.dart';
+import '../models/workout_point.dart';
 import '../services/folder_store.dart';
 import '../services/series_processor.dart';
 import '../services/workout_loader.dart';
@@ -94,55 +96,60 @@ class AnItem {
       );
 }
 
+/// The figures of all the workouts, by uri|modified, as they are kept.
+const kAnalysisCache = 'an_cache';
+
 /// Parses one file and works out its figures. Top-level: runs in an isolate.
-Future<AnItem> _analyse(String path, HrZones zones, Map<String, List<int>> excl) => Isolate.run(() async {
-      final d = await WorkoutLoader.load(path);
-      final s = SeriesProcessor.process(d, smoothing: 0);
-      final key = d.startTime?.millisecondsSinceEpoch.toString() ?? d.sourceName;
-      final ex = (excl[key] ?? const <int>[]).toSet();
-      final z = zones.useWatch && d.watchZones.length >= 4
-          ? zones.fromWatch(d.watchZones, max: d.watchMax, lthr: d.watchLthr, rest: d.watchRest)
-          : zones;
-      final w = WorkStats.of(s, ex, z);
-      final tot = w.zoneSec.fold(0.0, (a, x) => a + x);
-      var dist = 0.0, beats = 0.0;
-      for (final l in s.laps) {
-        if (ex.contains(l.index)) continue;
-        final hr = l.avgHr, pace = l.pace;
-        if (hr == null || hr <= 0 || pace == null || pace >= 10 || l.timeSec <= 30) continue;
-        dist += l.distanceM;
-        beats += hr * l.timeSec / 60;
-      }
-      final st = d.startTime ?? WorkoutNaming.firstTime(d);
-      // pulse and pace of the working laps
-      var lapSec = 0.0, lapM = 0.0, hrSec = 0.0, hrSum = 0.0;
-      for (final l in s.laps) {
-        if (ex.contains(l.index)) continue;
-        lapSec += l.timeSec;
-        lapM += l.distanceM;
-        final h = l.avgHr;
-        if (h != null && h > 0) {
-          hrSec += l.timeSec;
-          hrSum += h * l.timeSec;
-        }
-      }
-      return AnItem(
-        start: st?.millisecondsSinceEpoch,
-        sport: d.sport,
-        km: d.totalDistanceM / 1000,
-        drift: w.driftPct,
-        zonePct: tot > 0 ? [for (final x in w.zoneSec) x / tot] : const [],
-        eff: beats > 100 ? dist / beats : null,
-        sec: d.durationSec,
-        hr: hrSec > 0 ? hrSum / hrSec : null,
-        pace: lapM > 50 && lapSec > 0 ? lapSec / 60 / (lapM / 1000) : null,
-        part: s.laps.any((l) => ex.contains(l.index)),
-        vo2: d.garmin['vo2max'],
-        te: d.garmin['te'],
-        ate: d.garmin['anaerobicTe'],
-        kind: WorkoutNaming.kindCode(s, z, ex),
-      );
-    });
+Future<AnItem> _analyse(String path, HrZones zones, Map<String, List<int>> excl) =>
+    Isolate.run(() async => analyseWorkout(await WorkoutLoader.load(path), zones, excl));
+
+AnItem analyseWorkout(WorkoutData d, HrZones zones, Map<String, List<int>> excl) {
+  final s = SeriesProcessor.process(d, smoothing: 0);
+  final key = d.startTime?.millisecondsSinceEpoch.toString() ?? d.sourceName;
+  final ex = (excl[key] ?? const <int>[]).toSet();
+  final z = zones.useWatch && d.watchZones.length >= 4
+      ? zones.fromWatch(d.watchZones, max: d.watchMax, lthr: d.watchLthr, rest: d.watchRest)
+      : zones;
+  final w = WorkStats.of(s, ex, z);
+  final tot = w.zoneSec.fold(0.0, (a, x) => a + x);
+  var dist = 0.0, beats = 0.0;
+  for (final l in s.laps) {
+    if (ex.contains(l.index)) continue;
+    final hr = l.avgHr, pace = l.pace;
+    if (hr == null || hr <= 0 || pace == null || pace >= 10 || l.timeSec <= 30) continue;
+    dist += l.distanceM;
+    beats += hr * l.timeSec / 60;
+  }
+  final st = d.startTime ?? WorkoutNaming.firstTime(d);
+  // pulse and pace of the working laps
+  var lapSec = 0.0, lapM = 0.0, hrSec = 0.0, hrSum = 0.0;
+  for (final l in s.laps) {
+    if (ex.contains(l.index)) continue;
+    lapSec += l.timeSec;
+    lapM += l.distanceM;
+    final h = l.avgHr;
+    if (h != null && h > 0) {
+      hrSec += l.timeSec;
+      hrSum += h * l.timeSec;
+    }
+  }
+  return AnItem(
+    start: st?.millisecondsSinceEpoch,
+    sport: d.sport,
+    km: d.totalDistanceM / 1000,
+    drift: w.driftPct,
+    zonePct: tot > 0 ? [for (final x in w.zoneSec) x / tot] : const [],
+    eff: beats > 100 ? dist / beats : null,
+    sec: d.durationSec,
+    hr: hrSec > 0 ? hrSum / hrSec : null,
+    pace: lapM > 50 && lapSec > 0 ? lapSec / 60 / (lapM / 1000) : null,
+    part: s.laps.any((l) => ex.contains(l.index)),
+    vo2: d.garmin['vo2max'],
+    te: d.garmin['te'],
+    ate: d.garmin['anaerobicTe'],
+    kind: WorkoutNaming.kindCode(s, z, ex),
+  );
+}
 
 /// "Analysis" tab: the chosen workouts of the folder side by side —
 /// heart-rate drift, time in zones and pace on the pulse (metres per beat).
@@ -167,7 +174,7 @@ class AnalysisView extends StatefulWidget {
 }
 
 class _AnalysisViewState extends State<AnalysisView> {
-  static const _kSel = 'an_sel', _kSport = 'an_sport', _kCache = 'an_cache';
+  static const _kSel = 'an_sel', _kSport = 'an_sport', _kCache = kAnalysisCache;
   static const _cats = ['run', 'bike', 'hike', 'walk', 'swim', 'other'];
 
   final Map<String, AnItem> _cache = {}; // by uri|modified
@@ -211,7 +218,9 @@ class _AnalysisViewState extends State<AnalysisView> {
     try {
       _folder = await FolderStore.list(dir: FolderStore.uri);
       _listed = true;
-    } catch (_) {}
+    } catch (e) {
+      Faults.add('folder', e);
+    }
     final pr = await SharedPreferences.getInstance();
     try {
       final raw = pr.getString(_kCache);
@@ -223,7 +232,9 @@ class _AnalysisViewState extends State<AnalysisView> {
         }
         _cache.addAll(_read);
       }
-    } catch (_) {}
+    } catch (e) {
+      Faults.add('analysis', e);
+    }
     _sport = pr.getString(_kSport) ?? 'all';
     final saved = pr.getStringList(_kSel);
     for (final k in pr.getKeys().where((k) => k.startsWith('excl_'))) {
@@ -348,7 +359,8 @@ class _AnalysisViewState extends State<AnalysisView> {
         if (path == null) throw 'no copy';
         final it = await _analyse(path, widget.zones, _excl);
         _cache[_key(f)] = it;
-      } catch (_) {
+      } catch (e) {
+        Faults.add('analysis', e);
         _failed.add(_key(f));
       }
       if (path != null) {

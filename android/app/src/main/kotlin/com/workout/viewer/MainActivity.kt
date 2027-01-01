@@ -268,7 +268,7 @@ class MainActivity : FlutterActivity() {
         // share a picture made by the app (the VO2max card) through the system share sheet
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/share")
             .setMethodCallHandler { call, result ->
-                if (call.method != "image") {
+                if (call.method != "image" && call.method != "text") {
                     result.notImplemented()
                     return@setMethodCallHandler
                 }
@@ -276,7 +276,7 @@ class MainActivity : FlutterActivity() {
                     val f = File(call.argument<String>("path")!!)
                     val uri = FileProvider.getUriForFile(this, "$packageName.share", f)
                     val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "image/png"
+                        type = if (call.method == "text") "text/plain" else "image/png"
                         putExtra(Intent.EXTRA_STREAM, uri)
                         clipData = android.content.ClipData.newRawUri("", uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

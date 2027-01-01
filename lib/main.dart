@@ -8,11 +8,13 @@ import 'l10n.dart';
 import 'screens/viewer_screen.dart';
 import 'widgets/vol.dart';
 import 'widgets/window_frame.dart';
+import 'services/faults.dart';
 import 'services/premium.dart';
 import 'services/settings_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  Faults.watch();
   // The screen of a phone reads the finger oftener than it is drawn, one time or two for a frame: an
   // even move came out jerky. Now one place is worked out for every frame.
   GestureBinding.instance

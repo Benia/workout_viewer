@@ -40,7 +40,7 @@ void main() {
       ];
 
   test('loops run several times are one common stretch', () async {
-    final paths = await put([_track(1000, _loops(3, 400, .3), 4), _track(2000, _loops(2, 600, -.4), 3)]);
+    final paths = await put([_track(1000000, _loops(3, 400, .3), 4), _track(2000000, _loops(2, 600, -.4), 3)]);
     final segs = await SegService.find(paths);
     expect(segs, isNotEmpty);
     expect(segs.first.t, [1, 0]); // the newest is the reference
@@ -51,14 +51,24 @@ void main() {
     }
   });
 
+  test('two files of one workout count once', () async {
+    final a = _track(1000000, _loops(2, 400, .3), 4), b = _track(2000000, _loops(2, 600, -.4), 3);
+    final segs = await SegService.find(await put([a, a, b]));
+    expect(segs, isNotEmpty);
+    for (final s in segs) {
+      expect(s.t, [2, 0]);
+    }
+    expect(await SegService.find(await put([a, a])), isEmpty);
+  });
+
   test('the same road the other way is not common', () async {
     final way = [for (var i = 0; i < 120; i++) (i * 10.0, 0.0)];
-    final paths = await put([_track(1000, way, 4), _track(2000, way.reversed.toList(), 3)]);
+    final paths = await put([_track(1000000, way, 4), _track(2000000, way.reversed.toList(), 3)]);
     expect(await SegService.find(paths), isEmpty);
   });
 
   test('the older workout beside the open one', () async {
-    final paths = await put([_track(1000, _loops(1, 500, .3), 4), _track(2000, _loops(1, 800, -.4), 3)]);
+    final paths = await put([_track(1000000, _loops(1, 500, .3), 4), _track(2000000, _loops(1, 800, -.4), 3)]);
     final old = (await SegService.load(paths[0]))!, mine = (await SegService.load(paths[1]))!;
     // the loop: 1000 m after 500 m and after 800 m
     final r = Rival.of(mine, 80, 180, old, 50, 150)!;

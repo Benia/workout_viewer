@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'faults.dart';
 import '../models/workout_point.dart';
 import 'folder_store.dart';
 import 'workout_loader.dart';
@@ -51,7 +52,7 @@ class SegRaw {
 }
 
 /// Thins the points of a workout to one per 10 m and writes them as JSON; null without a usable GPS track.
-String? _trackJson(WorkoutData d) {
+String? trackJson(WorkoutData d) {
   final la = <int>[], lo = <int>[], di = <int>[], ts = <int>[], hr = <int>[];
   var lastD = -1e9, hrSum = 0.0, hrN = 0;
   for (final p in d.points) {
@@ -85,7 +86,7 @@ String? _trackJson(WorkoutData d) {
 
 Future<String?> _extract(String path) => Isolate.run(() async {
       final d = await WorkoutLoader.load(path);
-      return _trackJson(d);
+      return trackJson(d);
     });
 
 /// Cache of the thinned routes (one small file per workout) and the search itself.
@@ -120,7 +121,9 @@ class SegService {
     try {
       local = await FolderStore.read(f, own: true);
       if (local != null) json = await _extract(local);
-    } catch (_) {}
+    } catch (e) {
+      Faults.add('stretches', e);
+    }
     if (local != null) {
       try {
         await File(local).delete();
@@ -129,6 +132,19 @@ class SegService {
     if (local == null) return null; // not read: another time
     await cache.writeAsString(json ?? _noTrack);
     return json == null ? null : cache.path;
+  }
+
+  /// What is kept of the workout as it is; null when nothing is.
+  static Future<String?> kept(FolderFile f) async {
+    final c = File('${(await _dir()).path}/${_name(keyOf(f))}.json');
+    return await c.exists() ? c.readAsString() : null;
+  }
+
+  /// Keeps the route [json] (null: no track) of the workout; the path of it.
+  static Future<String?> keep(FolderFile f, String? json) async {
+    final c = File('${(await _dir()).path}/${_name(keyOf(f))}.json');
+    await c.writeAsString(json ?? _noTrack);
+    return json == null ? null : c.path;
   }
 
   /// Removes cached routes of workouts that are no longer in the folder.
@@ -145,7 +161,8 @@ class SegService {
   static Future<SegTrack?> load(String path) async {
     try {
       return SegTrack.fromJson(await File(path).readAsString());
-    } catch (_) {
+    } catch (e) {
+      Faults.add('stretches', e);
       return null;
     }
   }
@@ -154,9 +171,11 @@ class SegService {
   static Future<List<SegRaw>> find(List<String> paths) => Isolate.run(() async {
         final trs = <SegTrack>[];
         final idx = <int>[]; // index in [paths]
+        final seen = <int>{};
         for (var i = 0; i < paths.length; i++) {
           final t = SegTrack.fromJson(await File(paths[i]).readAsString());
-          if (t != null) {
+          // a copy of a workout that is there already (another file, the same minute of the start)
+          if (t != null && (t.startMs == 0 || seen.add(t.startMs ~/ 60000))) {
             trs.add(t);
             idx.add(i);
           }

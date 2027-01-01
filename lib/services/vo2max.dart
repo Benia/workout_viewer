@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'faults.dart';
 import 'folder_store.dart';
 import 'workout_loader.dart';
 
@@ -242,7 +243,8 @@ class Vo2History {
         _again = false;
         await _scan();
       } while (_again);
-    } catch (_) {
+    } catch (e) {
+      Faults.add('vo2', e);
     } finally {
       _busy = false;
       state.value = Vo2State(state.value.points);
@@ -259,7 +261,8 @@ class Vo2History {
     final List<FolderFile> files;
     try {
       files = await FolderStore.list(dir: dir);
-    } catch (_) {
+    } catch (e) {
+      Faults.add('folder', e);
       // the folder did not answer: everything read before stays
       state.value = Vo2State(_points(cache));
       return;
@@ -284,7 +287,8 @@ class Vo2History {
           final r = await _probe(path);
           cache[_keyOf(f)] = [r[0], r[1]];
         }
-      } catch (_) {
+      } catch (e) {
+        Faults.add('vo2', e);
         cache[_keyOf(f)] = [null, null]; // cannot be read: not tried again
       }
       if (path != null) {
@@ -299,6 +303,21 @@ class Vo2History {
       state.value = Vo2State(pts, busy: true, done: done, total: fresh.length);
     }
     if (fresh.isNotEmpty) await _save(cache);
+  }
+
+  /// What is kept of a file, [start in ms, VO₂max or null]; null when it was not read yet.
+  static Future<List<dynamic>?> kept(FolderFile f) async => (await _load())[_keyOf(f)];
+
+  /// Keeps the figures of a file read elsewhere; [keptAll] writes them down and shows them.
+  static Future<void> keep(FolderFile f, int? startMs, double? vo2) async {
+    final c = await _load();
+    c[_keyOf(f)] = [startMs, vo2];
+  }
+
+  static Future<void> keptAll() async {
+    final c = await _load();
+    await _save(c);
+    if (!_busy) state.value = Vo2State(_points(c));
   }
 
   /// One point per day: the last run of the day.

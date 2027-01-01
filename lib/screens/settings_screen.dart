@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../services/faults.dart';
 import '../flavor.dart';
 import '../l10n.dart';
 import '../services/workout_naming.dart';
@@ -18,6 +19,7 @@ import '../widgets/vol.dart';
 import '../widgets/folder_pick.dart';
 import '../widgets/summary_view.dart' show SummaryCard, blockListPad;
 import '../widgets/update_ui.dart';
+import 'check_screen.dart';
 import 'import_screen.dart';
 import 'zones_screen.dart';
 import 'paywall_screen.dart';
@@ -233,7 +235,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _backupMsg = '${tr('Восстановлено значений', 'Values restored')}: $n';
         });
       }
-    } catch (_) {
+    } catch (e) {
+      Faults.add('settings', e);
       if (mounted) setState(() => _backupMsg = tr('Не удалось восстановить.', 'Could not restore.'));
     }
   }
@@ -399,6 +402,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   style: TextStyle(color: pal.pace, fontSize: 13, fontWeight: FontWeight.w600)),
             ),
         ]),
+        if (isLab)
+          SummaryCard(pal: pal, icon: Icons.fact_check_outlined, title: tr('Самопроверка', 'Self-check'), children: [
+            _row(Icons.play_arrow, tr('Проверить все тренировки', 'Check all the workouts'),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CheckScreen()))),
+            _note(tr(
+                'Читается ли файл, есть ли трек, не потерялась ли тренировка в «Анализе», участках и VO₂max. Испорченные записи исправляет сама.',
+                'Whether the file can be read and has a track, whether the workout was lost in the analysis, the stretches or VO₂max. Spoilt records are put right.')),
+          ]),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Center(

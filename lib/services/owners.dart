@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'faults.dart';
 import '../models/workout_point.dart';
 import 'fit_parser.dart';
 import 'folder_store.dart';
@@ -74,7 +75,8 @@ class Owners {
       final w = await watchesOf(await FolderStore.list());
       await mark(w.values.where((d) => d.isNotEmpty).toSet(), mine: true, onlyNew: true);
       return true;
-    } catch (_) {
+    } catch (e) {
+      Faults.add('folder', e);
       return false;
     }
   }
@@ -87,7 +89,9 @@ class Owners {
     final seen = <String, String>{};
     try {
       (jsonDecode(p.getString(_seenK) ?? '{}') as Map<String, dynamic>).forEach((k, v) => seen[k] = '$v');
-    } catch (_) {}
+    } catch (e) {
+      Faults.add('settings', e);
+    }
     final fresh = [
       for (final f in files)
         if (!seen.containsKey(_seenKey(f)) && RegExp(r'\.(fit|zip|gz)$', caseSensitive: false).hasMatch(f.name)) f,

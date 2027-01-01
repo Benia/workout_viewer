@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../services/faults.dart';
 import '../flavor.dart';
 import '../l10n.dart';
 import '../models/hr_zones.dart';
@@ -232,7 +233,9 @@ class _ViewerScreenState extends State<ViewerScreen>
       try {
         final path = await _channel.invokeMethod<String>('getInitialFile');
         if (path != null) _openPath(path);
-      } catch (_) {}
+      } catch (e) {
+        Faults.add('open', e);
+      }
     });
   }
 
@@ -461,6 +464,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       // the sample is someone else's run: not into the user's folder, analysis and VO₂max history
       if (!sample) _settle(path, r.data, r.series, own: own, inFolder: inFolder);
     } catch (e) {
+      Faults.add('open', e);
       if (!mounted) return;
       setState(() {
         _error = e.toString();
@@ -508,7 +512,8 @@ class _ViewerScreenState extends State<ViewerScreen>
           if (job.own == true) Vo2History.refresh();
           return;
         }
-      } catch (_) {
+      } catch (e) {
+        Faults.add('open', e);
         return;
       }
     }
@@ -598,7 +603,8 @@ class _ViewerScreenState extends State<ViewerScreen>
           : '${tr('Перенесено в папку', 'Moved to the folder')} ${was ? FolderStore.guestsDir : FolderStore.tracksDir}${n > 1 ? ': $n' : ''}');
       _loadFolder();
       Vo2History.refresh();
-    } catch (_) {
+    } catch (e) {
+      Faults.add('save', e);
       say(failed);
     }
   }
@@ -617,7 +623,8 @@ class _ViewerScreenState extends State<ViewerScreen>
         final tmp = p.join((await getTemporaryDirectory()).path, inner);
         await File(tmp).writeAsBytes(bytes);
         path = tmp;
-      } catch (_) {
+      } catch (e) {
+        Faults.add('open', e);
         return null;
       }
     }
@@ -628,7 +635,8 @@ class _ViewerScreenState extends State<ViewerScreen>
         final tmp = p.join((await getTemporaryDirectory()).path, p.basenameWithoutExtension(path));
         await File(tmp).writeAsBytes(tidyFile(b, '', null) ?? b);
         path = tmp;
-      } catch (_) {
+      } catch (e) {
+        Faults.add('open', e);
         return null;
       }
     }
@@ -685,14 +693,17 @@ class _ViewerScreenState extends State<ViewerScreen>
       }
       await SettingsStore.saveRecent(list);
       if (mounted) setState(() => _recent = list);
-    } catch (_) {}
+    } catch (e) {
+      Faults.add('open', e);
+    }
   }
 
   Future<void> _loadFolder() async {
     try {
       final l = await FolderStore.list();
       if (mounted) setState(() => _folder = l);
-    } catch (_) {
+    } catch (e) {
+      Faults.add('folder', e);
       if (mounted) setState(() => _folder = []);
     }
   }
@@ -702,7 +713,9 @@ class _ViewerScreenState extends State<ViewerScreen>
     String? path;
     try {
       path = await FolderStore.read(f);
-    } catch (_) {}
+    } catch (e) {
+      Faults.add('folder', e);
+    }
     if (!mounted) return;
     if (path == null) {
       setState(() {
@@ -768,7 +781,9 @@ class _ViewerScreenState extends State<ViewerScreen>
     var guests = <FolderFile>[];
     try {
       guests = await FolderStore.guests();
-    } catch (_) {}
+    } catch (e) {
+      Faults.add('folder', e);
+    }
     if (!mounted) return;
     showModalBottomSheet(
       sheetAnimationStyle: AnimationStyle.noAnimation,
@@ -842,7 +857,8 @@ class _ViewerScreenState extends State<ViewerScreen>
       final f = File('${dir.path}/runkee-$day.png');
       await f.writeAsBytes(bd.buffer.asUint8List());
       await _shareChannel.invokeMethod('image', {'path': f.path});
-    } catch (_) {
+    } catch (e) {
+      Faults.add('share', e);
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(tr('Не удалось поделиться.', 'Could not share.'))));

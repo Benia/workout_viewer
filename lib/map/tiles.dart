@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import '../services/faults.dart';
 import '../services/frame_meter.dart';
 import 'ground.dart';
 
@@ -76,7 +77,8 @@ class MapData extends ChangeNotifier {
           _tiles.remove(_tiles.keys.first);
         }
         _again.remove(id);
-      }, onError: (Object _) {
+      }, onError: (Object e) {
+        Faults.add('map', e);
         _again[id] = DateTime.now().add(const Duration(seconds: 6));
         Timer(const Duration(seconds: 7), notifyListeners); // once more, if it is still on the screen
       }).whenComplete(() {

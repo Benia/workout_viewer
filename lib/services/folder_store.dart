@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'faults.dart';
 
 /// A file in the workouts folder.
 class FolderFile {
@@ -195,7 +196,8 @@ class FolderStore {
       final ok = await _ch.invokeMethod<bool>(
           'write', {'tree': u, 'name': fileName, 'path': localPath, 'overwrite': overwrite});
       return ok ?? false;
-    } catch (_) {
+    } catch (e) {
+      Faults.add('save', e);
       return false;
     }
   }
@@ -210,7 +212,8 @@ class FolderStore {
   static Future<String?> move(FolderFile f, String dir) async {
     try {
       return await _ch.invokeMethod<String>('move', {'uri': f.uri, 'name': f.name, 'tree': dir});
-    } catch (_) {
+    } catch (e) {
+      Faults.add('save', e);
       return null;
     }
   }
@@ -221,7 +224,9 @@ class FolderStore {
       for (final f in await list(all: true, dir: dir)) {
         if (f.name == fileName) return f;
       }
-    } catch (_) {} // the folder did not answer
+    } catch (e) {
+      Faults.add('folder', e);
+    } // the folder did not answer
     return null;
   }
 }

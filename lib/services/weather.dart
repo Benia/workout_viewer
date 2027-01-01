@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'faults.dart';
 import '../models/workout_point.dart';
 
 /// Weather at one moment. What the source does not give is null and is not shown.
@@ -111,7 +112,8 @@ class WeatherService {
             jsonEncode({'s': w.start.toJson(), 'e': w.end.toJson(), 'src': w.source}));
       }
       return w;
-    } catch (_) {
+    } catch (e) {
+      Faults.add('weather', e);
       return null;
     }
   }

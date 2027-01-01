@@ -5,6 +5,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/faults.dart';
 import '../flavor.dart';
 import '../l10n.dart';
 import '../models/palette.dart';
@@ -13,6 +14,7 @@ import '../services/rival.dart';
 import '../services/segments.dart';
 import 'night_map.dart';
 import 'summary_view.dart' show blockDeco, blockGap, blockListPad;
+import 'vol.dart';
 
 String _len(double m) => m >= 1000
     ? '${Lang.num((m / 1000).toStringAsFixed(2))} ${tr('км', 'km')}'
@@ -43,12 +45,18 @@ class SegView {
   const SegView(this.seg, this.paths, this.files);
 }
 
-/// The workout [ref] is to be opened with [rival] beside it; [from] is the stretch it was chosen on.
-typedef OnRival = void Function(FolderFile ref, int refStartMs, Rival rival, SegView from);
+/// The workout [file] is to be opened with [rival] beside it; [from] is the stretch they were chosen on.
+typedef OnRival = void Function(FolderFile file, int startMs, Rival rival, SegView from);
 
 /// "Common stretches" block of the Analysis tab: stretches of route that several workouts
 /// of the chosen kind share, found by the GPS tracks. A tap opens the comparison.
 class SegmentsBlock extends StatefulWidget {
+  /// The routes kept were changed: the stretches found before no longer count.
+  static void forget() {
+    _SegmentsBlockState._memo.clear();
+    _SegmentsBlockState._seen = null;
+  }
+
   final List<FolderFile> files; // workouts of the chosen kind
   final String label; // the kind, for the heading
   final Palette pal;
@@ -153,7 +161,8 @@ class _SegmentsBlockState extends State<SegmentsBlock> {
       var segs = <SegRaw>[];
       try {
         segs = paths.length < 2 ? <SegRaw>[] : await SegService.find(paths);
-      } catch (_) {
+      } catch (e) {
+        Faults.add('stretches', e);
         whole = false;
       }
       found = segs;
@@ -269,10 +278,9 @@ class SegmentScreen extends StatefulWidget {
 class _Row {
   final SegTrack tr;
   final int a0, a1;
-  final bool ref;
   final SegStat stat;
   final FolderFile? file;
-  _Row(this.tr, this.a0, this.a1, this.ref, this.stat, this.file);
+  _Row(this.tr, this.a0, this.a1, this.stat, this.file);
   DateTime get when => DateTime.fromMillisecondsSinceEpoch(tr.startMs);
   String get id => '${tr.startMs}';
 }
@@ -299,7 +307,7 @@ class _SegmentScreenState extends State<SegmentScreen> {
     for (var i = 0; i < s.t.length; i++) {
       final t = await SegService.load(widget.view.paths[s.t[i]]);
       if (t == null || s.a1[i] >= t.n) continue;
-      rows.add(_Row(t, s.a0[i], s.a1[i], i == 0, segStat(t, s.a0[i], s.a1[i]), widget.view.files[widget.view.paths[s.t[i]]]));
+      rows.add(_Row(t, s.a0[i], s.a1[i], segStat(t, s.a0[i], s.a1[i]), widget.view.files[widget.view.paths[s.t[i]]]));
     }
     rows.sort((a, b) => b.tr.startMs.compareTo(a.tr.startMs));
     if (!mounted) return;
@@ -309,10 +317,13 @@ class _SegmentScreenState extends State<SegmentScreen> {
     });
   }
 
-  /// The reference on the chart and the map, with this workout beside it.
-  void _show(_Row r) {
-    final ref = _rows.where((e) => e.ref).firstOrNull, rival = ref == null ? null : Rival.of(ref.tr, ref.a0, ref.a1, r.tr, r.a0, r.a1);
-    if (rival != null) widget.onRival!(ref!.file!, ref.tr.startMs, rival, widget.view);
+  /// The ticked ones, newest first.
+  List<_Row> get _chosen => [for (final r in _rows) if (!_off.contains(r.id)) r];
+
+  /// Two workouts together on the chart and the map: the later one is opened, the earlier beside it.
+  void _show(_Row a, _Row b) {
+    final rival = Rival.of(a.tr, a.a0, a.a1, b.tr, b.a0, b.a1);
+    if (rival != null) widget.onRival!(a.file!, a.tr.startMs, rival, widget.view);
   }
 
   Future<void> _toggle(_Row r) async {
@@ -325,7 +336,6 @@ class _SegmentScreenState extends State<SegmentScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final ref = _rows.where((r) => r.ref).toList();
     return Scaffold(
       backgroundColor: pal.bg,
       appBar: AppBar(
@@ -337,10 +347,10 @@ class _SegmentScreenState extends State<SegmentScreen> {
       body: !_ready
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: blockListPad(24), children: [
-              if (ref.isNotEmpty) _mapCard(ref.first),
+              if (_rows.isNotEmpty) _mapCard(_rows.first),
               _workoutsCard(),
               // one part = the whole stretch: the table above already has it
-              if (partFractions(widget.seg.refLen).length > 2) _partsCard(),
+              if (partFractions(widget.seg.refLen).length > 2 && _chosen.isNotEmpty) _partsCard(),
             ]),
     );
   }
@@ -357,7 +367,7 @@ class _SegmentScreenState extends State<SegmentScreen> {
             child: SizedBox(height: 200, width: double.infinity, child: _SegMap(r: r, pal: pal)),
           ),
           const SizedBox(height: 6),
-          Text('${tr('Эталон — последняя тренировка', 'Reference — the latest workout')}: ${_dm(r.when)}',
+          Text('${tr('Последняя тренировка', 'Latest workout')}: ${_dm(r.when)}',
               style: TextStyle(fontSize: 12, color: pal.muted)),
         ]),
       );
@@ -375,7 +385,7 @@ class _SegmentScreenState extends State<SegmentScreen> {
         ),
       );
 
-  /// Width of a column: its widest text (bold, as the reference row) plus the cell padding,
+  /// Width of a column: its widest text (bold, as the ticked rows) plus the cell padding,
   /// so no heading or value ever wraps or has to shrink (also with a large system font).
   double _colW(Iterable<String> texts, {double size = 12.5}) {
     final scaler = MediaQuery.textScalerOf(context); // the phone's font size setting
@@ -416,10 +426,9 @@ class _SegmentScreenState extends State<SegmentScreen> {
         ),
       );
 
-  // ---- the table: sorting, the switch for all rows, the note on the reference ----
+  // ---- the table: sorting, the switch for all rows ----
   _Col _sort = _Col.date;
   bool _asc = false; // newest on top at first
-  bool _refNote = false;
 
   void _sortBy(_Col c) => setState(() {
         if (_sort == c) {
@@ -447,16 +456,14 @@ class _SegmentScreenState extends State<SegmentScreen> {
       });
   }
 
-  /// All rows but the reference (it is always in the comparison).
-  Iterable<_Row> get _others => _rows.where((r) => !r.ref);
-  bool get _allOn => _others.every((r) => !_off.contains(r.id));
+  bool get _allOn => _rows.every((r) => !_off.contains(r.id));
 
   Future<void> _toggleAll() async {
     setState(() {
       if (_allOn) {
-        _off.addAll(_others.map((r) => r.id));
+        _off.addAll(_rows.map((r) => r.id));
       } else {
-        _off.removeAll(_others.map((r) => r.id));
+        _off.removeAll(_rows.map((r) => r.id));
       }
     });
     final pr = await SharedPreferences.getInstance();
@@ -540,69 +547,29 @@ class _SegmentScreenState extends State<SegmentScreen> {
     ];
     final efs = [for (final r in _rows) if (_ef(r.stat) != null) _ef(r.stat)!];
     final efLo = efs.isEmpty ? 0.0 : efs.reduce(math.min), efHi = efs.isEmpty ? 0.0 : efs.reduce(math.max);
-    final canShow = widget.onRival != null && _rows.any((e) => e.ref && e.file != null);
-    final tableW = 32 + wDate + wLen + wTime + wPace + wHr + wEf;
     for (final r in _sorted()) {
-      final on = r.ref || !_off.contains(r.id);
+      final on = !_off.contains(r.id);
       final diff = (r.stat.dist - refLen).abs() / refLen > 0.03;
       if (diff) warn = true;
       final c = on ? pal.text : pal.muted;
       rows.add(InkWell(
         borderRadius: BorderRadius.circular(5),
-        // the reference stays in the comparison: a tap says what it is
-        onTap: r.ref ? () => setState(() => _refNote = !_refNote) : (canShow ? () => _show(r) : () => _toggle(r)),
-        child: Container(
-          // painted over the row, so the columns stay in line with the others
-          foregroundDecoration: r.ref
-              ? BoxDecoration(
-                  color: green.withOpacity(0.16),
-                  borderRadius: BorderRadius.circular(5),
-                  border: Border.all(color: green.withOpacity(0.7), width: 0.8))
-              : null,
-          child: Row(children: [
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: r.ref ? null : () => _toggle(r),
-              child: SizedBox(
-                width: 32,
-                height: 32,
-                child: Icon(on ? Icons.check_circle : Icons.radio_button_unchecked,
-                    size: 18, color: on ? green : pal.muted),
-              ),
+        onTap: () => _toggle(r),
+        child: Row(children: [
+            SizedBox(
+              width: 32,
+              child: Icon(on ? Icons.check_circle : Icons.radio_button_unchecked,
+                  size: 18, color: on ? green : pal.muted),
             ),
-            // blue: a tap opens it
-            _cell(dateOf(r), w: wDate, bold: r.ref || canShow, color: !r.ref && canShow ? pal.pace : c),
-            _cell(lenOf(r), w: wLen, bold: r.ref, color: diff ? const Color(0xFFE08A00) : c),
-            _cell(_hms(r.stat.time), w: wTime, bold: r.ref, color: c),
-            _cell(_hms(r.stat.pace), w: wPace, bold: r.ref, color: c),
-            _cell(hrOf(r), w: wHr, bold: r.ref, color: c),
+            _cell(dateOf(r), w: wDate, bold: on, color: c),
+            _cell(lenOf(r), w: wLen, bold: on, color: diff ? const Color(0xFFE08A00) : c),
+            _cell(_hms(r.stat.time), w: wTime, bold: on, color: c),
+            _cell(_hms(r.stat.pace), w: wPace, bold: on, color: c),
+            _cell(hrOf(r), w: wHr, bold: on, color: c),
             _cell(efOf(r),
                 w: wEf, bold: true, color: _ef(r.stat) != null && on ? _efColor(_ef(r.stat)!, efLo, efHi) : pal.muted),
           ]),
-        ),
       ));
-      if (r.ref && _refNote) {
-        rows.add(GestureDetector(
-          onTap: () => setState(() => _refNote = false),
-          child: Container(
-            width: tableW - 8,
-            margin: const EdgeInsets.symmetric(vertical: 4),
-            padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
-            decoration: BoxDecoration(
-              color: pal.dark ? const Color(0xFF474747) : const Color(0xFFFFFFFF),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: pal.muted.withOpacity(0.6), width: 0.8),
-            ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(tr('Эталон', 'Reference'),
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: pal.text)),
-              const SizedBox(height: 3),
-              Text(tr('Тренировка, с которой сравниваются остальные участки.', 'The workout the other stretches are compared with.'),
-                  style: TextStyle(fontSize: 12.5, color: pal.text)),
-            ]),
-          ),
-        ));
-      }
     }
     return Container(
       margin: EdgeInsets.only(bottom: blockGap()),
@@ -611,23 +578,42 @@ class _SegmentScreenState extends State<SegmentScreen> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(tr('Тренировки на участке', 'Workouts on the stretch'),
             style: TextStyle(color: pal.title, fontWeight: FontWeight.w800, fontSize: 15)),
+        if (widget.onRival != null && _rows.any((r) => r.file != null)) _showButton(),
         const SizedBox(height: 4),
         SingleChildScrollView(scrollDirection: Axis.horizontal, child: Column(children: rows)),
         const SizedBox(height: 6),
         Text(
-            tr('Нажатие на строку — эта тренировка и эталон вместе на графике и карте. Кружок — убрать из сравнения. Зелёная строка — эталон. Нажатие на заголовок — сортировка, долгое на EF — пояснение.',
-                'Tap a row: that workout and the reference together on the chart and the map. The circle leaves it out of the comparison. The green row is the reference. Tap a heading to sort; hold EF for what it means.'),
+            tr('Нажатие на строку — отметить или снять. Отмеченные сравниваются по частям, любые две можно открыть вместе на графике и карте. Нажатие на заголовок — сортировка, долгое на EF — пояснение.',
+                'Tap a row to tick or untick it. The ticked ones are compared part by part; any two can be opened together on the chart and the map. Tap a heading to sort; hold EF for what it means.'),
             style: TextStyle(fontSize: 11.5, color: pal.muted)),
         if (warn)
-          Text(tr('⚠ — длина отличается от эталона больше чем на 3 %: маршрут шёл иначе.',
-                  '⚠ — the length differs from the reference by more than 3 %: the route went differently.'),
+          Text(tr('⚠ — длина отличается от длины участка больше чем на 3 %: маршрут шёл иначе.',
+                  '⚠ — the length differs from that of the stretch by more than 3 %: the route went differently.'),
               style: const TextStyle(fontSize: 11.5, color: Color(0xFFE08A00))),
       ]),
     );
   }
 
+  /// Blue with exactly two ticked: opens them together.
+  Widget _showButton() {
+    final two = _chosen, ready = two.length == 2 && two.first.file != null;
+    final b = VolButton(
+        ready
+            ? tr('На графике: {a} и {b}', 'On the chart: {a} and {b}')
+                .replaceFirst('{a}', _dmShort(two[0].when))
+                .replaceFirst('{b}', _dmShort(two[1].when))
+            : tr('На графике: отметь две', 'On the chart: tick two'),
+        ready ? () => _show(two[0], two[1]) : null,
+        on: ready,
+        height: 40);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: SizedBox(width: double.infinity, child: ready ? b : Opacity(opacity: .6, child: b)),
+    );
+  }
+
   Widget _partsCard() {
-    final on = _rows.where((r) => r.ref || !_off.contains(r.id)).toList();
+    final on = _chosen;
     final fr = partFractions(widget.seg.refLen);
     final parts = [for (final r in on) segParts(r.tr, r.a0, r.a1, fr)];
     final len = widget.seg.refLen;
@@ -651,7 +637,7 @@ class _SegmentScreenState extends State<SegmentScreen> {
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(children: [
                   Text(_hms(parts[k][i].time),
-                      style: TextStyle(fontSize: 12.5, fontWeight: on[k].ref ? FontWeight.w800 : FontWeight.w600, color: pal.text)),
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: pal.text)),
                   Text(parts[k][i].hr > 0 ? '${parts[k][i].hr.round()}' : '—',
                       style: TextStyle(fontSize: 11.5, color: pal.hr)),
                 ]),

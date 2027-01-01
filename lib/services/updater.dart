@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'faults.dart';
 import '../l10n.dart';
 import '../version.dart';
 
@@ -60,7 +61,8 @@ class Updater {
       if (apk == null) return null;
       return UpdateInfo(m.group(1)!, build, apk['browser_download_url'] as String,
           j['body'] as String? ?? '');
-    } catch (_) {
+    } catch (e) {
+      Faults.add('update', e);
       return null;
     } finally {
       client.close();
@@ -113,6 +115,7 @@ class Updater {
         if (total > 0 && got < total) throw const HttpException('incomplete');
         return file.path;
       } catch (e) {
+        Faults.add('update', e);
         lastError = e;
         await Future<void>.delayed(const Duration(seconds: 2));
       } finally {
