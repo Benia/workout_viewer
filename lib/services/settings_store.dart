@@ -143,6 +143,7 @@ class SettingsStore {
     'overview_pace': false,
     'trail': true,
     'bubble': false,
+    'own_map': true, // Lab: the map the app draws by itself
     'follow_runner': true,
     'rename_files': true,
     'sync_zoom': true, // chart and map scale follow each other

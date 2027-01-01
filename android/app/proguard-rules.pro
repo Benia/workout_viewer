@@ -20,7 +20,3 @@
 # Runkee's own method-channel handlers and the FIT/archive model classes: their field
 # names are read by reflection-free but position/name-sensitive Dart <-> platform code
 -keep class com.workout.viewer.** { *; }
-
-# the page of the 3D map calls the app by name
--keepattributes *Annotation*
--keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }

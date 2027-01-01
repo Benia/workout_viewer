@@ -1,0 +1,569 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'dart:ui' as ui;
+
+import '../widgets/track_layer.dart';
+import 'ground.dart';
+import 'tiles.dart';
+
+/// The camera: [cx], [cy] in shares of the world, [zoom] as on maps of 256 px tiles.
+class MapCam {
+  final double cx, cy, zoom, bearing, pitch; // degrees
+  final Size size;
+  MapCam(this.cx, this.cy, this.zoom, this.size, {this.bearing = 0, this.pitch = 0});
+
+  late final double world = 256 * math.pow(2, zoom).toDouble();
+  late final double dist = size.height * 1.5; // of the eye from the middle, px
+  late final double _cb = math.cos(bearing * math.pi / 180), _sb = math.sin(bearing * math.pi / 180);
+  late final double _cp = math.cos(pitch * math.pi / 180), _sp = math.sin(pitch * math.pi / 180);
+  late final double metre = world / (40075016.7 * math.cos(math.atan(_sinh(math.pi * (1 - 2 * cy)))));
+  static double _sinh(double v) => (math.exp(v) - math.exp(-v)) / 2;
+
+  /// From a plane in px of this zoom, its zero at ([ox], [oy]), [k] of its units in a px, to the screen.
+  Float64List ground(double ox, double oy, double k) {
+    // x' = a x + b y + tx, y' likewise; then the tilt and the perspective
+    final dx = (ox - cx) * world, dy = (oy - cy) * world;
+    final a = _cb * k, b = _sb * k, c = -_sb * k, d = _cb * k;
+    final tx = dx * _cb + dy * _sb, ty = -dx * _sb + dy * _cb;
+    final w = size.width / 2, h = size.height / 2;
+    // screen = (w * W + x' D, h * W + y' cp D) / W,  W = D - y' sp
+    final m = Float64List(16);
+    void col(int i, double x, double y, double one) {
+      final ww = dist * one - y * _sp;
+      m[i * 4] = w * ww + x * dist;
+      m[i * 4 + 1] = h * ww + y * _cp * dist;
+      m[i * 4 + 3] = ww;
+    }
+
+    col(0, a, c, 0);
+    col(1, b, d, 0);
+    m[10] = dist;
+    col(3, tx, ty, 1);
+    for (var i = 0; i < 16; i++) {
+      m[i] /= dist;
+    }
+    return m;
+  }
+
+  static double lonOf(double x) => x * 360 - 180;
+  static double latOf(double y) => math.atan(_sinh(math.pi * (1 - 2 * y))) * 180 / math.pi;
+  static double xOf(double lon) => (lon + 180) / 360;
+  static double yOf(double lat) {
+    final a = lat * math.pi / 180;
+    return (1 - math.log(math.tan(a) + 1 / math.cos(a)) / math.pi) / 2;
+  }
+
+  /// The ground under a place of the screen, in shares of the world.
+  (double, double) under(Offset p) {
+    // near the horizon the ground runs away: no farther than the upper tenth of the screen
+    final sx = p.dx - size.width / 2, sy = math.max(p.dy, size.height * .1) - size.height / 2;
+    final y = sy * dist / (_cp * dist + sy * _sp), x = sx * (dist - y * _sp) / dist;
+    return (cx + (x * _cb - y * _sb) / world, cy + (x * _sb + y * _cb) / world);
+  }
+
+  MapCam to({double? cx, double? cy, double? zoom, double? bearing, double? pitch, Size? size}) =>
+      MapCam(cx ?? this.cx, cy ?? this.cy, zoom ?? this.zoom, size ?? this.size, bearing: bearing ?? this.bearing, pitch: pitch ?? this.pitch);
+
+  /// A course over the ground as it is seen on the screen, 0–360 degrees from the upper edge.
+  double course(double deg) {
+    final a = (deg - bearing) * math.pi / 180;
+    return (math.atan2(math.sin(a), math.cos(a) * _cp) * 180 / math.pi + 360) % 360;
+  }
+
+  /// A place at a height in metres on the screen and how near it is (1 in the middle); null: behind the eye.
+  (Offset, double)? point(double x, double y, [double h = 0]) {
+    final dx = (x - cx) * world, dy = (y - cy) * world, z = h * metre;
+    final px = dx * _cb + dy * _sb, py = -dx * _sb + dy * _cb;
+    final w = dist - py * _sp - z * _cp;
+    if (w < dist * .05) return null;
+    final k = dist / w;
+    return (Offset(size.width / 2 + px * k, size.height / 2 + (py * _cp - z * _sp) * k), k);
+  }
+}
+
+/// The track on the tilted map.
+class MapTrack {
+  final TrackShape shape;
+  final double x, y; // the origin of [shape], shares of the world
+  final (Color, double)? thin; // the whole track in one colour; null: in its own ones, [width] wide
+  final List<Stretch> stretches;
+  final double width, rim;
+  final Color rimColor;
+  const MapTrack(this.shape, this.x, this.y, this.thin, this.stretches, this.width, this.rim, this.rimColor);
+}
+
+/// The map: the ground (ready pictures), in 3D the houses and the track, the names over them.
+class MapPainter extends CustomPainter {
+  final MapCam Function() camera;
+  final MapPictures pictures;
+  final MapInk ink;
+  final bool d3;
+  final MapTrack? Function()? track;
+  MapPainter(this.camera, this.pictures, this.ink, {this.d3 = false, this.track, Listenable? moved})
+      : super(repaint: Listenable.merge([pictures, moved]));
+
+  late MapCam cam;
+
+  @override
+  void paint(Canvas c, Size size) {
+    cam = camera();
+    if (cam.size.isEmpty) return;
+    c.save();
+    c.clipRect(Offset.zero & size);
+    c.drawRect(Offset.zero & size, Paint()..color = ink(MapInk.land));
+    final tiles = _ground();
+    final p = Paint()..filterQuality = FilterQuality.medium;
+    // in 3D the lines have one width over the whole picture, as wide as the streets are
+    final Look look = (ink.dark, !d3, d3 ? _style(cam.zoom) : 0);
+    pictures.begin();
+    // the middle of the screen is drawn first
+    tiles.sort((a, b) => _away(a).compareTo(_away(b)));
+    for (final id in tiles) {
+      final l = d3 && id.$1 < 15 ? (ink.dark, true, look.$3) : look;
+      final img = pictures.find(id, l) ?? pictures.some(id, l);
+      if (img != null) {
+        _lay(c, id, img, Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), p);
+      } else {
+        _standIn(c, id, l, p);
+      }
+    }
+    final data = _data(tiles);
+    if (d3) {
+      _houses(c, data);
+      if (track?.call() case final t?) _track(c, t);
+    }
+    _labels(c, size, data);
+    c.restore();
+  }
+
+  static int _last = 17;
+  static int _style(double z) {
+    // a little late both ways: no changing to and fro at the border
+    if (z > 15.7) _last = 17;
+    if (z < 15.5 && z > 14.7 || _last == 17 && z < 15.5) _last = 16;
+    if (z < 14.5) _last = 15;
+    return _last;
+  }
+
+  double _away(TileId id) {
+    final n = (1 << id.$1).toDouble(), dx = (id.$2 + .5) / n - cam.cx, dy = (id.$3 + .5) / n - cam.cy;
+    return dx * dx + dy * dy;
+  }
+
+  void _lay(Canvas c, TileId id, ui.Image img, Rect src, Paint p) {
+    final n = (1 << id.$1).toDouble(), k = cam.world / n / 256;
+    c.save();
+    c.transform(cam.ground(id.$2 / n, id.$3 / n, k));
+    // a hair wider: no seams between the tiles
+    c.drawImageRect(img, src, Rect.fromLTWH(0, 0, 256 + .25 / k, 256 + .25 / k), p);
+    c.restore();
+  }
+
+  /// No picture yet: a piece of a larger one, or the four smaller ones.
+  void _standIn(Canvas c, TileId id, Look look, Paint p) {
+    final (z, x, y) = id;
+    for (var up = 1; up <= 5 && z - up > 0; up++) {
+      final img = pictures.some((z - up, x >> up, y >> up), look);
+      if (img == null) continue;
+      final n = 1 << up, w = img.width / n, h = img.height / n;
+      _lay(c, id, img, Rect.fromLTWH((x & (n - 1)) * w, (y & (n - 1)) * h, w, h), p);
+      return;
+    }
+    for (final (i, j) in const [(0, 0), (1, 0), (0, 1), (1, 1)]) {
+      final q = (z + 1, x * 2 + i, y * 2 + j), img = pictures.some(q, look);
+      if (img != null) _lay(c, q, img, Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), p);
+    }
+  }
+
+  /// The tiles to lay: smaller ones near, larger ones far away.
+  List<TileId> _ground() {
+    final out = <TileId>[];
+    final top = cam.zoom.ceil().clamp(1, 19), sharp = d3 ? 1.25 : 1.19;
+    void look(int z, int x, int y) {
+      final n = math.pow(2, z).toDouble();
+      var near = 0.0, l = 1e9, t = 1e9, r = -1e9, b = -1e9;
+      // the tile on the ground turned to the camera; what lies under the eye and behind it is cut off
+      final q = <(double, double)>[
+        for (final (u, v) in const [(0, 0), (1, 0), (1, 1), (0, 1)])
+          () {
+            final dx = ((x + u) / n - cam.cx) * cam.world, dy = ((y + v) / n - cam.cy) * cam.world;
+            return (dx * cam._cb + dy * cam._sb, -dx * cam._sb + dy * cam._cb);
+          }()
+      ];
+      final low = cam._sp < .01 ? 1e12 : cam.dist * .4 / cam._sp;
+      void take(double px, double py) {
+        final k = cam.dist / (cam.dist - py * cam._sp), sx = cam.size.width / 2 + px * k, sy = cam.size.height / 2 + py * cam._cp * k;
+        near = math.max(near, math.min(k, 1.8)); // nearer than the lower edge of the screen: not seen
+        l = math.min(l, sx);
+        r = math.max(r, sx);
+        t = math.min(t, sy);
+        b = math.max(b, sy);
+      }
+
+      for (var i = 0; i < 4; i++) {
+        final (ax, ay) = q[i];
+        final (bx, by) = q[(i + 1) % 4];
+        if (ay <= low) take(ax, ay);
+        if ((ay <= low) != (by <= low)) take(ax + (bx - ax) * (low - ay) / (by - ay), low);
+      }
+      if (near == 0 || r < 0 || b < 0 || l > cam.size.width || t > cam.size.height) return;
+      final scale = cam.world / n / 256 * near; // how much its picture would be stretched
+      if (scale > sharp && z < math.min(19, top + 1)) {
+        for (final (i, j) in const [(0, 0), (1, 0), (0, 1), (1, 1)]) {
+          look(z + 1, x * 2 + i, y * 2 + j);
+        }
+      } else {
+        out.add((z, x, y));
+      }
+    }
+
+    final z0 = math.max(0, top - 4), n = math.pow(2, z0), x = (cam.cx * n).floor(), y = (cam.cy * n).floor();
+    for (var j = -1; j <= 1; j++) {
+      for (var i = -1; i <= 1; i++) {
+        look(z0, x + i, y + j);
+      }
+    }
+    return out;
+  }
+
+  List<MapTile> _data(List<TileId> tiles) {
+    final done = <TileId>{}, out = <MapTile>[];
+    for (final id in tiles) {
+      final v = MapPictures.source(id);
+      if (!done.add(v)) continue;
+      if (MapData.it.tile(v) case final t?) out.add(t);
+    }
+    return out;
+  }
+
+  // ---- houses: every wall and roof is put on the screen here, the far ones first ----
+  static const _cap = 60000;
+  static final _pos = Float32List(_cap * 2), _col = Int32List(_cap), _idx = Uint16List(_cap * 3);
+
+  void _houses(Canvas c, List<MapTile> data) {
+    if (cam.zoom < 14.2) return;
+    final list = <(double, House, double, double, double)>[];
+    final cb = cam._cb, sb = cam._sb, cp = cam._cp, sp = cam._sp, d = cam.dist, w2 = cam.size.width / 2, h2 = cam.size.height / 2;
+    final wide = cam.size.width, high = cam.size.height;
+    for (final t in data) {
+      if (t.z < MapData.deep) continue;
+      final n = math.pow(2, t.z).toDouble(), k = cam.world / n / 4096;
+      final ox = (t.x / n - cam.cx) * cam.world, oy = (t.y / n - cam.cy) * cam.world;
+      for (final h in t.houses) {
+        final dx = ox + h.cx * k, dy = oy + h.cy * k, x = dx * cb + dy * sb, y = -dx * sb + dy * cb, w = d - y * sp;
+        if (w < d * .1) continue;
+        final q = d / w, r = (h.r * k + 4) * q, sx = w2 + x * q, sy = h2 + y * cp * q;
+        if (q < .28 || sx + r < 0 || sx - r > wide || sy - h.hi * cam.metre * q - r > high || sy + r < 0) continue;
+        list.add((w, h, ox, oy, k));
+      }
+    }
+    list.sort((a, b) => b.$1.compareTo(a.$1));
+    final dark = ink.dark;
+    final roof = dark ? const Color(0xFF7B7874) : const Color(0xFFDDD2C6);
+    final lit = dark ? const Color(0xFF6B6865) : const Color(0xFFBBB1A5), dim = dark ? const Color(0xFF4E4C49) : const Color(0xFF8C847B);
+    final shades = Int32List.fromList([for (var i = 0; i <= 16; i++) Color.lerp(dim, lit, i / 16)!.toARGB32()]);
+    final low = Int32List.fromList([for (var i = 0; i <= 16; i++) Color.lerp(Color.lerp(dim, lit, i / 16)!, const Color(0xFF000000), .12)!.toARGB32()]);
+    final top = roof.toARGB32();
+    final pos = _pos, col = _col, idx = _idx;
+    var v = 0, e = 0;
+    void flush() {
+      if (e == 0) return;
+      c.drawVertices(
+          ui.Vertices.raw(VertexMode.triangles, Float32List.sublistView(pos, 0, v * 2),
+              colors: Int32List.sublistView(col, 0, v), indices: Uint16List.sublistView(idx, 0, e)),
+          BlendMode.dst,
+          Paint());
+      v = e = 0;
+    }
+
+    for (final (_, h, ox, oy, k) in list) {
+      final m = h.ring.length ~/ 4, rn = h.roof.length ~/ 2;
+      if (m * 4 + rn > _cap || m * 6 + h.tri.length > _cap * 3) continue;
+      if (v + m * 4 + rn > _cap || e + m * 6 + h.tri.length > _cap * 3) flush();
+      final z0 = h.lo * cam.metre, z1 = h.hi * cam.metre;
+      for (var i = 0; i < m; i++) {
+        final ax = ox + h.ring[i * 4] * k, ay = oy + h.ring[i * 4 + 1] * k, bx = ox + h.ring[i * 4 + 2] * k, by = oy + h.ring[i * 4 + 3] * k;
+        final x0 = ax * cb + ay * sb, y0 = -ax * sb + ay * cb, x1 = bx * cb + by * sb, y1 = -bx * sb + by * cb;
+        final wa = d - y0 * sp - z0 * cp, wb = d - y1 * sp - z0 * cp, wA = d - y0 * sp - z1 * cp, wB = d - y1 * sp - z1 * cp;
+        if (wa < 20 || wb < 20 || wA < 20 || wB < 20) continue;
+        final pax = x0 / wa, pay = (y0 * cp - z0 * sp) / wa, pbx = x1 / wb, pby = (y1 * cp - z0 * sp) / wb;
+        final pBx = x1 / wB, pBy = (y1 * cp - z1 * sp) / wB, pAx = x0 / wA, pAy = (y0 * cp - z1 * sp) / wA;
+        // the back of the house is not seen
+        if ((pbx - pax) * (pAy - pay) - (pby - pay) * (pAx - pax) <= 0) continue;
+        final lx = x1 - x0, ly = y1 - y0, l = math.sqrt(lx * lx + ly * ly);
+        final shade = ((.5 - .5 * (ly / l)) * 16).round().clamp(0, 16);
+        pos
+          ..[v * 2] = w2 + pax * d
+          ..[v * 2 + 1] = h2 + pay * d
+          ..[v * 2 + 2] = w2 + pbx * d
+          ..[v * 2 + 3] = h2 + pby * d
+          ..[v * 2 + 4] = w2 + pBx * d
+          ..[v * 2 + 5] = h2 + pBy * d
+          ..[v * 2 + 6] = w2 + pAx * d
+          ..[v * 2 + 7] = h2 + pAy * d;
+        col
+          ..[v] = low[shade]
+          ..[v + 1] = low[shade]
+          ..[v + 2] = shades[shade]
+          ..[v + 3] = shades[shade];
+        idx
+          ..[e] = v
+          ..[e + 1] = v + 1
+          ..[e + 2] = v + 2
+          ..[e + 3] = v
+          ..[e + 4] = v + 2
+          ..[e + 5] = v + 3;
+        v += 4;
+        e += 6;
+      }
+      final base = v;
+      var ok = true;
+      for (var i = 0; i < rn; i++) {
+        final ax = ox + h.roof[i * 2] * k, ay = oy + h.roof[i * 2 + 1] * k, x = ax * cb + ay * sb, y = -ax * sb + ay * cb, w = d - y * sp - z1 * cp;
+        if (w < 20) {
+          ok = false;
+          break;
+        }
+        pos[v * 2] = w2 + x * d / w;
+        pos[v * 2 + 1] = h2 + (y * cp - z1 * sp) * d / w;
+        col[v++] = top;
+      }
+      if (!ok) {
+        v = base;
+        continue;
+      }
+      for (final t in h.tri) {
+        idx[e++] = base + t;
+      }
+    }
+    flush();
+  }
+
+  // ---- the track ----
+  void _track(Canvas c, MapTrack t) {
+    final k = math.pow(2, TrackPiece.zoom).toDouble() * 256; // px of the shape in the world
+    final z = cam.zoom.ceil(), all = t.shape.pieces.length;
+    Offset? on(Offset p) => cam.point(t.x + p.dx / k, t.y + p.dy / k)?.$1;
+    final view = (Offset.zero & cam.size).inflate(t.rim + 2);
+    // only the pieces that touch the screen
+    final seen = List<bool>.filled(all, false);
+    for (var n = 0; n < all; n++) {
+      final b = t.shape.pieces[n].bounds;
+      var l = 1e9, u = 1e9, r = -1e9, d = -1e9, far = true;
+      for (final q in [b.topLeft, b.topRight, b.bottomLeft, b.bottomRight]) {
+        final s = on(q);
+        if (s == null) {
+          l = u = -1e9; // it goes under the eye
+          r = d = 1e9;
+        } else {
+          far = false;
+          l = math.min(l, s.dx);
+          r = math.max(r, s.dx);
+          u = math.min(u, s.dy);
+          d = math.max(d, s.dy);
+        }
+      }
+      seen[n] = !far && r >= view.left && l <= view.right && d >= view.top && u <= view.bottom;
+    }
+    void line(List<(List<Offset>, Color)> parts, double width, Color? one) {
+      Path? path;
+      Color? col;
+      Offset? end;
+      void close() {
+        if (path != null) {
+          c.drawPath(
+              path!,
+              Paint()
+                ..color = col!
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = width
+                ..strokeCap = StrokeCap.round
+                ..strokeJoin = StrokeJoin.round);
+        }
+        path = null;
+      }
+
+      for (final (pts, own) in parts) {
+        final now = one ?? own;
+        if (now != col) {
+          close();
+          col = now;
+          end = null;
+        }
+        path ??= Path();
+        for (var i = 0; i < pts.length; i++) {
+          final s = on(pts[i]);
+          if (s == null) {
+            end = null;
+            continue;
+          }
+          if (end == null) {
+            path!.moveTo(s.dx, s.dy);
+          } else if (i > 0 || end != pts[i]) {
+            path!.lineTo(s.dx, s.dy);
+          }
+          end = pts[i];
+        }
+        end = pts.last;
+      }
+      close();
+    }
+
+    final whole = <(List<Offset>, Color)>[];
+    for (var n = 0; n < all; n++) {
+      if (seen[n]) whole.add((t.shape.pieces[n].at(z), t.shape.pieces[n].color));
+    }
+    _joined(whole, (p) => line(p, t.thin?.$2 ?? t.width, t.thin?.$1));
+    for (final s in t.stretches) {
+      final parts = <(List<Offset>, Color)>[];
+      for (var n = 0; n < all; n++) {
+        final p = t.shape.pieces[n];
+        if (!seen[n] || p.t.last <= s.t0 || p.t.first >= s.t1) continue;
+        if (p.t.first >= s.t0 && p.t.last <= s.t1) {
+          parts.add((p.at(z), p.color));
+          continue;
+        }
+        final pts = <Offset>[
+          if (p.t.first < s.t0 && s.p0 != null) t.shape.place(s.p0!),
+          for (var i = 0; i < p.pts.length; i++)
+            if (p.t[i] >= s.t0 && p.t[i] <= s.t1) p.pts[i],
+          if (p.t.last > s.t1 && s.p1 != null) t.shape.place(s.p1!),
+        ];
+        if (pts.length >= 2) parts.add((pts, p.color));
+      }
+      _joined(parts, (p) => line(p, t.rim, t.rimColor));
+      _joined(parts, (p) => line(p, t.width, null));
+    }
+  }
+
+  /// Pieces that do not follow one another are drawn apart.
+  static void _joined(List<(List<Offset>, Color)> parts, void Function(List<(List<Offset>, Color)>) draw) {
+    var run = <(List<Offset>, Color)>[];
+    for (final p in parts) {
+      if (run.isNotEmpty && run.last.$1.last != p.$1.first) {
+        draw(run);
+        run = [];
+      }
+      run.add(p);
+    }
+    if (run.isNotEmpty) draw(run);
+  }
+
+  // ---- names and signs: the important ones first, none over another ----
+  static final _text = <(String, double, int, int, bool), (TextPainter, TextPainter)>{};
+  (TextPainter, TextPainter) _tp(String s, double size, Color col, Color halo, {bool bold = false, String? font, double? wide}) =>
+      _text[(s, size, col.toARGB32(), halo.toARGB32(), bold)] ??= () {
+        if (_text.length > 1500) _text.clear();
+        TextPainter make(Paint? stroke) => TextPainter(
+            text: TextSpan(
+                text: s,
+                style: TextStyle(
+                    fontSize: size,
+                    height: 1.1,
+                    fontWeight: bold ? FontWeight.w600 : FontWeight.w500,
+                    color: stroke == null ? col : null,
+                    foreground: stroke).copyWith(fontFamily: font)),
+            textAlign: TextAlign.center,
+            textDirection: TextDirection.ltr,
+            maxLines: 3)
+          ..layout(maxWidth: wide ?? double.infinity);
+        return (
+          make(Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.6
+            ..strokeJoin = StrokeJoin.round
+            ..color = halo),
+          make(null)
+        );
+      }();
+
+  // the names of the same tiles at the same zoom: put in order once
+  static Object? _tagsKey;
+  static List<Tag> _tags = const [];
+
+  void _labels(Canvas c, Size size, List<MapTile> data) {
+    final z = cam.zoom, key = Object.hash((z * 4).floor(), Object.hashAll(data));
+    if (key != _tagsKey) {
+      _tagsKey = key;
+      _tags = [
+        for (final t in data)
+          for (final g in t.tags)
+            if (g.from <= z + .26) g
+      ]..sort((a, b) => a.rank.compareTo(b.rank));
+    }
+    final all = _tags;
+    final taken = <Rect>[], said = <String, List<Offset>>{}; // what is already on the screen
+    bool free(Rect r) => !taken.any(r.overlaps);
+    final halo = (ink.dark ? const Color(0xFF1F1D1B) : const Color(0xFFFFFFFF)).withValues(alpha: .85);
+    final view = Offset.zero & size;
+    for (final g in all) {
+      if (g.from > z + .01) continue;
+      final q = cam.point(g.x, g.y);
+      if (q == null || !view.inflate(20).contains(q.$1)) continue;
+      final (at, near) = q;
+      if (d3 && near < .55) continue;
+      final street = g.kind == 'street';
+      if (street) {
+        final b = cam.point(g.x + g.dx * 1e-7, g.y + g.dy * 1e-7);
+        if (b == null) continue;
+        var a = (b.$1 - at).direction;
+        if (a.abs() > math.pi / 2) a += a > 0 ? -math.pi : math.pi;
+        final (h, t) = _tp(g.text, g.rank <= 4 ? 12 : 11, ink.dark ? const Color(0xFFD8D4CE) : const Color(0xFF222222), halo);
+        final stretch = (b.$1 - at).distance / (1e-7 * cam.world); // tilted streets are shorter on the screen
+        if (t.width > g.room * cam.world * stretch * 1.05) continue;
+        if (said[g.text]?.any((o) => (o - at).distance < 230) ?? false) continue;
+        // boxes along the name
+        final n = (t.width / 11).ceil(), boxes = [
+          for (var i = 0; i <= n; i++) Rect.fromCircle(center: at + Offset.fromDirection(a, (i / n - .5) * (t.width - 8)), radius: 6.5)
+        ];
+        if (!boxes.every(free)) continue;
+        taken.addAll(boxes);
+        (said[g.text] ??= []).add(at);
+        c.save();
+        c.translate(at.dx, at.dy);
+        c.rotate(a);
+        h.paint(c, Offset(-t.width / 2, -t.height / 2));
+        t.paint(c, Offset(-t.width / 2, -t.height / 2));
+        c.restore();
+        continue;
+      }
+      if (g.kind == 'house' || g.kind == 'lake' || g.kind == 'place' || g.kind == 'peak') {
+        final col = switch (g.kind) { 'house' => 0x666666, 'lake' => 0x4D80B3, 'peak' => 0xD08F55, _ => 0x555555 };
+        final ic = ink.dark ? Color.lerp(MapInk.night(Color(0xFF000000 | col)), const Color(0xFFFFFFFF), .25)! : Color(0xFF000000 | col);
+        final (h, t) = _tp(g.text, switch (g.kind) { 'house' => 9.5, 'place' => 13, _ => 11.5 }, ic, halo, bold: g.kind == 'place', wide: 110);
+        final r = Rect.fromCenter(center: at, width: t.width + 4, height: t.height + 2);
+        if (!free(r)) continue;
+        taken.add(r);
+        h.paint(c, r.topLeft + const Offset(2, 1));
+        t.paint(c, r.topLeft + const Offset(2, 1));
+        continue;
+      }
+      final k = Poi.all[g.kind];
+      if (k == null) continue;
+      final col = ink.dark ? Color.lerp(MapInk.night(Color(0xFF000000 | k.color)), const Color(0xFFFFFFFF), .2)! : Color(0xFF000000 | k.color);
+      if (k.icon == 0) {
+        final r = Rect.fromCenter(center: at, width: 4, height: 4);
+        if (free(r)) c.drawRect(r, Paint()..color = col);
+        continue;
+      }
+      final ir = Rect.fromCenter(center: at, width: 15, height: 15);
+      if (!free(ir)) continue;
+      taken.add(ir);
+      final (ih, it) = _tp(String.fromCharCode(k.icon), 13.5, col, halo, font: 'MaterialIcons');
+      ih.paint(c, at - Offset(it.width / 2, it.height / 2));
+      it.paint(c, at - Offset(it.width / 2, it.height / 2));
+      if (g.text.isEmpty || z < k.from + .4) continue;
+      final (h, t) = _tp(g.text, 10, col, halo, wide: 84);
+      final r = Rect.fromLTWH(at.dx - t.width / 2, at.dy + 8, t.width, t.height);
+      if (!free(r)) continue;
+      taken.add(r);
+      h.paint(c, r.topLeft);
+      t.paint(c, r.topLeft);
+    }
+  }
+
+  @override
+  bool shouldRepaint(MapPainter old) => true;
+}

@@ -34,7 +34,6 @@ import '../services/workout_loader.dart';
 import '../services/workout_stats.dart';
 import '../services/workout_naming.dart';
 import '../widgets/laps_table.dart';
-import '../widgets/map3d.dart';
 import '../widgets/owner_dialog.dart';
 import '../widgets/lap_flag.dart';
 import '../widgets/loops_view.dart';
@@ -131,6 +130,7 @@ class _ViewerScreenState extends State<ViewerScreen>
   bool _showCadence = false;
   bool _satellite = true;
   bool _map3d = false; // the map with houses: on by its button only, not kept
+  bool _ownMap = isLab; // Lab: our own ordinary map, can be switched off in Settings
   bool _mapOpen = false;
   int _fitToken = 0;
   double? _cursorT;
@@ -359,6 +359,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     _overviewPace = await SettingsStore.flag('overview_pace');
     _trail = await SettingsStore.flag('trail');
     _bubble = await SettingsStore.flag('bubble');
+    _ownMap = isLab && await SettingsStore.flag('own_map');
     _syncZoom = await SettingsStore.flag('sync_zoom');
     _byDistance = await SettingsStore.flag('axis_distance');
     final (ha, sa, pa) = await SettingsStore.loadAutoScales();
@@ -774,7 +775,6 @@ class _ViewerScreenState extends State<ViewerScreen>
     _stopPlay();
     setState(() => _shooting = true);
     try {
-      await Map3D.freeze();
       await WidgetsBinding.instance.endOfFrame;
       await WidgetsBinding.instance.endOfFrame;
       final img = await _picture(d, s);
@@ -794,7 +794,6 @@ class _ViewerScreenState extends State<ViewerScreen>
             .showSnackBar(SnackBar(content: Text(tr('Не удалось поделиться.', 'Could not share.'))));
       }
     } finally {
-      Map3D.thaw();
       if (mounted) setState(() => _shooting = false);
     }
   }
@@ -860,9 +859,11 @@ class _ViewerScreenState extends State<ViewerScreen>
     final eff = await SettingsStore.loadEff();
     final trail = await SettingsStore.flag('trail');
     final bubble = await SettingsStore.flag('bubble');
+    final own = isLab && await SettingsStore.flag('own_map');
     _applySystemUi();
     if (!mounted) return;
     setState(() {
+      _ownMap = own;
       _zones = z;
       _showEff = eff;
       _trail = trail;
@@ -1598,10 +1599,6 @@ class _ViewerScreenState extends State<ViewerScreen>
   }
 
   Widget _infoBody(BuildContext ctx, WorkoutData d, ProcessedSeries s, Palette pal, int columns) {
-    var work = 0.0;
-    for (final l in s.laps) {
-      if (!_excluded.contains(l.index)) work += l.timeSec;
-    }
     final st = (d.startTime ?? _firstTime(d))?.toLocal();
     final fin = d.points.last.timestamp?.toLocal() ?? st;
     String two(int v) => v.toString().padLeft(2, '0');
@@ -1632,6 +1629,8 @@ class _ViewerScreenState extends State<ViewerScreen>
         );
 
     final bpm = tr('уд', 'bpm');
+    // what the watch has worked out, one digit after the point
+    String? one(String k) => d.garmin[k] == null ? null : Lang.num(d.garmin[k]!.toStringAsFixed(1));
     // a figure that is not known stands as a dash: the window keeps its size from one workout to
     // another, and the arrows stay under the finger
     final tiles = <Widget>[
@@ -1647,9 +1646,9 @@ class _ViewerScreenState extends State<ViewerScreen>
       tile(Icons.local_fire_department_outlined, _Ic.coral, t.kcal == null ? null : '${t.kcal!.round()}',
           tr('Калории', 'Calories')),
       tile(Icons.flag_outlined, _Ic.sky, s.laps.isEmpty ? null : '${s.laps.length}', tr('Круги', 'Laps')),
-      s.laps.isNotEmpty && _excluded.isNotEmpty
-          ? tile(Icons.timer_outlined, _Ic.amber, fmtHms(work), tr('Рабочее время', 'Working time'))
-          : const Spacer(),
+      tile(Icons.monitor_heart_outlined, _Ic.violet, one('vo2max'), 'VO₂max'),
+      tile(Icons.air, _Ic.green, one('te'), tr('Аэроб. эффект', 'Aerobic effect')),
+      tile(Icons.bolt, _Ic.coral, one('anaerobicTe'), tr('Анаэроб. эффект', 'Anaerobic effect')),
     ];
     final effect = t.effect;
     Widget arrow(int way) {
@@ -1910,7 +1909,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             SizedBox(width: tight ? 4 : left),
             // the icon is only a sign; the date opens the window of the workout
             Transform.translate(
-              offset: const Offset(0, -.4),
+              offset: const Offset(0, .33), // two dots of the screen lower than the middle of the buttons
               child: Image.asset(isLab ? 'assets/icon_lab.png' : 'assets/icon_play.png',
                   width: icon, height: icon, filterQuality: FilterQuality.medium, excludeFromSemantics: true),
             ),
@@ -1958,7 +1957,7 @@ class _ViewerScreenState extends State<ViewerScreen>
   Widget build(BuildContext context) {
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncShake());
     final s = _series;
-    if (isLab) _MeterTabs.look(map: _mapOpen, d3: _map3d, loops: _loopsOn);
+    if (isLab) _MeterTabs.look(map: _mapOpen, d3: _map3d, own: _ownMap && !_satellite, loops: _loopsOn);
     final pal = _pal;
     final dark = pal.dark;
     final landscape = MediaQuery.of(context).orientation == Orientation.landscape;
@@ -2356,6 +2355,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             onToggle3d: () {
               if (_gate()) setState(() => _map3d = !_map3d);
             },
+            ownMap: _ownMap,
             on3dFail: () {
               if (!_map3d) return;
               setState(() => _map3d = false);
@@ -2562,9 +2562,9 @@ class _MeterTabs extends StatefulWidget {
   /// The main screen counts apart with the map, without it and with the loops.
   static String _chart = '';
   static String get chart => _chart.isEmpty ? tr('График', 'Chart') : _chart;
-  static void look({required bool map, required bool d3, required bool loops}) {
+  static void look({required bool map, required bool d3, required bool own, required bool loops}) {
     final was = chart;
-    _chart = [loops ? tr('Круги на графике', 'Loops') : tr('График', 'Chart'), if (map) d3 ? '3D' : tr('карта', 'map')].join(' + ');
+    _chart = [loops ? tr('Круги на графике', 'Loops') : tr('График', 'Chart'), if (map) d3 ? '3D' : own ? tr('новая карта', 'new map') : tr('карта', 'map')].join(' + ');
     if (FrameMeter.place == was) FrameMeter.place = _chart;
   }
 

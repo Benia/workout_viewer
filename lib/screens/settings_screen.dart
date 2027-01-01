@@ -54,6 +54,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _eff = false;
   bool _bubble = false;
   bool _hideStatus = false;
+  bool _ownMap = true;
   String? _backupMsg;
   String? _updateMsg;
   bool _checking = false;
@@ -83,6 +84,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final sm = await SettingsStore.loadSmoothing();
       final e = await SettingsStore.loadEff();
       final bu = await SettingsStore.flag('bubble');
+      final om = await SettingsStore.flag('own_map');
       final hs = await SettingsStore.flag('hide_status');
       if (mounted) {
         setState(() {
@@ -90,6 +92,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _eff = e;
           _bubble = bu;
           _hideStatus = hs;
+          _ownMap = om;
         });
       }
     }();
@@ -312,6 +315,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             setState(() => _bubble = v);
             SettingsStore.setFlag('bubble', v);
           }),
+          if (isLab)
+            _switch(Icons.map_outlined, tr('Новая карта', 'New map'), _ownMap, (v) {
+              setState(() => _ownMap = v);
+              SettingsStore.setFlag('own_map', v);
+            }),
         ]),
         SummaryCard(pal: pal, icon: Icons.storage_outlined, title: tr('Данные', 'Data'), children: [
           _row(Icons.favorite, tr('Зоны пульса', 'HR zones'), iconColor: const Color(0xFFE53935), onTap: () async {

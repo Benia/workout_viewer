@@ -1,6 +1,5 @@
 import 'dart:ui' as ui;
 import 'dart:async';
-import 'dart:convert' show base64Encode;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -12,6 +11,8 @@ import 'package:latlong2/latlong.dart';
 import '../flavor.dart';
 import '../l10n.dart';
 import 'lap_flag.dart';
+import '../map/tiles.dart';
+import '../map/view.dart';
 import 'map3d.dart';
 import '../models/hr_zones.dart';
 import '../services/series_processor.dart';
@@ -39,6 +40,9 @@ class TrackMap extends StatefulWidget {
   final bool map3d;
   final VoidCallback? onToggle3d;
   final VoidCallback? on3dFail;
+
+  /// Lab: our own drawing of the ordinary map instead of the pictures of OpenStreetMap.
+  final bool ownMap;
   final VoidCallback? onClose;
   final String? title;
   final ValueChanged<double>? onPickTime;
@@ -105,6 +109,7 @@ class TrackMap extends StatefulWidget {
     this.map3d = false,
     this.onToggle3d,
     this.on3dFail,
+    this.ownMap = false,
     this.onClose,
     this.title,
     this.onPickTime,
@@ -211,6 +216,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     _syncTimer?.cancel();
     _confetti.dispose();
     _pose.dispose();
+    _pictures?.dispose();
     super.dispose();
   }
 
@@ -288,7 +294,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   }
 
   /// Everything the runner badge needs at the cursor.
-  Widget _runner() {
+  Widget _runner([MapCam? tilted]) {
     final s = widget.series;
     final ct = widget.cursorT ?? s.tMin;
     final i = s.indexNearTime(ct);
@@ -351,7 +357,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     }
     return RunnerMarker(
       mode: mode,
-      bearing: _onScreen(deg),
+      bearing: tilted?.course(deg) ?? deg,
       lean: lean,
       color: _ramp[zone.clamp(0, _ramp.length - 1)],
       cadence: s.cad[i].isNaN ? 160 : s.cad[i],
@@ -564,176 +570,92 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
 
   // ---- the 3D map: it has its own camera, here is only what to show ------------
   final _k3 = GlobalKey<Map3DState>();
-  final _pose = ValueNotifier<Map3DPose?>(null);
-  int _go = 0;
+  final _pose = ValueNotifier<MapCam?>(null);
+  int _go = 0, _turn = 0;
+  MapPictures? _pictures;
+  bool _pictures3 = false;
 
-  Map3DTrack? _track3;
-  Object? _track3Key;
-
-  /// The track for the 3D map, a point every metre or more.
-  Map3DTrack _trackFor3d() {
-    final shape = widget.colorMode == 'none' ? _redShape() : _colorShape();
-    if (_track3 != null && identical(_track3Key, shape)) return _track3!;
-    _track3Key = shape;
-    final coloured = widget.colorMode != 'none';
-    final t = <double>[], lat = <double>[], lon = <double>[];
-    final rgb = coloured ? <int>[] : null;
-    var r = 0, last = -1;
-    for (var k = 0; k < _all.length; k++) {
-      if (last >= 0 && k < _all.length - 1 && _dM(_all[last], _all[k]) < 1) continue;
-      last = k;
-      t.add(widget.series.t[_idx[k]]);
-      lat.add(_all[k].latitude);
-      lon.add(_all[k].longitude);
-      if (rgb != null) {
-        while (r < _runs.length - 1 && k >= _keep[_runs[r].b]) {
-          r++;
-        }
-        final c = _runs.isEmpty ? Colors.grey : _runs[r].c;
-        rgb.addAll([c.red, c.green, c.blue]);
-      }
-    }
-    return _track3 = Map3DTrack(t, lat, lon, rgb);
+  /// The ready pictures of the ground: fewer and sharper for the ordinary map, more for 3D.
+  MapPictures _ground(bool d3) {
+    if (_pictures != null && _pictures3 == d3) return _pictures!;
+    final old = _pictures;
+    if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    _pictures3 = d3;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    return _pictures = d3 ? MapPictures(math.min(dpr, 2), 44) : MapPictures(dpr * 1.19, 22);
   }
 
   /// The same widths and colours as on the ordinary map.
-  Map3DLook _look3() => widget.colorMode == 'none'
-      ? Map3DLook((2.5, widget.dark ? const Color(0xFF4FD8FF) : const Color(0xFF00A3FF)),
-          const (6.5, Colors.white), const (5, Color(0xFFE53935)))
-      : Map3DLook(const (4.5, null), (4.5 + 2 * 1.5, widget.dark ? Colors.white : const Color(0xFF616161)),
-          const (4.5, null));
-
-  List<Map3DFlag> _flags3 = const [];
-  Object? _flags3Of;
-
-  /// Lap flags and the finish as pictures, in the same places as [_buildFlags] puts them.
-  Future<void> _drawFlags3() async {
-    final s = widget.series, laps = widget.lapFlags, key = Object.hash(s, laps);
-    if (key == _flags3Of) return;
-    _flags3Of = key;
-    const size = Size(30, 30), k = 3.0;
-    final scale = MediaQuery.textScalerOf(context);
-    Future<String> png(void Function(Canvas c) draw) async {
-      final rec = ui.PictureRecorder();
-      draw(Canvas(rec)..scale(k));
-      final pic = rec.endRecording();
-      final img = await pic.toImage((size.width * k).round(), (size.height * k).round());
-      pic.dispose();
-      final data = await img.toByteData(format: ui.ImageByteFormat.png);
-      img.dispose();
-      return base64Encode(data!.buffer.asUint8List());
-    }
-
-    void text(Canvas c, TextSpan t, Offset mid, TextScaler scale) {
-      final tp = TextPainter(text: t, textDirection: TextDirection.ltr, textScaler: scale)..layout();
-      tp.paint(c, mid - Offset(tp.width / 2, tp.height / 2));
-      tp.dispose();
-    }
-
-    void icon(Canvas c, IconData i, double size, Color col) => text(
-        c,
-        TextSpan(
-            text: String.fromCharCode(i.codePoint),
-            style: TextStyle(fontSize: size, height: 1, color: col).copyWith(fontFamily: i.fontFamily)),
-        const Offset(15, 15),
-        TextScaler.noScaling);
-    final out = <Map3DFlag>[];
-    for (final l in laps ? s.laps.skip(1) : const <LapStats>[]) {
-      out.add((
-        t: l.startSec,
-        png: await png((c) {
-          c.drawRect(const Rect.fromLTRB(4, 2, 6, 29), Paint()..color = const Color(0xFF37474F));
-          c.drawRect(const Rect.fromLTWH(6, 2, 15, 11), Paint()..color = const Color(0xFFE53935));
-          text(
-              c,
-              TextSpan(
-                  text: '${l.index}',
-                  style: const TextStyle(
-                      fontSize: 8.5, height: 1, color: Colors.white, fontWeight: FontWeight.w800)),
-              const Offset(13.5, 7.5),
-              scale);
-        }),
-        size: size,
-        at: const Offset(-6, -24),
-      ));
-    }
-    out.add((
-      t: s.tMax,
-      png: await png((c) => icon(c, Icons.sports_score, 24, Colors.black87)),
-      size: size,
-      at: const Offset(-6, -24),
-    ));
-    if (s.dist.isNotEmpty && s.dist.last >= 21097.5) {
-      out.add((
-        t: s.tMax,
-        png: await png((c) => icon(c, Icons.military_tech, 26, const Color(0xFFFFB300))),
-        size: size,
-        at: const Offset(-28.5, -18),
-      ));
-    }
-    if (mounted && key == _flags3Of) setState(() => _flags3 = out);
+  MapTrack _track3() {
+    final plain = widget.colorMode == 'none', dark = widget.dark, seg = _segment();
+    final shape = plain ? _redShape() : _colorShape();
+    return MapTrack(
+        shape,
+        MapCam.xOf(_all.first.longitude),
+        MapCam.yOf(_all.first.latitude),
+        plain ? (dark ? const Color(0xFF4FD8FF) : const Color(0xFF00A3FF), 2.5) : null,
+        _stretches(seg),
+        plain ? 5 : 4.5,
+        plain ? 6.5 : 4.5 + 2 * 1.5,
+        plain || dark ? Colors.white : const Color(0xFF616161));
   }
 
-  Widget _map3d() {
-    _drawFlags3();
-    return Stack(children: [
-      Positioned.fill(
-        child: Map3D(
-          key: _k3,
-          dark: widget.dark,
-          track: _trackFor3d(),
-          look: _look3(),
-          t0: widget.segT0,
-          t1: widget.segT1,
-          cursorT: widget.cursorT,
-          marks: widget.marks,
-          flags: _flags3,
-          go: _go,
-          pose: _pose,
-          onTap: _pick,
-          onHold: _onLongPress,
-          onHoldMove: _selectTo,
-          onHoldEnd: _onPointerUp,
-          onMoved: () => _userMoved = true,
-          onSeen: (r) {
-            if (widget.syncZoom && !_selecting) _emitPass(r);
-          },
-          onFail: () => widget.on3dFail?.call(),
-        ),
-      ),
-      // the runner lies over the map, where the map says
-      Positioned.fill(
-        child: IgnorePointer(
-          child: ValueListenableBuilder<Map3DPose?>(
-            valueListenable: _pose,
-            builder: (_, v, __) {
-              final p = v?.at;
-              if (p == null || !widget.showRunner || widget.cursorT == null) return const SizedBox.shrink();
-              return Stack(clipBehavior: Clip.hardEdge, children: [
-                Positioned(left: p.dx - 25, top: p.dy - 25, width: 50, height: 50, child: _runner()),
-                if (widget.bubble)
-                  Positioned(left: p.dx - 60, top: p.dy - 52, width: 120, height: 52, child: _bubble()),
-              ]);
-            },
-          ),
-        ),
-      ),
-    ]);
-  }
+  Widget _map3d() => Map3D(
+        key: _k3,
+        dark: widget.dark,
+        pictures: _ground(true),
+        track: _track3,
+        stretch: _segment(),
+        whole: _all,
+        aim: _cursor(),
+        go: _go,
+        turn: _turn,
+        view: _pose,
+        over: _over3,
+        onTap: _pick,
+        onHold: _onLongPress,
+        onHoldMove: _selectTo,
+        onHoldEnd: _onPointerUp,
+        onMoved: () => _userMoved = true,
+        onSeen: (on) {
+          if (widget.syncZoom && !_selecting) _emitSeen(on);
+        },
+        onFail: () => widget.on3dFail?.call(),
+      );
 
-  /// A course on the map as it is seen on the screen: turned and tilted.
-  double _onScreen(double deg) {
-    final v = widget.map3d ? _pose.value : null;
-    if (v == null) return deg;
-    final a = (deg - v.bearing) * math.pi / 180;
-    return math.atan2(math.sin(a), math.cos(a) * math.cos(v.pitch * math.pi / 180)) * 180 / math.pi;
+  /// Flags, ends of the stretch and the runner, where they are on the tilted map.
+  List<Widget> _over3(MapCam cam) {
+    Widget? put(LatLng p, double w, double h, Alignment a, Widget child) {
+      final q = cam.point(MapCam.xOf(p.longitude), MapCam.yOf(p.latitude))?.$1;
+      if (q == null || !(Offset.zero & cam.size).inflate(60).contains(q)) return null;
+      // as flutter_map places its markers
+      return Positioned(
+          left: q.dx - w + .5 * w * (a.x + 1), top: q.dy - h + .5 * h * (a.y + 1), width: w, height: h, child: child);
+    }
+
+    final seg = _segment(), cur = _shown();
+    Widget end(LatLng p, double course) =>
+        put(p, 18, 18, Alignment.center,
+            Transform.rotate(angle: cam.course(course) * math.pi / 180, child: const CustomPaint(painter: _EndMark()))) ??
+        const SizedBox.shrink();
+    return [
+      for (final m in _flags())
+        if (put(m.point, m.width, m.height, m.alignment ?? Alignment.center, m.child) case final w?) w,
+      if (seg.length > 1) end(seg.first, _course(seg.first, seg[math.min(4, seg.length - 1)])),
+      if (seg.length > 1) end(seg.last, _course(seg[math.max(0, seg.length - 5)], seg.last)),
+      if (cur != null && widget.showRunner) ...[
+        if (put(cur, 50, 50, Alignment.center, _runner(cam)) case final w?) w,
+        if (widget.bubble)
+          if (put(cur, 120, 52, Alignment.topCenter, _bubble()) case final w?) w,
+      ],
+    ];
   }
 
   /// The compass: seen while the map is turned, a tap turns it north again.
-  Widget _compass() => ValueListenableBuilder<Map3DPose?>(
+  Widget _compass() => ValueListenableBuilder<MapCam?>(
         valueListenable: _pose,
         builder: (_, v, __) {
-          final b = v?.bearing ?? 0;
+          final b = ((v?.bearing ?? 0) + 540) % 360 - 180;
           if (b.abs() < 1) return const SizedBox.shrink();
           return _round(
             () => _k3.currentState?.north(),
@@ -818,6 +740,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     if (widget.map3d) {
       final zoom = segMoved && widget.syncZoom && !_selecting && DateTime.now().isAfter(_suppressFitUntil);
       _go = (zoom || old.cursorT != widget.cursorT && widget.followRunner ? 1 : 0) + (zoom ? 2 : 0);
+      if (_go != 0) _turn++;
     }
     if (old.fitToken != widget.fitToken) {
       _fitSegment();
@@ -933,13 +856,16 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   void _emitMapRange() {
     final cb = widget.onMapRange;
     if (cb == null || !_ready || _all.length < 2) return;
-    final vis = _ctrl.camera.visibleBounds;
+    _emitSeen(_ctrl.camera.visibleBounds.contains);
+  }
+
+  void _emitSeen(bool Function(LatLng p) on) {
     final s = widget.series;
     final runs = <(double, double)>[];
     int? start;
     var last = -1;
     for (var k = 0; k < _all.length; k++) {
-      if (vis.contains(_all[k])) {
+      if (on(_all[k])) {
         start ??= k;
         last = k;
       } else if (start != null && k - last > 15) {
@@ -1372,6 +1298,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                 panBuffer: 1,
                 tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 250)),
               )
+            else if (widget.ownMap)
+              OwnMapLayer(pictures: _ground(false), dark: dark)
             else
               TileLayer(
                 urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
@@ -1475,7 +1403,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
             left: 6,
             bottom: 16,
             child: d3
-                ? ValueListenableBuilder<Map3DPose?>(
+                ? ValueListenableBuilder<MapCam?>(
                     valueListenable: _pose, builder: (_, v, __) => _wind(v?.bearing ?? 0))
                 : _wind()),
         if (_confetti.isAnimating)
@@ -1488,7 +1416,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           right: _low ? 42 : 4,
           bottom: 2,
           child: Text(
-            d3
+            d3 || widget.ownMap && !sat
                 ? 'OpenFreeMap © OpenMapTiles, OpenStreetMap'
                 : sat
                     ? '© Esri World Imagery'
