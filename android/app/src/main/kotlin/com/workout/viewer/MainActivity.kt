@@ -389,7 +389,7 @@ class MainActivity : FlutterActivity() {
                         if (f == null) null else call.argument<String>("tree") + "#sub=" + name
                     }
                     "read" -> background(result) {
-                        copyToCache(Uri.parse(call.argument<String>("uri")))
+                        copyToCache(Uri.parse(call.argument<String>("uri")), call.argument<Boolean>("own") == true)
                     }
                     "write" -> background(result) {
                         val dir = dirOf(call.argument<String>("tree")!!) ?: return@background false
@@ -597,7 +597,10 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun copyToCache(uri: Uri): String {
+    private val ownCopies = java.util.concurrent.atomic.AtomicInteger()
+
+    /** [own]: a copy no one else has; whoever asked for it deletes it. */
+    private fun copyToCache(uri: Uri, own: Boolean = false): String {
         var name = "shared_file"
         if (uri.scheme == "file") {
             name = File(uri.path ?: name).name
@@ -609,7 +612,8 @@ class MainActivity : FlutterActivity() {
         }
         val dir = File(cacheDir, "incoming")
         dir.mkdirs()
-        val out = File(dir, name.replace('/', '_'))
+        val to = if (own) File(dir, "own_${ownCopies.incrementAndGet() % 50}").apply { mkdirs() } else dir
+        val out = File(to, name.replace('/', '_'))
         contentResolver.openInputStream(uri)!!.use { input ->
             out.outputStream().use { input.copyTo(it) }
         }

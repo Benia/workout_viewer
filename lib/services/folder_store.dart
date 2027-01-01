@@ -182,7 +182,10 @@ class FolderStore {
   }
 
   /// Copies a folder file to the app cache and returns its local path.
-  static Future<String?> read(FolderFile f) => _ch.invokeMethod<String>('read', {'uri': f.uri});
+  /// Copies a file of the folder to read it. [own]: a copy of one's own, to be deleted afterwards (two
+  /// searches may look into the same workout at once).
+  static Future<String?> read(FolderFile f, {bool own = false}) =>
+      _ch.invokeMethod<String>('read', {'uri': f.uri, 'own': own});
 
   /// Saves a local file into the folder (skipped if a file of that name exists).
   static Future<bool> save(String localPath, String fileName, {bool overwrite = false, String? dir}) async {

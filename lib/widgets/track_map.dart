@@ -15,6 +15,7 @@ import '../map/tiles.dart';
 import '../map/view.dart';
 import 'map3d.dart';
 import '../models/hr_zones.dart';
+import '../services/rival.dart';
 import '../services/series_processor.dart';
 import 'night_map.dart';
 import 'track_layer.dart';
@@ -66,6 +67,10 @@ class TrackMap extends StatefulWidget {
   final bool trail;
   /// Bubble with current HR and pace next to the runner.
   final bool bubble;
+
+  /// An older workout on a stretch of this one: a second runner, [rivalDay] over it.
+  final Rival? rival;
+  final String rivalDay;
   /// Map keeps the runner in the middle.
   final bool followRunner;
 
@@ -128,6 +133,8 @@ class TrackMap extends StatefulWidget {
     this.windSpeed,
     this.trail = true,
     this.bubble = false,
+    this.rival,
+    this.rivalDay = '',
     this.followRunner = false,
     this.syncZoom = false,
     this.onMapRange,
@@ -458,6 +465,39 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     ));
   }
 
+  /// The runner of the older workout: where it was after as many seconds on the stretch.
+  (LatLng, Widget)? _ghost([MapCam? cam]) {
+    final r = widget.rival, t = widget.cursorT;
+    if (r == null || widget.loops || !r.at(t)) return null;
+    final (p, to, pace) = r.ghost(t!);
+    final course = _course(p, to), moving = pace.isFinite && pace < 30, walk = pace > 10;
+    return (
+      p,
+      RunnerMarker(
+          mode: !moving ? RunnerMode.rest : (walk && !widget.bike ? RunnerMode.walk : RunnerMode.run),
+          bearing: cam?.course(course) ?? course,
+          lean: 0,
+          color: const Color(0xFF8E7CC3),
+          cadence: walk ? 110 : 160,
+          moving: moving,
+          bike: widget.bike)
+    );
+  }
+
+  Widget _ghostDay() => Align(
+        alignment: Alignment.topCenter,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: VolDeco.key(widget.dark).r(8).a(.82),
+          child: Text(widget.rivalDay,
+              maxLines: 1,
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: widget.dark ? const Color(0xFFC9BCF0) : const Color(0xFF5E4B99))),
+        ),
+      );
+
   Widget _bubble() {
     final s = widget.series;
     final i = s.indexNearTime(widget.cursorT ?? s.tMin);
@@ -684,7 +724,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           left: q.dx - w + .5 * w * (a.x + 1), top: q.dy - h + .5 * h * (a.y + 1), width: w, height: h, child: child);
     }
 
-    final seg = _segment(), cur = _shown();
+    final seg = _segment(), cur = _shown(), ghost = _ghost(cam);
     Widget end(LatLng p, double course) =>
         put(p, 18, 18, Alignment.center,
             Transform.rotate(angle: cam.course(course) * math.pi / 180, child: const CustomPaint(painter: _EndMark()))) ??
@@ -694,6 +734,10 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         if (put(m.point, m.width, m.height, m.alignment ?? Alignment.center, m.child) case final w?) w,
       if (seg.length > 1 && !_noLoop) end(seg.first, _course(seg.first, seg[math.min(4, seg.length - 1)])),
       if (seg.length > 1 && !_noLoop) end(seg.last, _course(seg[math.max(0, seg.length - 5)], seg.last)),
+      if (ghost != null) ...[
+        if (put(ghost.$1, 50, 50, Alignment.center, ghost.$2) case final w?) w,
+        if (put(ghost.$1, 120, 52, Alignment.topCenter, _ghostDay()) case final w?) w,
+      ],
       if (cur != null && widget.showRunner) ...[
         if (put(cur, 50, 50, Alignment.center, _runner(cam)) case final w?) w,
         if (widget.bubble)
@@ -1231,7 +1275,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       );
     }
     final seg = _segment();
-    final cur = _shown();
+    final cur = _shown(), ghost = widget.map3d ? null : _ghost();
     final dark = widget.dark;
     final d3 = widget.map3d;
     final sat = widget.satellite && !d3;
@@ -1400,6 +1444,10 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                       child: Transform.rotate(
                           angle: _course(seg[math.max(0, seg.length - 5)], seg.last) * math.pi / 180,
                           child: const CustomPaint(painter: _EndMark()))),
+                if (ghost != null) ...[
+                  Marker(point: ghost.$1, width: 50, height: 50, child: ghost.$2),
+                  Marker(point: ghost.$1, width: 120, height: 52, alignment: Alignment.topCenter, child: _ghostDay()),
+                ],
                 if (cur != null && widget.showRunner)
                   Marker(point: cur, width: 50, height: 50, child: _runner()),
                 if (cur != null && widget.showRunner && widget.bubble)

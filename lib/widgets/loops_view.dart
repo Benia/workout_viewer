@@ -348,7 +348,7 @@ class _LoopsChartState extends State<LoopsChart> with SingleTickerProviderStateM
                   child: CustomPaint(
                       painter: _LoopsPainter(w.series, w.loops, w.zones, w.pal, w.hot, speedMode, Lang.code.value, view, w.scales,
                           moving: _at.length > 1 || _edge.isActive || _span < _len && _sought == null))),
-              CustomPaint(painter: _LinePainter(x, w.pal.cursor.withOpacity(.4))),
+              CustomPaint(painter: _LinePainter(x, w.pal.cursor.withOpacity(.4), _Curves.of(w.series, w.loops, speedMode), w.scales)),
               CustomPaint(
                   painter: _WayPainter(w.pal, Lang.code.value, view, LoopsChart.sides(w.scales), x == null ? null : (x, m!), w.loops.length)),
               if (x != null) CustomPaint(painter: _ValuesPainter(w.series, w.loops, w.hot, w.pal, speedMode, w.scales, m!, x, at)),
@@ -543,24 +543,30 @@ class _ValuesPainter extends CustomPainter {
       o.x != x || o.m != m || o.scales != scales || o.at != at || o.group != group || o.pal != pal || o.speed != speed || !setEquals(o.hot, hot);
 }
 
+/// The cursor line: over the fields and the scale of the way, not over the gaps between them.
 class _LinePainter extends CustomPainter {
   final double? x;
   final Color color;
-  _LinePainter(this.x, this.color);
+  final _Curves curves;
+  final (bool, bool) scales;
+  _LinePainter(this.x, this.color, this.curves, this.scales);
 
   @override
   void paint(Canvas c, Size size) {
     if (x == null) return;
-    c.drawLine(
-        Offset(x!, 0),
-        Offset(x!, size.height - 1),
-        Paint()
-          ..color = color
-          ..strokeWidth = 1.2);
+    final (hr, pace) = curves.fields(size, scales);
+    final low = size.height - chartBottomBand;
+    final p = Paint()
+      ..color = color
+      ..strokeWidth = 1.2;
+    void line(double a, double b) => c.drawLine(Offset(x!, a), Offset(x!, b), p);
+    line(hr.top, hr.bottom);
+    if (pace.top > hr.bottom) line(pace.top, pace.bottom);
+    line(low + 2, size.height - 1);
   }
 
   @override
-  bool shouldRepaint(_LinePainter o) => o.x != x || o.color != color;
+  bool shouldRepaint(_LinePainter o) => o.x != x || o.color != color || !identical(o.curves, curves) || o.scales != scales;
 }
 
 /// Round steps of the way for [span] metres: about six figures, twice to five times as many thin lines.

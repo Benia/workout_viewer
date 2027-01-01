@@ -96,6 +96,8 @@ class SegService {
     return d;
   }
 
+  static const _noTrack = '{"n":0,"v":2}';
+
   static String keyOf(FolderFile f) => '${f.uri}|${f.modified.millisecondsSinceEpoch}';
 
   static String _name(String key) => md5.convert(utf8.encode(key)).toString();
@@ -108,12 +110,15 @@ class SegService {
     final dir = await _dir();
     final cache = File('${dir.path}/${_name(keyOf(f))}.json');
     if (await cache.exists()) {
-      return (await cache.length()) < 20 ? null : cache.path;
+      if (await cache.length() >= 20) return cache.path;
+      // up to build 83 a workout read by two searches at once was marked as one without a track:
+      // such marks are checked once more
+      if (await cache.readAsString() == _noTrack) return null;
     }
     String? local;
     String? json;
     try {
-      local = await FolderStore.read(f);
+      local = await FolderStore.read(f, own: true);
       if (local != null) json = await _extract(local);
     } catch (_) {}
     if (local != null) {
@@ -121,7 +126,8 @@ class SegService {
         await File(local).delete();
       } catch (_) {}
     }
-    await cache.writeAsString(json ?? '{"n":0}');
+    if (local == null) return null; // not read: another time
+    await cache.writeAsString(json ?? _noTrack);
     return json == null ? null : cache.path;
   }
 
@@ -165,40 +171,143 @@ class SegService {
 class _T {
   final SegTrack tr;
   final Float64List x, y;
+  final Float64List ux, uy; // the way it goes there, of length 1
   final Map<int, List<int>> cells = {};
   double minX = 1e18, maxX = -1e18, minY = 1e18, maxY = -1e18;
-  _T(this.tr, this.x, this.y);
+  _T(this.tr, this.x, this.y)
+      : ux = Float64List(tr.n),
+        uy = Float64List(tr.n);
+
+  void ways() {
+    for (var i = 0; i < tr.n; i++) {
+      final a = math.max(0, i - 2), b = math.min(tr.n - 1, i + 2);
+      final dx = x[b] - x[a], dy = y[b] - y[a], l = math.sqrt(dx * dx + dy * dy);
+      if (l > 0) {
+        ux[i] = dx / l;
+        uy[i] = dy / l;
+      }
+    }
+  }
 }
 
 const double _cell = 18, _tol = 18, _minLen = 300;
 
 int _ck(int cx, int cy) => cx * 4000037 + cy;
 
-int _nearest(_T j, double px, double py) {
+/// The points of [j] near a place that go the way ([ux], [uy]): of every time the route passes it, the
+/// nearest one, in the order of the route.
+final _near = <int>[];
+List<int> _passes(_T j, double px, double py, double ux, double uy) {
   final cx = (px / _cell).floor(), cy = (py / _cell).floor();
-  var best = -1;
-  var bd = _tol * _tol;
+  _near.clear();
   for (var a = cx - 1; a <= cx + 1; a++) {
     for (var b = cy - 1; b <= cy + 1; b++) {
       final l = j.cells[_ck(a, b)];
       if (l == null) continue;
       for (final i in l) {
         final dx = j.x[i] - px, dy = j.y[i] - py;
-        final d = dx * dx + dy * dy;
-        if (d <= bd) {
-          bd = d;
-          best = i;
+        if (dx * dx + dy * dy > _tol * _tol || j.ux[i] * ux + j.uy[i] * uy < 0) continue;
+        // few of them, nearly in order already
+        var k = _near.length;
+        _near.add(i);
+        while (k > 0 && _near[k - 1] > i) {
+          _near[k] = _near[k - 1];
+          k--;
         }
+        _near[k] = i;
       }
     }
   }
-  return best;
+  if (_near.isEmpty) return const [];
+  final out = <int>[];
+  var last = -100;
+  var bd = 0.0;
+  for (final i in _near) {
+    final dx = j.x[i] - px, dy = j.y[i] - py;
+    final d = dx * dx + dy * dy;
+    if (i - last > 4) {
+      out.add(i);
+      bd = d;
+    } else if (d <= bd) {
+      out.last = i;
+      bd = d;
+    }
+    last = i;
+  }
+  return out;
 }
 
+/// Where the route of [b] goes along with that of [a], the same way, 300 m or more. Each pass of a
+/// place is followed on its own: on loops run several times the nearest points alone would jump from
+/// one loop to another.
+List<_PR> _along(_T a, _T b, int j) {
+  final n = a.tr.n, done = <_PR>[];
+  var live = <_PR>[];
+  void end(_PR r) {
+    final la = a.tr.dist[r.k1] - a.tr.dist[r.k0], lb = b.tr.dist[r.m.last] - b.tr.dist[r.m.first];
+    if (la >= _minLen && lb / la > 0.75 && lb / la < 1.33) done.add(r);
+  }
+
+  for (var k = 0; k < n; k++) {
+    final near = _passes(b, a.x[k], a.y[k], a.ux[k], a.uy[k]);
+    if (near.isEmpty && live.isEmpty) continue;
+    final next = <_PR>[];
+    var taken = 0; // bits of [near]
+    // the longest goes on first: they stand in the order of their beginnings
+    for (final r in live) {
+      var best = -1;
+      final hole = k - r.k1, last = r.m.last;
+      for (var i = 0; i < near.length; i++) {
+        final q = near[i];
+        if (q < last || q - last > 25 * hole || taken & (1 << i) != 0) continue;
+        if (best < 0 || (q - last - hole).abs() < (near[best] - last - hole).abs()) best = i;
+      }
+      if (best >= 0) {
+        taken |= 1 << best;
+        // a short hole (a bend, a moment of weak GPS) is closed
+        for (var h = 1; h < hole; h++) {
+          r.m.add(last + ((near[best] - last) * h / hole).round());
+        }
+        r.m.add(near[best]);
+        r.k1 = k;
+        next.add(r);
+      } else if (hole <= 3) {
+        next.add(r);
+      } else {
+        end(r);
+      }
+    }
+    for (var i = 0; i < near.length; i++) {
+      if (taken & (1 << i) == 0) next.add(_PR(j, k, k, [near[i]]));
+    }
+    live = next;
+  }
+  live.forEach(end);
+
+  // one and the same stretch of [a]: the pass that is clearly the longest, otherwise the one at about
+  // the same distance from the start
+  double len(_PR r) => a.tr.dist[r.k1] - a.tr.dist[r.k0];
+  double off(_PR r) => (a.tr.dist[r.k0] - b.tr.dist[r.m.first]).abs();
+  bool better(_PR p, _PR q) => len(p) > len(q) * 1.1 || (len(p) > len(q) / 1.1 && off(p) < off(q));
+  return [
+    for (final r in done)
+      if (!done.any((o) {
+        if (identical(o, r)) return false;
+        final both = a.tr.dist[math.max(r.k0, math.min(r.k1, o.k1))] - a.tr.dist[math.min(r.k1, math.max(r.k0, o.k0))];
+        return both >= .8 * len(r) && better(o, r);
+      }))
+        r
+  ];
+}
+
+/// The points [k0]..[k1] of the reference and, for each, the point of the workout [j].
 class _PR {
-  final int j, k0, k1;
+  final int j, k0;
+  int k1;
   final List<int> m;
   _PR(this.j, this.k0, this.k1, this.m);
+
+  int at(int k) => m[k - k0];
 }
 
 /// The search: the newest workout is taken as the reference and compared with every older one;
@@ -224,7 +333,7 @@ List<SegRaw> _find(List<SegTrack> input) {
       o.maxY = math.max(o.maxY, y[i]);
       (o.cells[_ck((x[i] / _cell).floor(), (y[i] / _cell).floor())] ??= []).add(i);
     }
-    ts.add(o);
+    ts.add(o..ways());
   }
   final covered = List.generate(ts.length, (_) => <List<double>>[]);
   final out = <SegRaw>[];
@@ -235,50 +344,7 @@ List<SegRaw> _find(List<SegTrack> input) {
     for (var j = r + 1; j < ts.length; j++) {
       final J = ts[j];
       if (R.maxX + _tol < J.minX || J.maxX + _tol < R.minX || R.maxY + _tol < J.minY || J.maxY + _tol < R.minY) continue;
-      final n = R.tr.n;
-      final m = List<int>.filled(n, -1);
-      var any = false;
-      for (var k = 0; k < n; k++) {
-        final q = _nearest(J, R.x[k], R.y[k]);
-        m[k] = q;
-        if (q >= 0) any = true;
-      }
-      if (!any) continue;
-      // close short holes (a bend, a moment of weak GPS)
-      var i = 0;
-      while (i < n) {
-        if (m[i] >= 0) {
-          i++;
-          continue;
-        }
-        var e = i;
-        while (e < n && m[e] < 0) {
-          e++;
-        }
-        final len = e - i;
-        if (i > 0 && e < n && len <= 3 && m[e] >= m[i - 1] && m[e] - m[i - 1] <= 40) {
-          for (var q = 0; q < len; q++) {
-            m[i + q] = m[i - 1] + ((m[e] - m[i - 1]) * (q + 1) / (len + 1)).round();
-          }
-        }
-        i = e;
-      }
-      var s = -1;
-      for (var k = 0; k <= n; k++) {
-        final ok = k < n && m[k] >= 0 && (s < 0 || (m[k] >= m[k - 1] && m[k] - m[k - 1] <= 25));
-        if (ok) {
-          if (s < 0) s = k;
-        } else {
-          if (s >= 0) {
-            final k1 = k - 1;
-            final lr = R.tr.dist[k1] - R.tr.dist[s];
-            final lj = J.tr.dist[m[k1]] - J.tr.dist[m[s]];
-            if (lr >= _minLen && lj / lr > 0.75 && lj / lr < 1.33) runs.add(_PR(j, s, k1, m));
-          }
-          s = -1;
-          if (k < n && m[k] >= 0) s = k;
-        }
-      }
+      runs.addAll(_along(R, J, j));
     }
     if (runs.isEmpty) continue;
     runs.sort((a, b) => (R.tr.dist[b.k1] - R.tr.dist[b.k0]).compareTo(R.tr.dist[a.k1] - R.tr.dist[a.k0]));
@@ -291,6 +357,7 @@ List<SegRaw> _find(List<SegTrack> input) {
       for (var oi = si + 1; oi < runs.length; oi++) {
         if (used[oi]) continue;
         final o = runs[oi];
+        if (mem.any((e) => e.j == o.j)) continue; // one pass of a workout in a stretch
         final n0 = math.max(g0, o.k0), n1 = math.min(g1, o.k1);
         if (n1 <= n0) continue;
         if (R.tr.dist[n1] - R.tr.dist[n0] >= _minLen) {
@@ -313,7 +380,7 @@ List<SegRaw> _find(List<SegTrack> input) {
       covered[r].add([d0, d1]);
       final tt = <int>[order[r]], a0 = <int>[g0], a1 = <int>[g1];
       for (final o in mem) {
-        final x0 = o.m[g0], x1 = o.m[g1];
+        final x0 = o.at(g0), x1 = o.at(g1);
         if (x1 <= x0) continue;
         covered[o.j].add([ts[o.j].tr.dist[x0], ts[o.j].tr.dist[x1]]);
         tt.add(order[o.j]);

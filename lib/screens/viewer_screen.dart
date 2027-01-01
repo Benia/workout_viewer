@@ -21,6 +21,7 @@ import '../models/workout_point.dart';
 import '../services/archive_import.dart';
 import '../services/folder_store.dart';
 import '../services/frame_meter.dart';
+import '../services/rival.dart';
 import '../services/series_processor.dart';
 import '../services/loops.dart';
 import '../services/owners.dart';
@@ -45,6 +46,7 @@ import '../widgets/still.dart';
 import '../widgets/vol.dart';
 import '../widgets/summary_view.dart';
 import '../widgets/update_ui.dart';
+import '../widgets/segments_block.dart';
 import '../widgets/track_map.dart';
 import '../widgets/workout_chart.dart';
 import 'garmin_screen.dart';
@@ -447,6 +449,7 @@ class _ViewerScreenState extends State<ViewerScreen>
         _loopSet = 0;
         _loopHot = {};
         _loopLast = null;
+        _rival = null;
         _mapOpen = r.series.lat.any((e) => e != null); // chart + map by default
         _excluded = Premium.pro.value ? (saved ?? {}) : {}; // all laps count as working until marked (free: always)
         _loading = false;
@@ -709,7 +712,54 @@ class _ViewerScreenState extends State<ViewerScreen>
       _opened.value++;
       return;
     }
-    _openPath(path, own: own, inFolder: f.name);
+    await _openPath(path, own: own, inFolder: f.name);
+  }
+
+  // ---- an older workout beside the open one, on a stretch both have run ----
+  Rival? _rival;
+  SegView? _rivalFrom; // the stretch it was chosen on: Back goes there
+
+  String get _rivalDay {
+    final d = _rival?.day;
+    if (d == null) return '';
+    final c = _mon.containsKey(Lang.code.value) ? Lang.code.value : 'en';
+    return '${d.day} ${_mon[c]![d.month - 1]}';
+  }
+
+  int? _startMs() => (_data?.startTime ?? _data?.points.firstOrNull?.timestamp)?.millisecondsSinceEpoch;
+
+  Future<void> _openRival(FolderFile ref, int startMs, Rival rival, SegView from) async {
+    Navigator.popUntil(context, (r) => r.isFirst);
+    if (_startMs() != startMs) await _openFolderFile(ref);
+    if (!mounted || _startMs() != startMs) return;
+    _stopPlay();
+    // the whole stretch on the chart, the cursor in its middle
+    setState(() {
+      _loopsOn = false;
+      _sel = null;
+      _marks = [];
+      _rival = rival;
+      _rivalFrom = from;
+      _cursorT = (rival.t0 + rival.t1) / 2;
+      if (_data?.hasGps ?? false) _mapOpen = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _chartKey.currentState?.showRange(rival.t0, rival.t1);
+      setState(() => _fitToken++);
+    });
+  }
+
+  void _closeRival() => setState(() => _rival = null);
+
+  /// Back with the older workout on: to the table it was chosen in.
+  void _rivalBack() {
+    final from = _rivalFrom;
+    _stopPlay();
+    _closeRival();
+    if (from == null) return;
+    Navigator.push(
+        context, MaterialPageRoute(builder: (_) => SegmentScreen(view: from, pal: _pal, onRival: _openRival)));
   }
 
   Future<void> _showFolder() async {
@@ -1488,6 +1538,7 @@ class _ViewerScreenState extends State<ViewerScreen>
                           Navigator.pop(ctx);
                           _openSettings();
                         },
+                        onRival: _openRival,
                       )
                     : Center(
                         child: Padding(
@@ -2198,9 +2249,15 @@ class _ViewerScreenState extends State<ViewerScreen>
                   },
                 ),
     );
-    if (!hideBar) return scaffold;
+    final page = PopScope(
+        canPop: _rival == null,
+        onPopInvokedWithResult: (did, _) {
+          if (!did) _rivalBack();
+        },
+        child: scaffold);
+    if (!hideBar) return page;
     // status bar hidden: the app takes its place (nothing goes under the camera, see _avoidCutout)
-    return MediaQuery.removePadding(context: context, removeTop: true, child: scaffold);
+    return MediaQuery.removePadding(context: context, removeTop: true, child: page);
   }
 
   /// The row of buttons under the chart and the map.
@@ -2317,6 +2374,9 @@ class _ViewerScreenState extends State<ViewerScreen>
       onSelect: _onSelect,
       excluded: _excluded,
       lapFlags: _lapFlags,
+      rival: _rival,
+      rivalDay: _rivalDay,
+      onCloseRival: _closeRival,
       selectionSlide: _slide,
       slideAt: (mid) => _slideWindow(s, mid),
       onCloseSelection: (_sel != null || _marks.isNotEmpty) ? _clearSelection : null,
@@ -2431,6 +2491,8 @@ class _ViewerScreenState extends State<ViewerScreen>
             windSpeed: _weather?.start.wind,
             trail: _trail,
             bubble: _bubble,
+            rival: _rival,
+            rivalDay: _rivalDay,
             lapFlags: _lapFlags,
             flipToken: _flipToken,
             start: _data?.startTime,

@@ -152,11 +152,13 @@ class AnalysisView extends StatefulWidget {
   final Palette pal;
   final ValueChanged<FolderFile> onOpen;
   final VoidCallback onPickFolder;
+  final OnRival? onRival;
   const AnalysisView(
       {super.key,
       required this.files,
       required this.zones,
       required this.pal,
+      this.onRival,
       required this.onOpen,
       required this.onPickFolder});
 
@@ -342,7 +344,7 @@ class _AnalysisViewState extends State<AnalysisView> {
       setState(() => _busy = f.uri);
       String? path;
       try {
-        path = await FolderStore.read(f);
+        path = await FolderStore.read(f, own: true);
         if (path == null) throw 'no copy';
         final it = await _analyse(path, widget.zones, _excl);
         _cache[_key(f)] = it;
@@ -503,7 +505,7 @@ class _AnalysisViewState extends State<AnalysisView> {
       ],
       if (segFiles.isNotEmpty)
         // a key: the search does not start over when the charts above come or go
-        SegmentsBlock(key: const ValueKey('segments'), files: segFiles, label: _catName(segCat), pal: pal),
+        SegmentsBlock(key: const ValueKey('segments'), files: segFiles, label: _catName(segCat), pal: pal, onRival: widget.onRival),
       SliverToBoxAdapter(
         key: _listTop,
         child: Padding(

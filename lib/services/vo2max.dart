@@ -279,7 +279,7 @@ class Vo2History {
       }
       String? path;
       try {
-        path = await FolderStore.read(f);
+        path = await FolderStore.read(f, own: true);
         if (path != null) {
           final r = await _probe(path);
           cache[_keyOf(f)] = [r[0], r[1]];

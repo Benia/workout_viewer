@@ -9,6 +9,7 @@ import '../flavor.dart';
 import '../l10n.dart';
 import '../models/palette.dart';
 import '../services/folder_store.dart';
+import '../services/rival.dart';
 import '../services/segments.dart';
 import 'night_map.dart';
 import 'summary_view.dart' show blockDeco, blockGap, blockListPad;
@@ -34,13 +35,25 @@ String _hms(double s) {
   return h > 0 ? '$h:${two(m)}:${two(x)}' : '$m:${two(x)}';
 }
 
+/// A stretch and where its workouts are: enough to open it again.
+class SegView {
+  final SegRaw seg;
+  final List<String> paths;
+  final Map<String, FolderFile> files; // by the path of the cached route
+  const SegView(this.seg, this.paths, this.files);
+}
+
+/// The workout [ref] is to be opened with [rival] beside it; [from] is the stretch it was chosen on.
+typedef OnRival = void Function(FolderFile ref, int refStartMs, Rival rival, SegView from);
+
 /// "Common stretches" block of the Analysis tab: stretches of route that several workouts
 /// of the chosen kind share, found by the GPS tracks. A tap opens the comparison.
 class SegmentsBlock extends StatefulWidget {
   final List<FolderFile> files; // workouts of the chosen kind
   final String label; // the kind, for the heading
   final Palette pal;
-  const SegmentsBlock({super.key, required this.files, required this.label, required this.pal});
+  final OnRival? onRival;
+  const SegmentsBlock({super.key, required this.files, required this.label, required this.pal, this.onRival});
 
   @override
   State<SegmentsBlock> createState() => _SegmentsBlockState();
@@ -48,6 +61,7 @@ class SegmentsBlock extends StatefulWidget {
 
 class _SegmentsBlockState extends State<SegmentsBlock> {
   static final Map<String, (List<String>, List<SegRaw>)> _memo = {};
+  static final Map<String, FolderFile> _byPath = {};
 
   /// The answer for the files looked through last: the same files need no second look.
   static String? _seen;
@@ -119,6 +133,7 @@ class _SegmentsBlockState extends State<SegmentsBlock> {
       final p = await SegService.ensure(f);
       if (p != null) {
         paths.add(p);
+        _byPath[p] = f;
       } else if (!await SegService.known(f)) {
         whole = false; // could not be read: worth another try
       }
@@ -213,7 +228,7 @@ class _SegmentsBlockState extends State<SegmentsBlock> {
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: InkWell(
           onTap: () => Navigator.push(
-              context, MaterialPageRoute(builder: (_) => SegmentScreen(seg: s, paths: _paths, pal: pal))),
+              context, MaterialPageRoute(builder: (_) => SegmentScreen(view: SegView(s, _paths, _byPath), pal: pal, onRival: widget.onRival))),
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 2),
             decoration: BoxDecoration(
@@ -240,10 +255,12 @@ class _SegmentsBlockState extends State<SegmentsBlock> {
 
 /// One common stretch: the map, the workouts side by side, the parts.
 class SegmentScreen extends StatefulWidget {
-  final SegRaw seg;
-  final List<String> paths;
+  final SegView view;
   final Palette pal;
-  const SegmentScreen({super.key, required this.seg, required this.paths, required this.pal});
+  final OnRival? onRival;
+  const SegmentScreen({super.key, required this.view, required this.pal, this.onRival});
+
+  SegRaw get seg => view.seg;
 
   @override
   State<SegmentScreen> createState() => _SegmentScreenState();
@@ -254,7 +271,8 @@ class _Row {
   final int a0, a1;
   final bool ref;
   final SegStat stat;
-  _Row(this.tr, this.a0, this.a1, this.ref, this.stat);
+  final FolderFile? file;
+  _Row(this.tr, this.a0, this.a1, this.ref, this.stat, this.file);
   DateTime get when => DateTime.fromMillisecondsSinceEpoch(tr.startMs);
   String get id => '${tr.startMs}';
 }
@@ -279,9 +297,9 @@ class _SegmentScreenState extends State<SegmentScreen> {
     final rows = <_Row>[];
     final s = widget.seg;
     for (var i = 0; i < s.t.length; i++) {
-      final t = await SegService.load(widget.paths[s.t[i]]);
+      final t = await SegService.load(widget.view.paths[s.t[i]]);
       if (t == null || s.a1[i] >= t.n) continue;
-      rows.add(_Row(t, s.a0[i], s.a1[i], i == 0, segStat(t, s.a0[i], s.a1[i])));
+      rows.add(_Row(t, s.a0[i], s.a1[i], i == 0, segStat(t, s.a0[i], s.a1[i]), widget.view.files[widget.view.paths[s.t[i]]]));
     }
     rows.sort((a, b) => b.tr.startMs.compareTo(a.tr.startMs));
     if (!mounted) return;
@@ -289,6 +307,12 @@ class _SegmentScreenState extends State<SegmentScreen> {
       _rows = rows;
       _ready = true;
     });
+  }
+
+  /// The reference on the chart and the map, with this workout beside it.
+  void _show(_Row r) {
+    final ref = _rows.where((e) => e.ref).firstOrNull, rival = ref == null ? null : Rival.of(ref.tr, ref.a0, ref.a1, r.tr, r.a0, r.a1);
+    if (rival != null) widget.onRival!(ref!.file!, ref.tr.startMs, rival, widget.view);
   }
 
   Future<void> _toggle(_Row r) async {
@@ -516,6 +540,7 @@ class _SegmentScreenState extends State<SegmentScreen> {
     ];
     final efs = [for (final r in _rows) if (_ef(r.stat) != null) _ef(r.stat)!];
     final efLo = efs.isEmpty ? 0.0 : efs.reduce(math.min), efHi = efs.isEmpty ? 0.0 : efs.reduce(math.max);
+    final canShow = widget.onRival != null && _rows.any((e) => e.ref && e.file != null);
     final tableW = 32 + wDate + wLen + wTime + wPace + wHr + wEf;
     for (final r in _sorted()) {
       final on = r.ref || !_off.contains(r.id);
@@ -525,7 +550,7 @@ class _SegmentScreenState extends State<SegmentScreen> {
       rows.add(InkWell(
         borderRadius: BorderRadius.circular(5),
         // the reference stays in the comparison: a tap says what it is
-        onTap: r.ref ? () => setState(() => _refNote = !_refNote) : () => _toggle(r),
+        onTap: r.ref ? () => setState(() => _refNote = !_refNote) : (canShow ? () => _show(r) : () => _toggle(r)),
         child: Container(
           // painted over the row, so the columns stay in line with the others
           foregroundDecoration: r.ref
@@ -535,12 +560,18 @@ class _SegmentScreenState extends State<SegmentScreen> {
                   border: Border.all(color: green.withOpacity(0.7), width: 0.8))
               : null,
           child: Row(children: [
-            SizedBox(
-              width: 32,
-              child: Icon(on ? Icons.check_circle : Icons.radio_button_unchecked,
-                  size: 18, color: on ? green : pal.muted),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: r.ref ? null : () => _toggle(r),
+              child: SizedBox(
+                width: 32,
+                height: 32,
+                child: Icon(on ? Icons.check_circle : Icons.radio_button_unchecked,
+                    size: 18, color: on ? green : pal.muted),
+              ),
             ),
-            _cell(dateOf(r), w: wDate, bold: r.ref, color: c),
+            // blue: a tap opens it
+            _cell(dateOf(r), w: wDate, bold: r.ref || canShow, color: !r.ref && canShow ? pal.pace : c),
             _cell(lenOf(r), w: wLen, bold: r.ref, color: diff ? const Color(0xFFE08A00) : c),
             _cell(_hms(r.stat.time), w: wTime, bold: r.ref, color: c),
             _cell(_hms(r.stat.pace), w: wPace, bold: r.ref, color: c),
@@ -584,8 +615,8 @@ class _SegmentScreenState extends State<SegmentScreen> {
         SingleChildScrollView(scrollDirection: Axis.horizontal, child: Column(children: rows)),
         const SizedBox(height: 6),
         Text(
-            tr('● — в сравнении (нажми, чтобы убрать). Зелёная строка — эталон. Нажатие на заголовок — сортировка, долгое на EF — пояснение.',
-                '● — in the comparison (tap to leave out). The green row is the reference. Tap a heading to sort; hold EF for what it means.'),
+            tr('Нажатие на строку — эта тренировка и эталон вместе на графике и карте. Кружок — убрать из сравнения. Зелёная строка — эталон. Нажатие на заголовок — сортировка, долгое на EF — пояснение.',
+                'Tap a row: that workout and the reference together on the chart and the map. The circle leaves it out of the comparison. The green row is the reference. Tap a heading to sort; hold EF for what it means.'),
             style: TextStyle(fontSize: 11.5, color: pal.muted)),
         if (warn)
           Text(tr('⚠ — длина отличается от эталона больше чем на 3 %: маршрут шёл иначе.',

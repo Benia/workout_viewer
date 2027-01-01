@@ -12,6 +12,7 @@ import 'package:flutter/services.dart' show HapticFeedback;
 import '../l10n.dart';
 import '../models/hr_zones.dart';
 import '../models/palette.dart';
+import '../services/rival.dart';
 import '../services/series_processor.dart';
 import '../services/settings_store.dart';
 import 'grain.dart';
@@ -113,6 +114,12 @@ class WorkoutChart extends StatefulWidget {
   /// Lap flags and lap lines on the chart and in the overview strip.
   final bool lapFlags;
 
+  /// An older workout on a stretch of this one: pale lines and a plate on the cursor; [rivalDay] is
+  /// its name, the cross on the plate calls [onCloseRival].
+  final Rival? rival;
+  final String rivalDay;
+  final VoidCallback? onCloseRival;
+
   const WorkoutChart({
     super.key,
     required this.series,
@@ -152,6 +159,9 @@ class WorkoutChart extends StatefulWidget {
     this.overviewPace = false,
     this.onToggleOverview,
     this.lapFlags = false,
+    this.rival,
+    this.rivalDay = '',
+    this.onCloseRival,
   });
 
   @override
@@ -160,6 +170,10 @@ class WorkoutChart extends StatefulWidget {
 
 class WorkoutChartState extends State<WorkoutChart>
     with TickerProviderStateMixin {
+  /// Where the plate of the older workout lies now (for tests).
+  @visibleForTesting
+  static Rect? get rivalBox => _ChartPainter.rivalPlate;
+
   static const defaultPps = 2.0; // px per second -> 10 s = 20 px
   static const maxPps = 24.0;
 
@@ -627,6 +641,11 @@ class WorkoutChartState extends State<WorkoutChart>
       _foldScale(false);
       return;
     }
+    if (widget.rival != null && !widget.bare && (_ChartPainter.rivalPlate?.contains(d.localPosition) ?? false)) {
+      // the cross takes the right part of the plate
+      if (dx > _ChartPainter.rivalPlate!.right - 40) widget.onCloseRival?.call();
+      return;
+    }
     final t = _timeAtX(dx);
     if (t == null) return;
     final now = DateTime.now();
@@ -749,6 +768,9 @@ class WorkoutChartState extends State<WorkoutChart>
                   showPower: widget.showPower,
                   curve: widget.curve,
                   lapFlags: widget.lapFlags,
+                  rival: widget.rival,
+                  rivalDay: widget.rivalDay,
+                  bare: widget.bare,
                 ),
               ),
             ),
@@ -1130,6 +1152,9 @@ class _ChartPainter extends CustomPainter {
   final bool showCadence;
   final double d0; // left edge in chart seconds
   final double pps;
+  final Rival? rival; // an older workout on a stretch of this one
+  final String rivalDay;
+  final bool bare;
   final double? cursorT;
   final Palette pal;
   final ViewRange? selection;
@@ -1177,6 +1202,9 @@ class _ChartPainter extends CustomPainter {
     this.selection,
     this.marks = const [],
     this.cursorT,
+    this.rival,
+    this.rivalDay = '',
+    this.bare = false,
   });
 
   final List<Rect> _placed = [];
@@ -1244,6 +1272,7 @@ class _ChartPainter extends CustomPainter {
     _valueLabels(canvas);
     _cursor(canvas);
     _selHandles(canvas);
+    _rivalPlate(canvas);
     canvas.restore();
     _lastPps = pps;
 
@@ -1260,6 +1289,7 @@ class _ChartPainter extends CustomPainter {
     if (showEff) _effLine(canvas);
     if (showPower) _powerLine(canvas);
     if (showCadence) _cadence(canvas);
+    _rivalLines(canvas);
     if (showPace) _line(canvas, 'pace', series.paceMin, yPace, (speedMode, speedTop, paceLo, paceHi), paceColor, 2.0,
         gapColor: paceColor, keep: series.paceExtSet);
     if (showHr) _line(canvas, 'hr', series.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), (hrLo, hrHi), hrColor, 2.2,
@@ -1292,7 +1322,8 @@ class _ChartPainter extends CustomPainter {
         showEff: showEff,
         showPower: showPower,
         curve: curve,
-        lapFlags: lapFlags);
+        lapFlags: lapFlags,
+        rival: rival);
     p
       ..plot = Rect.fromLTWH(0, plot.top, width, plot.height)
       ..t0 = series.fromD(p.d0)
@@ -1304,7 +1335,7 @@ class _ChartPainter extends CustomPainter {
   /// Everything the look of [_moving] depends on.
   List<Object?> _stripKey() => [
         series, series.byDistance, pal, lang, plot.top, plot.bottom, hrLo, hrHi, speedTop, pace, speedMode, zones.hrMax, //
-        showHr, showPace, showCadence, showEff, showPower, curve, lapFlags, GrainFade.now,
+        showHr, showPace, showCadence, showEff, showPower, curve, lapFlags, GrainFade.now, rival,
       ];
 
   void _ground(Canvas canvas, Size size) {
@@ -2074,6 +2105,102 @@ class _ChartPainter extends CustomPainter {
     if (showHr && !series.hr[i].isNaN) dot(yHr(series.hr[i].clamp(hrLo, hrHi).toDouble()), hrColor);
     if (showPace && series.paceMin[i].isFinite) dot(yPace(series.paceMin[i]), paceColor);
     if (showCadence && !series.cad[i].isNaN) dot(yCad(series.cad[i]), cadColor);
+  }
+
+  /// The plate on the cursor as it lies on the chart now: its right end is the cross.
+  static Rect? rivalPlate;
+  static (Object, TextPainter)? _rivalText;
+
+  Color _pale(Color c) => Color.lerp(c, pal.dark ? Colors.white : Colors.black, .35)!;
+
+  /// The older workout at the same places: its pace and heart rate, pale, under the lines of this one.
+  void _rivalLines(Canvas c) {
+    final r = rival;
+    if (r == null || r.t1 < t0 || r.t0 > t1) return;
+    final x0 = plot.left - d0 * pps;
+    void line(List<double> v, double Function(double) y, Color col) {
+      final path = Path();
+      var on = false;
+      for (var k = 0; k < r.mine.length; k++) {
+        // one point more on each side, for the line to reach the edge
+        if (!v[k].isFinite) {
+          on = false;
+          continue;
+        }
+        if (k + 1 < r.mine.length && r.mine[k + 1] < t0 || k > 0 && r.mine[k - 1] > t1) continue;
+        final x = x0 + series.toD(r.mine[k]) * pps, at = y(v[k]);
+        on ? path.lineTo(x, at) : path.moveTo(x, at);
+        on = true;
+      }
+      c.drawPath(
+          path,
+          Paint()
+            ..color = _pale(col).withOpacity(.62)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5
+            ..strokeJoin = StrokeJoin.round);
+    }
+
+    if (showPace) line(r.pace, yPace, paceColor);
+    if (showHr) line(r.hr, (v) => yHr(v.clamp(hrLo, hrHi).toDouble()), hrColor);
+  }
+
+  /// On the cursor: the day, pace and heart rate of the older workout at this place, and who is ahead.
+  void _rivalPlate(Canvas c) {
+    final r = rival, ct = cursorT;
+    rivalPlate = null;
+    if (r == null || ct == null || !r.at(ct)) return;
+    final x = _xStill(ct), k = r.index(ct), g = r.behind(ct), s = g.abs().round();
+    void dot(double y, Color col) {
+      c.drawCircle(Offset(x, y), 3.4, Paint()..color = pal.tagBg);
+      c.drawCircle(Offset(x, y), 2.4, Paint()..color = _pale(col));
+    }
+
+    if (showPace && r.pace[k].isFinite) dot(yPace(r.pace[k]), paceColor);
+    if (showHr && r.hr[k].isFinite) dot(yHr(r.hr[k].clamp(hrLo, hrHi).toDouble()), hrColor);
+
+    final behind = g > 0 && s > 0;
+    final col = behind
+        ? (pal.dark ? const Color(0xFFFF8A80) : const Color(0xFFC62828))
+        : (pal.dark ? const Color(0xFF81C784) : const Color(0xFF2E7D32));
+    final key = (r, k, s, behind, pal, lang, speedMode);
+    if (_rivalText?.$1 != key) {
+      final word = s == 0
+          ? tr('вровень', 'level')
+          : '${behind ? tr('ты позади', 'you are behind') : tr('ты впереди', 'you are ahead')} ${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+      _rivalText = (
+        key,
+        TextPainter(
+            text: TextSpan(style: const TextStyle(fontSize: 12, height: 1.25, fontWeight: FontWeight.w800), children: [
+              TextSpan(text: '$rivalDay  ', style: TextStyle(color: pal.muted)),
+              TextSpan(text: r.pace[k].isFinite ? _fmtPace(r.pace[k]) : '–', style: TextStyle(color: paceColor)),
+              TextSpan(text: r.hr[k].isFinite ? '  ${r.hr[k].round()}' : '  –', style: TextStyle(color: hrColor)),
+              TextSpan(text: '\n$word', style: TextStyle(color: col)),
+            ]),
+            textAlign: TextAlign.center,
+            textDirection: TextDirection.ltr)
+          ..layout()
+      );
+    }
+    final tp = _rivalText!.$2, w = tp.width + (bare ? 14 : 38);
+    final left = (x - w / 2).clamp(plot.left + 2, math.max(plot.left + 2, plot.right - w - 2)).toDouble();
+    final box = Rect.fromLTWH(left, plot.top + 5, w, tp.height + 6), b = RRect.fromRectAndRadius(box, const Radius.circular(5));
+    c.drawRRect(b, Paint()..color = pal.dark ? const Color(0xF0222222) : const Color(0xF5FFFFFF));
+    c.drawRRect(
+        b.deflate(.5),
+        Paint()
+          ..color = col
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1);
+    tp.paint(c, Offset(box.left + 7, box.center.dy - tp.height / 2));
+    if (bare) return;
+    rivalPlate = box.inflate(5);
+    final q = Offset(box.right - 14, box.center.dy), p = Paint()
+      ..color = pal.muted
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round;
+    c.drawLine(q + const Offset(-4.5, -4.5), q + const Offset(4.5, 4.5), p);
+    c.drawLine(q + const Offset(4.5, -4.5), q + const Offset(-4.5, 4.5), p);
   }
 
   void _sideAxes(Canvas c, Size size) {
