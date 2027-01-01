@@ -37,6 +37,7 @@ import '../widgets/laps_table.dart';
 import '../widgets/owner_dialog.dart';
 import '../widgets/lap_flag.dart';
 import '../widgets/loops_view.dart';
+import '../widgets/map3d.dart';
 import '../widgets/analysis_view.dart';
 import '../widgets/keep_tab.dart';
 import '../widgets/half_barrier.dart';
@@ -359,7 +360,10 @@ class _ViewerScreenState extends State<ViewerScreen>
     _overviewPace = await SettingsStore.flag('overview_pace');
     _trail = await SettingsStore.flag('trail');
     _bubble = await SettingsStore.flag('bubble');
+    _loopsHr = await SettingsStore.flag('loops_hr');
+    _loopsPace = await SettingsStore.flag('loops_pace');
     _ownMap = isLab && await SettingsStore.flag('own_map');
+    Map3D.tilt = (await SettingsStore.loadTilt() ?? Map3D.tilt).clamp(0.0, 65.0);
     _syncZoom = await SettingsStore.flag('sync_zoom');
     _byDistance = await SettingsStore.flag('axis_distance');
     final (ha, sa, pa) = await SettingsStore.loadAutoScales();
@@ -1048,8 +1052,11 @@ class _ViewerScreenState extends State<ViewerScreen>
   // ---- the loops over one another -------------------------------------------
   bool _loopsOn = false;
   int _loopSet = 0; // which group of loops
-  Set<int> _loopHot = {}; // the bright ones; none: all are
-  int? _loopLast; // of them the one tapped last: a finger on the chart goes along it
+  bool _loopsHr = true, _loopsPace = true; // the charts shown
+  Set<int> _loopHot = {}; // the ones switched on, at first all
+  int? _loopLast; // of them the one switched on last: a finger on the chart goes along it
+
+  static Set<int> _every(Loops g) => {for (var k = 0; k < g.all.length; k++) k};
 
   void _toggleLoops() {
     final s = _series;
@@ -1057,6 +1064,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     setState(() {
       _loopsOn = !_loopsOn;
       if (_loopsOn) {
+        if (!_loopsHr && !_loopsPace) _loopsHr = _loopsPace = true; // not an empty field to begin with
         // the group the cursor is in, else the longest way
         final ct = _cursorT;
         var k = ct == null ? -1 : s.loops.indexWhere((g) => ct >= g.t0 && ct <= g.t1);
@@ -1068,18 +1076,24 @@ class _ViewerScreenState extends State<ViewerScreen>
           }
         }
         _loopSet = k;
+        _loopHot = _every(s.loops[k]);
       }
-      _loopHot = {};
       _loopLast = null;
       if (_mapOpen) _fitToken++;
     });
   }
 
-  /// A tap on the number of a loop: bright or not; the last one put out: all are bright again.
+  /// A tap on a scale of the loops: its chart goes, the other one takes the room.
+  void _loopsScale(bool left) {
+    setState(() => left ? _loopsHr = !_loopsHr : _loopsPace = !_loopsPace);
+    SettingsStore.setFlag(left ? 'loops_hr' : 'loops_pace', left ? _loopsHr : _loopsPace);
+  }
+
+  /// A tap on the number of a loop switches it alone on or off; all may be off.
   void _pickLoop(int k) => setState(() {
         _loopHot = {..._loopHot};
         if (_loopHot.remove(k)) {
-          _loopLast = _loopHot.lastOrNull;
+          if (_loopLast == k) _loopLast = null;
         } else {
           _loopHot.add(k);
           _loopLast = k;
@@ -1087,18 +1101,30 @@ class _ViewerScreenState extends State<ViewerScreen>
         if (_mapOpen) _fitToken++;
       });
 
-  /// What the strip and the map show meanwhile: the bright loop; of several, or of none, the group.
+  /// What the strip and the map show meanwhile: from the first loop that is on to the last one; none
+  /// is on: the group.
   ViewRange _loopRange(ProcessedSeries s) {
     final g = s.loops[_loopSet];
-    if (_loopHot.length != 1) return ViewRange(g.t0, g.t1);
-    final q = g.all[_loopHot.first];
-    return ViewRange(q.t0, q.t1);
+    if (_loopHot.isEmpty) return ViewRange(g.t0, g.t1);
+    return ViewRange(g.all[_loopHot.reduce(math.min)].t0, g.all[_loopHot.reduce(math.max)].t1);
   }
 
-  /// Several bright ones: their stretches of the map.
-  List<ViewRange> _loopMarks(ProcessedSeries s) => _loopHot.length < 2
-      ? const []
-      : [for (final k in _loopHot.toList()..sort()) ViewRange(s.loops[_loopSet].all[k].t0, s.loops[_loopSet].all[k].t1)];
+  List<ViewRange> _loopMarksNow = const [];
+  Object? _loopMarksOf, _loopMarksHot;
+
+  /// The loops in colour on the map: those that are on.
+  List<ViewRange> _loopMarks(ProcessedSeries s) {
+    final g = s.loops[_loopSet];
+    if (!identical(_loopMarksOf, g) || !identical(_loopMarksHot, _loopHot)) {
+      _loopMarksOf = g;
+      _loopMarksHot = _loopHot;
+      _loopMarksNow = [
+        for (var k = 0; k < g.all.length; k++)
+          if (_loopHot.contains(k)) ViewRange(g.all[k].t0, g.all[k].t1)
+      ];
+    }
+    return _loopMarksNow;
+  }
 
   /// A finger on the strip: in the frame of another group, over to that group.
   void _loopStrip(double t) {
@@ -1110,7 +1136,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       if (k >= 0) {
         setState(() {
           _loopSet = k;
-          _loopHot = {};
+          _loopHot = _every(s.loops[k]);
           _loopLast = null;
           if (_mapOpen) _fitToken++;
         });
@@ -2256,6 +2282,8 @@ class _ViewerScreenState extends State<ViewerScreen>
               pal: pal,
               hot: _loopHot,
               last: _loopLast,
+              shown: (_loopsHr, _loopsPace),
+              onScale: _loopsScale,
               cursorT: _cursorT,
               onSeek: _loopSeek)
           : null,
@@ -2348,6 +2376,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             segT0: a,
             segT1: b,
             marks: _loopsOn ? _loopMarks(s) : _marks,
+            loops: _loopsOn,
             cursorT: _cursorT,
             fitToken: _fitToken,
             satellite: _satellite && Premium.pro.value,

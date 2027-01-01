@@ -7,10 +7,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workout_viewer/map/earcut.dart';
 import 'package:workout_viewer/map/ground.dart';
 import 'package:workout_viewer/map/tiles.dart';
 import 'package:workout_viewer/map/view.dart';
+import 'package:workout_viewer/services/settings_store.dart';
 import 'package:workout_viewer/widgets/map3d.dart';
 
 // ---- a little writer of vector tiles ----
@@ -107,6 +109,32 @@ void main() {
     expect(area, closeTo(300 * 200 - 100 * 50, 1));
   });
 
+  test('a tile is drawn by parts: the same shapes however they are cut', () {
+    final t = MapTile(14, 9506, 5759, tile());
+    (int, int) go(int most) {
+      final pen = MapPen(), it = t.steps(pen, const MapInk(true), 16, 1, const Rect.fromLTWH(0, 0, 4096, 4096)).iterator;
+      var parts = 0, work = 0, more = true;
+      while (more) {
+        final rec = ui.PictureRecorder();
+        pen.c = Canvas(rec);
+        pen.work = 0;
+        do {
+          more = it.moveNext();
+        } while (more && pen.work < most);
+        work += pen.work;
+        parts++;
+        rec.endRecording().dispose();
+      }
+      return (parts, work);
+    }
+
+    final (one, all) = go(1 << 30);
+    final (many, same) = go(1);
+    expect(one, 1);
+    expect(many, greaterThan(2));
+    expect(same, all);
+  });
+
   test('triangles of an L', () {
     final (_, t) = triangulate([
       Float32List.fromList([0, 0, 4, 0, 4, 2, 2, 2, 2, 4, 0, 4])
@@ -198,6 +226,24 @@ void main() {
     await t.pump(const Duration(seconds: 17));
     expect(t.takeException(), isNull);
     expect(fails, 1);
+    // two fingers side by side upwards: the tilt; the next map opens with it
+    SharedPreferences.setMockInitialValues({});
+    final e = await t.startGesture(mid - const Offset(40, 0), pointer: 21), g = await t.startGesture(mid + const Offset(40, 0), pointer: 22);
+    for (var i = 0; i < 15; i++) {
+      await e.moveBy(const Offset(0, 4));
+      await g.moveBy(const Offset(0, 4));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    await e.up();
+    await g.up();
+    await t.pump(const Duration(milliseconds: 400));
+    final left = view.value!.pitch;
+    expect(left, lessThan(50));
+    expect(await SettingsStore.loadTilt(), left);
+    await t.pumpWidget(app(const ValueKey(3)));
+    await t.pump();
+    expect(view.value!.pitch, left);
+    Map3D.tilt = 55;
     await t.pumpWidget(const SizedBox());
     pics.dispose();
     expect(ui.Image, isNotNull);

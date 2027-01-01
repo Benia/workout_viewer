@@ -2,6 +2,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 
+import 'package:flutter/material.dart' show IconData, Icons;
+
 import 'earcut.dart';
 import 'mvt.dart';
 
@@ -66,6 +68,49 @@ class _Shape {
         }
         return p;
       }();
+
+  /// Only what can be seen in [seen], and how many points it has: a shape of one kind of road or wood
+  /// goes over the whole tile, a picture shows a piece of it.
+  (Path, int) near(Rect seen) {
+    final p = Path()..fillType = PathFillType.evenOdd;
+    var n = 0;
+    for (final q in parts) {
+      if (q.length < (closed ? 6 : 4)) continue;
+      if (closed) {
+        var l = 1e9, t = 1e9, r = -1e9, b = -1e9;
+        for (var i = 0; i < q.length; i += 2) {
+          l = math.min(l, q[i]);
+          r = math.max(r, q[i]);
+          t = math.min(t, q[i + 1]);
+          b = math.max(b, q[i + 1]);
+        }
+        if (r < seen.left || l > seen.right || b < seen.top || t > seen.bottom) continue;
+        p.addPolygon([for (var i = 0; i < q.length; i += 2) Offset(q[i], q[i + 1])], true);
+        n += q.length >> 1;
+        continue;
+      }
+      // a line: the run of its pieces that touch the picture
+      var run = <Offset>[];
+      for (var i = 0; i + 3 < q.length; i += 2) {
+        final x0 = q[i], y0 = q[i + 1], x1 = q[i + 2], y1 = q[i + 3];
+        if (math.max(x0, x1) < seen.left || math.min(x0, x1) > seen.right || math.max(y0, y1) < seen.top || math.min(y0, y1) > seen.bottom) {
+          if (run.isNotEmpty) {
+            p.addPolygon(run, false);
+            n += run.length;
+            run = [];
+          }
+          continue;
+        }
+        if (run.isEmpty) run.add(Offset(x0, y0));
+        run.add(Offset(x1, y1));
+      }
+      if (run.isNotEmpty) {
+        p.addPolygon(run, false);
+        n += run.length;
+      }
+    }
+    return (p, n);
+  }
 }
 
 /// A house: its walls and roof in units of the tile, heights in metres.
@@ -231,9 +276,10 @@ class MapTile {
       final c = '${f.tags['class']}', sub = '${f.tags['subclass']}', r = f.parts.first;
       if (!inside(r[0], r[1])) continue;
       final k = Poi.of(c, sub);
-      if (k == null) continue;
+      if (k == null || k.icon == Icons.storefront && name(f).isEmpty) continue;
       tags.add(Tag(wx(r[0]), wy(r[1]), 0, 0, 0, k.named ? name(f) : '', Poi.all.containsKey(sub) ? sub : c, k.from,
-          10 + ((f.tags['rank'] as num?)?.toInt() ?? 50).clamp(0, 100) ~/ 10));
+          // the shops after all the other places
+          (k.icon == Icons.storefront ? 21 : 10) + ((f.tags['rank'] as num?)?.toInt() ?? 50).clamp(0, 80) ~/ 10));
     }
   }
 
@@ -273,37 +319,52 @@ class MapTile {
 
   /// Draws the part [seen] (units of the tile) with [k] px in a unit at the zoom [zoom] (256 px tiles).
   /// [flatHouses]: the houses as they lie on the ground.
-  void paint(Canvas c, MapInk ink, double zoom, double k, Rect seen, {bool flatHouses = true, bool trees = true}) {
-    _now = seen;
+  ///
+  /// Goes by steps: the canvas of [pen] may be changed for another one between them, so that a tile
+  /// is drawn over several frames.
+  Iterable<void> steps(MapPen pen, MapInk ink, double zoom, double k, Rect seen, {bool flatHouses = true, bool trees = true}) sync* {
+    final wide = seen.inflate(24 / k); // with the width of the lines
     Paint fill(int rgb) => Paint()..color = ink(rgb);
     bool on(_Shape s, [double grow = 0]) => s.bounds.inflate(grow / k + 1).overlaps(seen);
     for (final a in _areas) {
       if (!on(a)) continue;
-      c.drawPath(a.path, fill(MapInk.areas[a.cls]!));
-      if (trees && a.cls == 'wood' && zoom >= 15) _trees(c, ink, a, k, seen);
+      yield null;
+      pen.work += pen._of(a, wide).$2;
+      pen.c.drawPath(pen._of(a, wide).$1, fill(MapInk.areas[a.cls]!));
+      if (trees && a.cls == 'wood' && zoom >= 15) _trees(pen, ink, a, k, seen);
       if (zoom >= 16 && (a.cls == 'pitch' || a.cls == 'track' || a.cls == 'playground')) {
-        c.drawPath(a.path, Paint()..color = ink(a.cls == 'playground' ? 0x9FD9A6 : 0x55B88F)..style = PaintingStyle.stroke..strokeWidth = .8 / k);
+        pen.work += pen._of(a, wide).$2 * 3;
+        pen.c.drawPath(pen._of(a, wide).$1, Paint()..color = ink(a.cls == 'playground' ? 0x9FD9A6 : 0x55B88F)..style = PaintingStyle.stroke..strokeWidth = .8 / k);
       }
     }
     for (final r in _rivers) {
       if (!on(r, 8) || zoom < 13) continue;
+      yield null;
       final w = (r.cls == 'river' ? 3.0 : 1.6) * math.pow(1.5, zoom - 15).clamp(.5, 4);
-      _stroke(c, r, ink(MapInk.water), w / k, dash: r.over < 0 ? [6 / k, 4 / k] : null);
+      _stroke(pen, seen, wide, r, ink(MapInk.water), w / k, dash: r.over < 0 ? [6 / k, 4 / k] : null);
     }
     for (final w in _waters) {
-      if (on(w)) c.drawPath(w.path, fill(MapInk.water));
+      if (!on(w)) continue;
+      yield null;
+      pen.work += pen._of(w, wide).$2;
+      pen.c.drawPath(pen._of(w, wide).$1, fill(MapInk.water));
     }
     for (final s in _squares) {
       if (!on(s)) continue;
-      c.drawPath(s.path, fill(0xDDDDE8));
-      c.drawPath(s.path, Paint()..color = ink(0x999999)..style = PaintingStyle.stroke..strokeWidth = .6 / k);
+      pen.work += pen._of(s, wide).$2;
+      pen.c.drawPath(pen._of(s, wide).$1, fill(0xDDDDE8));
+      pen.work += pen._of(s, wide).$2 * 3;
+      pen.c.drawPath(pen._of(s, wide).$1, Paint()..color = ink(0x999999)..style = PaintingStyle.stroke..strokeWidth = .6 / k);
     }
     if (flatHouses && zoom >= 14) {
       for (final b in _builds) {
         if (!on(b)) continue;
-        c.drawPath(b.path, fill(MapInk.building));
+        yield null;
+        pen.work += pen._of(b, wide).$2;
+        pen.c.drawPath(pen._of(b, wide).$1, fill(MapInk.building));
         if (zoom >= 15) {
-          c.drawPath(b.path, Paint()..color = ink(0xB8A99C)..style = PaintingStyle.stroke..strokeWidth = .75 / k);
+          pen.work += pen._of(b, wide).$2 * 3;
+          pen.c.drawPath(pen._of(b, wide).$1, Paint()..color = ink(0xB8A99C)..style = PaintingStyle.stroke..strokeWidth = .75 / k);
         }
       }
     }
@@ -311,17 +372,18 @@ class MapTile {
       // tracks and paths under the streets, dashed
       for (final r in _roads) {
         if (r.over != lvl || zoom < 14 || !on(r, 6)) continue;
+        yield null;
         if (r.cls == 'track') {
-          _stroke(c, r, ink(0xFFFFFF).withValues(alpha: .6), (width('track', zoom) + 1.6) / k);
-          _stroke(c, r, ink(0x996600), width('track', zoom) / k, dash: [5 / k, 3 / k, 2 / k, 3 / k]);
+          _stroke(pen, seen, wide, r, ink(0xFFFFFF).withValues(alpha: .6), (width('track', zoom) + 1.6) / k);
+          _stroke(pen, seen, wide, r, ink(0x996600), width('track', zoom) / k, dash: [5 / k, 3 / k, 2 / k, 3 / k]);
         } else if (_foot.contains(r.cls)) {
           final w = zoom < 15 ? .9 : zoom < 16 ? 1.1 : zoom < 18 ? 1.3 : 1.6;
           if (r.cls == 'steps') {
-            _stroke(c, r, ink(0xFA8072), (zoom < 16 ? 2.5 : 4.5) / k, dash: [1.4 / k, 1.2 / k], cap: StrokeCap.butt);
+            _stroke(pen, seen, wide, r, ink(0xFA8072), (zoom < 16 ? 2.5 : 4.5) / k, dash: [1.4 / k, 1.2 / k], cap: StrokeCap.butt);
           } else {
             final col = r.cls == 'cycleway' ? 0x0000FF : 0xFA8072;
-            if (zoom >= 15) _stroke(c, r, ink(0xFFFFFF).withValues(alpha: .5), (w + 1.4) / k);
-            _stroke(c, r, ink(col), w / k, dash: r.cls == 'path' ? [4 / k, 3 / k] : [1.6 / k, 2.8 / k]);
+            if (zoom >= 15) _stroke(pen, seen, wide, r, ink(0xFFFFFF).withValues(alpha: .5), (w + 1.4) / k);
+            _stroke(pen, seen, wide, r, ink(col), w / k, dash: r.cls == 'path' ? [4 / k, 3 / k] : [1.6 / k, 2.8 / k]);
           }
         }
       }
@@ -332,30 +394,32 @@ class MapTile {
           final f = _face[cls]!, rim = zoom < 14 ? .8 : 1.2;
           for (final r in _roads) {
             if (r.cls != cls || r.over != lvl || !on(r, w)) continue;
+            yield null;
             if (casing) {
-              _stroke(c, r, ink(f.$2).withValues(alpha: lvl < 0 ? .5 : 1), w / k,
+              _stroke(pen, seen, wide, r, ink(f.$2).withValues(alpha: lvl < 0 ? .5 : 1), w / k,
                   dash: lvl < 0 ? [5 / k, 3 / k] : null, cap: lvl > 0 ? StrokeCap.butt : StrokeCap.round);
             } else {
-              _stroke(c, r, lvl < 0 ? Color.lerp(ink(f.$1), ink(MapInk.land), .5)! : ink(f.$1), (w - rim) / k);
+              _stroke(pen, seen, wide, r, lvl < 0 ? Color.lerp(ink(f.$1), ink(MapInk.land), .5)! : ink(f.$1), (w - rim) / k);
             }
           }
         }
       }
       for (final r in _rails) {
         if (r.over != lvl || !on(r, 5)) continue;
+        yield null;
         final w = width('rail', zoom);
-        _stroke(c, r, ink(0x707070), w / k);
-        if (zoom >= 14) _stroke(c, r, ink(0xFFFFFF), w * .6 / k, dash: [8 / k, 8 / k], cap: StrokeCap.butt);
+        _stroke(pen, seen, wide, r, ink(0x707070), w / k);
+        if (zoom >= 14) _stroke(pen, seen, wide, r, ink(0xFFFFFF), w * .6 / k, dash: [8 / k, 8 / k], cap: StrokeCap.butt);
       }
     }
   }
 
-  /// What is drawn now, in units of the tile: dashes outside of it are not worked out.
-  Rect _now = Rect.zero;
-
-  void _stroke(Canvas c, _Shape s, Color col, double w, {List<double>? dash, StrokeCap cap = StrokeCap.round}) {
-    c.drawPath(
-        dash == null ? s.path : _dashed(s, dash, _now.inflate(w * 2)),
+  /// [seen]: what is drawn now, in units of the tile; dashes outside of it are not worked out.
+  void _stroke(MapPen pen, Rect seen, Rect wide, _Shape s, Color col, double w, {List<double>? dash, StrokeCap cap = StrokeCap.round}) {
+    pen.work += 12;
+    if (dash == null) pen.work += pen._of(s, wide).$2 * 3;
+    pen.c.drawPath(
+        dash == null ? pen._of(s, wide).$1 : _dashed(pen, s, dash, seen.inflate(w * 2)),
         Paint()
           ..color = col
           ..style = PaintingStyle.stroke
@@ -364,7 +428,7 @@ class MapTile {
           ..strokeJoin = StrokeJoin.round);
   }
 
-  static Path _dashed(_Shape s, List<double> d, Rect seen) {
+  static Path _dashed(MapPen pen, _Shape s, List<double> d, Rect seen) {
     final out = Path(), total = d.fold(0.0, (a, v) => a + v);
     for (final q in s.parts) {
       var gone = 0.0; // the way from the start of the line
@@ -400,6 +464,7 @@ class MapTile {
           while (at < end) {
             final to = math.min(at + left, end);
             if (k.isEven) {
+              pen.work += 5;
               final u = (at - gone) / len, v = (to - gone) / len;
               out
                 ..moveTo(x0 + dx * u, y0 + dy * u)
@@ -417,7 +482,7 @@ class MapTile {
   }
 
   /// Little trees scattered over a wood, in the same places at every drawing.
-  static void _trees(Canvas c, MapInk ink, _Shape a, double k, Rect seen) {
+  static void _trees(MapPen pen, MapInk ink, _Shape a, double k, Rect seen) {
     final step = 30 / k, r = a.bounds.intersect(seen.inflate(step));
     if (r.isEmpty) return;
     final p = Paint()
@@ -432,6 +497,7 @@ class MapTile {
         final x = (i + .5 + ((h & 15) - 7.5) / 26 + (j.isOdd ? .5 : 0)) * step, y = (j + .5 + ((h >> 4 & 15) - 7.5) / 26) * step, u = 1 / k;
         // whole trees only, none cut by the edge of the wood
         if (!a.path.contains(Offset(x - 3.5 * u, y - 5 * u)) || !a.path.contains(Offset(x + 3.5 * u, y + 4 * u))) continue;
+        pen.work += 20;
         if (h & 256 == 0) {
           round.addOval(Rect.fromCircle(center: Offset(x, y - 3 * u), radius: 2.9 * u));
           stem
@@ -448,36 +514,50 @@ class MapTile {
         }
       }
     }
-    c.drawPath(round, p);
-    c.drawPath(stem, p);
+    pen.c.drawPath(round, p);
+    pen.c.drawPath(stem, p);
   }
 }
 
-/// Signs of the places: the picture (a code of the MaterialIcons font), the colour, the zoom.
+/// Where a tile is drawn now.
+class MapPen {
+  late Canvas c;
+
+  /// How much there has been to draw: points of the lines and shapes, more or less.
+  int work = 0;
+
+  final _near = <_Shape, (Path, int)>{};
+  (Path, int) _of(_Shape s, Rect seen) => _near[s] ??= s.near(seen);
+}
+
+/// Signs of the places: the picture, the colour, the zoom.
 class Poi {
-  final int icon, color;
+  // the icon itself, not its number: the release build keeps in the font only the icons it finds as
+  // [IconData], in place of any other the phone draws whatever it has under that number
+  final IconData? icon; // null: a small square, of a playground a swing
+  final int color;
   final double from;
   final bool named;
   const Poi(this.icon, this.color, this.from, [this.named = true]);
   static const _shop = 0xAC39AC, _eat = 0xC77400, _home = 0x734A08, _way = 0x0092DA, _med = 0xBF0000, _green = 0x0E8517;
   static const all = <String, Poi>{
-    'bus_stop': Poi(0xe1d5, _way, 16.5, false), 'bus': Poi(0xe1d5, _way, 16.5, false), //
-    'parking': Poi(0xe39d, _way, 16.5, false), 'bicycle_parking': Poi(0xe483, _way, 18, false), 'fuel': Poi(0xe394, _way, 16),
-    'railway': Poi(0xe675, _way, 14), 'pharmacy': Poi(0xe39e, _med, 17), 'hospital': Poi(0xe396, _med, 15.5),
-    'dentist': Poi(0xe3d8, _med, 17.5), 'clinic': Poi(0xe396, _med, 17), 'doctors': Poi(0xe3d8, _med, 17.5), 'veterinary': Poi(0xe4a1, _med, 17.5),
-    'cafe': Poi(0xe38d, _eat, 17), 'restaurant': Poi(0xe532, _eat, 17), 'fast_food': Poi(0xe25a, _eat, 17), 'bar': Poi(0xe38c, _eat, 17),
-    'pub': Poi(0xe5e4, _eat, 17), 'beer': Poi(0xe5e4, _eat, 17), 'ice_cream': Poi(0xe331, _eat, 17.5),
-    'supermarket': Poi(0xe59c, _shop, 16.5), 'grocery': Poi(0xe59c, _shop, 16.5), 'convenience': Poi(0xe59b, _shop, 17.5), 'shop': Poi(0xe60c, _shop, 17.5),
-    'hairdresser': Poi(0xe191, _shop, 17.5), 'clothing_store': Poi(0xe15d, _shop, 17.5), 'alcohol_shop': Poi(0xe383, _shop, 17.5), 'alcohol': Poi(0xe383, _shop, 17.5),
-    'butcher': Poi(0xf052a, _shop, 17.5), 'bakery': Poi(0xe0c9, _shop, 17.5), 'florist': Poi(0xe393, _shop, 17.5), 'mall': Poi(0xe39a, _shop, 16),
-    'bank': Poi(0xe040, _home, 17), 'atm': Poi(0xe38b, _home, 18, false), 'post': Poi(0xe3a3, _home, 17), 'library': Poi(0xe399, _home, 17), 'school': Poi(0xe559, _home, 16.5),
-    'kindergarten': Poi(0xe160, _home, 17), 'college': Poi(0xe559, _home, 16), 'police': Poi(0xe3a2, _home, 17), 'place_of_worship': Poi(0xf04cd, _home, 16), 'religious_worship': Poi(0xf04cd, _home, 16),
-    'toilets': Poi(0xe6dc, _home, 17.5, false), 'drinking_water': Poi(0xf05a2, _way, 16.5), 'fountain': Poi(0xf05a2, _way, 17, false), 'spring': Poi(0xf05a2, _way, 15.5),
-    'hotel': Poi(0xe322, _way, 17), 'lodging': Poi(0xe322, _way, 17), 'museum': Poi(0xe414, _home, 16), 'theatre': Poi(0xe654, _home, 16), 'cinema': Poi(0xe40d, _home, 16),
-    'playground': Poi(0xe672, _green, 17, false), 'park': Poi(0xe478, _green, 16), 'garden': Poi(0xe6fb, _green, 18), 'pitch': Poi(0xe5f2, _green, 17.5, false), 'stadium': Poi(0xf0572, _green, 15.5),
-    'sports_centre': Poi(0xe28d, _green, 17), 'fitness_centre': Poi(0xe28d, _green, 17), 'swimming': Poi(0xe4dc, _green, 17), 'monument': Poi(0xe040, _home, 17), 'memorial': Poi(0xe315, _home, 17),
-    'attraction': Poi(0xe0b4, _home, 16.5), 'information': Poi(0xe33c, _home, 17.5, false), 'viewpoint': Poi(0xe4b6, _home, 16), 'car': Poi(0xe1d7, _shop, 17.5), 'car_repair': Poi(0xe13d, _shop, 17.5),
-    'gate': Poi(0, 0x3F3F3F, 17.5, false), 'lift_gate': Poi(0, 0x3F3F3F, 17.5, false), 'bollard': Poi(0, 0x7D7C7C, 18, false), 'town_hall': Poi(0xe040, _home, 16), 'laundry': Poi(0xe398, _shop, 17.5),
+    'bus_stop': Poi(Icons.directions_bus, _way, 16.5, false), 'bus': Poi(Icons.directions_bus, _way, 16.5, false), //
+    'parking': Poi(Icons.local_parking, _way, 16.5, false), 'bicycle_parking': Poi(Icons.pedal_bike, _way, 18, false), 'fuel': Poi(Icons.local_gas_station, _way, 16),
+    'railway': Poi(Icons.train, _way, 14), 'pharmacy': Poi(Icons.local_pharmacy, _med, 17), 'hospital': Poi(Icons.local_hospital, _med, 15.5),
+    'dentist': Poi(Icons.medical_services, _med, 17.5), 'clinic': Poi(Icons.local_hospital, _med, 17), 'doctors': Poi(Icons.medical_services, _med, 17.5), 'veterinary': Poi(Icons.pets, _med, 17.5),
+    'cafe': Poi(Icons.local_cafe, _eat, 17), 'restaurant': Poi(Icons.restaurant, _eat, 17), 'fast_food': Poi(Icons.fastfood, _eat, 17), 'bar': Poi(Icons.local_bar, _eat, 17),
+    'pub': Poi(Icons.sports_bar, _eat, 17), 'beer': Poi(Icons.sports_bar, _eat, 17), 'ice_cream': Poi(Icons.icecream, _eat, 17.5),
+    'supermarket': Poi(Icons.shopping_cart, _shop, 16.5), 'grocery': Poi(Icons.shopping_cart, _shop, 16.5), 'convenience': Poi(Icons.shopping_basket, _shop, 17.5), 'shop': Poi(Icons.storefront, _shop, 17.5),
+    'hairdresser': Poi(Icons.content_cut, _shop, 17.5), 'clothing_store': Poi(Icons.checkroom, _shop, 17.5), 'alcohol_shop': Poi(Icons.liquor, _shop, 17.5), 'alcohol': Poi(Icons.liquor, _shop, 17.5),
+    'butcher': Poi(Icons.kebab_dining, _shop, 17.5), 'bakery': Poi(Icons.bakery_dining, _shop, 17.5), 'florist': Poi(Icons.local_florist, _shop, 17.5), 'mall': Poi(Icons.local_mall, _shop, 16),
+    'bank': Poi(Icons.account_balance, _home, 17), 'atm': Poi(Icons.local_atm, _home, 18, false), 'post': Poi(Icons.local_post_office, _home, 17), 'library': Poi(Icons.local_library, _home, 17), 'school': Poi(Icons.school, _home, 16.5),
+    'kindergarten': Poi(Icons.child_care, _home, 17), 'college': Poi(Icons.school, _home, 16), 'police': Poi(Icons.local_police, _home, 17), 'place_of_worship': Poi(Icons.church, _home, 16), 'religious_worship': Poi(Icons.church, _home, 16),
+    'toilets': Poi(Icons.wc, _home, 17.5, false), 'drinking_water': Poi(Icons.water_drop, _way, 16.5), 'fountain': Poi(Icons.water_drop, _way, 17, false), 'spring': Poi(Icons.water_drop, _way, 15.5),
+    'hotel': Poi(Icons.hotel, _way, 17), 'lodging': Poi(Icons.hotel, _way, 17), 'museum': Poi(Icons.museum, _home, 16), 'theatre': Poi(Icons.theater_comedy, _home, 16), 'cinema': Poi(Icons.movie, _home, 16),
+    'playground': Poi(null, _green, 17, false), 'park': Poi(Icons.park, _green, 16), 'garden': Poi(Icons.yard, _green, 18), 'pitch': Poi(Icons.sports_soccer, _green, 17.5, false), 'stadium': Poi(Icons.stadium, _green, 15.5),
+    'sports_centre': Poi(Icons.fitness_center, _green, 17), 'fitness_centre': Poi(Icons.fitness_center, _green, 17), 'swimming': Poi(Icons.pool, _green, 17), 'monument': Poi(Icons.account_balance, _home, 17), 'memorial': Poi(Icons.history_edu, _home, 17),
+    'attraction': Poi(Icons.attractions, _home, 16.5), 'information': Poi(Icons.info, _home, 17.5, false), 'viewpoint': Poi(Icons.photo_camera, _home, 16), 'car': Poi(Icons.directions_car, _shop, 17.5), 'car_repair': Poi(Icons.car_repair, _shop, 17.5),
+    'gate': Poi(null, 0x3F3F3F, 17.5, false), 'lift_gate': Poi(null, 0x3F3F3F, 17.5, false), 'bollard': Poi(null, 0x7D7C7C, 18, false), 'town_hall': Poi(Icons.account_balance, _home, 16), 'laundry': Poi(Icons.local_laundry_service, _shop, 17.5),
   };
   static Poi? of(String c, String sub) => all[sub] ?? all[c];
 }

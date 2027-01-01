@@ -10,6 +10,7 @@ import 'package:latlong2/latlong.dart' show LatLng;
 import '../map/ground.dart';
 import '../map/tiles.dart';
 import '../map/view.dart';
+import '../services/settings_store.dart';
 
 /// Our own map under the track of the ordinary one (a layer of flutter_map).
 class OwnMapLayer extends StatelessWidget {
@@ -49,6 +50,9 @@ class Map3D extends StatefulWidget {
   final ValueChanged<LatLng> onTap, onHold, onHoldMove;
   final VoidCallback onHoldEnd, onMoved, onFail;
 
+  /// The tilt, degrees: the map opens as it was left.
+  static double tilt = 55;
+
   /// The map was zoomed by hand: tells which places are on the screen.
   final ValueChanged<bool Function(LatLng p)> onSeen;
 
@@ -80,7 +84,7 @@ class Map3D extends StatefulWidget {
 enum _Two { wait, free, tilt }
 
 class Map3DState extends State<Map3D> with SingleTickerProviderStateMixin {
-  static const _pitch0 = 55.0, _far = 9.0, _near = 19.5;
+  static const _far = 9.0, _near = 19.5;
   static const _pad = EdgeInsets.fromLTRB(28, 34, 52, 28);
 
   MapCam? _cam;
@@ -244,6 +248,10 @@ class Map3DState extends State<Map3D> with SingleTickerProviderStateMixin {
   void _ptrUp(PointerEvent e) {
     _at.remove(e.pointer);
     final c = _cam;
+    if (_at.isEmpty && c != null && c.pitch != Map3D.tilt) {
+      Map3D.tilt = c.pitch;
+      SettingsStore.saveTilt(c.pitch);
+    }
     if (_at.isEmpty && c != null && (c.zoom - _zoomDown).abs() >= .05) {
       _after = Timer(const Duration(milliseconds: 300), () {
         if (mounted && _at.isEmpty) _tellSeen();
@@ -351,7 +359,7 @@ class Map3DState extends State<Map3D> with SingleTickerProviderStateMixin {
         var c = _cam;
         if (c == null) {
           // the first look: the runner in the middle, the stretch on the screen
-          c = MapCam(.5, .5, 15, size, pitch: _pitch0);
+          c = MapCam(.5, .5, 15, size, pitch: Map3D.tilt);
           final pts = widget.stretch.length < 2 ? widget.whole : widget.stretch;
           final f = _fit(pts, c, _pad);
           final a = widget.aim == null ? null : _xy(widget.aim!);

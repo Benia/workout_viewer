@@ -1,6 +1,9 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
 
 import '../l10n.dart';
 import '../models/hr_zones.dart';
@@ -21,14 +24,14 @@ Color loopColor(bool dark, int k, int n, {required bool hr}) {
 }
 
 /// Stands in place of the data row: number and time of every loop; of one left early or joined on
-/// the way its length. A tap on a loop: it alone stays bright ([hot]).
+/// the way its length. A tap on a loop switches it on or off ([hot]: those that are on).
 class LoopsBar extends StatelessWidget {
   final Loops loops;
   final Palette pal;
-  final Set<int> hot; // empty: all are bright
+  final Set<int> hot; // the ones that are on, the others are pale
   final ValueChanged<int> onTap;
   final bool land; // one row
-  const LoopsBar({super.key, required this.loops, required this.pal, this.hot = const {}, required this.onTap, this.land = false});
+  const LoopsBar({super.key, required this.loops, required this.pal, required this.hot, required this.onTap, this.land = false});
 
   @override
   Widget build(BuildContext context) =>
@@ -75,7 +78,7 @@ class LoopsBar extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTap: () => onTap(k),
           child: Opacity(
-            opacity: hot.isEmpty || hot.contains(k) ? 1 : .4,
+            opacity: hot.contains(k) ? 1 : .4,
             child: land
                 ? Row(mainAxisAlignment: MainAxisAlignment.center, children: parts)
                 : Column(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: parts),
@@ -103,16 +106,21 @@ class LoopsBar extends StatelessWidget {
 
 /// The loops drawn over one another: heart rate on the zones above, pace below; metres from the
 /// place where a loop begins. Stands in place of the chart.
-class LoopsChart extends StatelessWidget {
+class LoopsChart extends StatefulWidget {
   final ProcessedSeries series;
   final Loops loops;
   final HrZones zones;
   final Palette pal;
-  final int? last; // of the bright ones the one that was tapped last
-  final Set<int> hot; // empty: all are bright
+  final int? last; // of those that are on the one switched on last
+  final Set<int> hot; // the ones that are on, the others are pale
   final double? cursorT;
 
-  /// A finger on the chart: that moment of the bright loop, else of the one the cursor is in.
+  /// Which of the two charts are there: heart rate, pace; a tap on a scale (true: the left one).
+  final (bool, bool) shown;
+  final ValueChanged<bool>? onScale;
+
+  /// A finger on the chart: that moment of the loop switched on last, else of the one the cursor is in
+  /// if it is on.
   final ValueChanged<double> onSeek;
   const LoopsChart(
       {super.key,
@@ -121,8 +129,10 @@ class LoopsChart extends StatelessWidget {
       this.last,
       required this.zones,
       required this.pal,
-      this.hot = const {},
+      required this.hot,
       this.cursorT,
+      this.shown = (true, true),
+      this.onScale,
       required this.onSeek});
 
   static const left = 24.0, right = 33.0; // "12:00" has to go in
@@ -147,35 +157,379 @@ class LoopsChart extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (_, box) {
-      final w = box.maxWidth - left - right;
-      final at = loopAt(loops, cursorT);
-      void seek(Offset p) {
-        final k = hot.isNotEmpty
-            ? (last ?? hot.first)
-            : at >= 0
-                ? at
-                : loops.all.indexWhere((l) => l.whole);
-        final q = loops.all[k];
-        onSeek(timeOf(series, q, (p.dx - left) / w * loops.length));
-      }
+  State<LoopsChart> createState() => _LoopsChartState();
+}
 
-      double? x;
-      if (at >= 0) x = left + metres(series, loops.all[at], cursorT!) / loops.length * w;
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapUp: (d) => seek(d.localPosition),
-        onHorizontalDragUpdate: (d) => seek(d.localPosition),
-        child: Stack(fit: StackFit.expand, children: [
-          RepaintBoundary(
-              child: CustomPaint(
-                  painter: _LoopsPainter(series, loops, zones, pal, hot, speedMode, Lang.code.value))),
-          CustomPaint(painter: _LinePainter(x, pal.cursor.withOpacity(.4))),
-        ]),
-      );
+class _LoopsChartState extends State<LoopsChart> with SingleTickerProviderStateMixin {
+  // the part of the way on the screen, metres; the whole of it at first
+  double _a = 0;
+  late double _span = widget.loops.length;
+  double get _len => widget.loops.length;
+
+  /// Nothing shorter is worth looking at.
+  double get _least => math.min(_len, math.max(40, _len / 25));
+
+  double _w = 1; // width of the field, px
+  double? _sought; // the moment asked for by the finger
+  final _at = <int, Offset>{}; // fingers
+  bool _two = false; // there have been two of them since the first came down
+  double _gap0 = 1, _span0 = 1, _under = 0; // when the second one came down: how far apart, the span, the place between
+  late final Ticker _edge = createTicker(_slide);
+  Duration _last = Duration.zero;
+  double _finger = 0;
+  DateTime _tap = DateTime(0);
+  Offset _tapAt = Offset.zero;
+
+  @override
+  void dispose() {
+    _edge.dispose();
+    super.dispose();
+  }
+
+  void _show(double a, double span) {
+    _span = span.clamp(_least, _len).toDouble();
+    _a = a.clamp(0, _len - _span).toDouble();
+  }
+
+  @override
+  void didUpdateWidget(LoopsChart old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.loops, widget.loops)) {
+      _show(0, _len);
+      return;
+    }
+    // the runner goes on: the stretched chart goes along
+    final t = widget.cursorT;
+    if (t == null || t == old.cursorT || _at.isNotEmpty || _span >= _len) return;
+    if (_sought != null && (t - _sought!).abs() < 2) return;
+    _sought = null;
+    final k = LoopsChart.loopAt(widget.loops, t);
+    if (k < 0) return;
+    final m = LoopsChart.metres(widget.series, widget.loops.all[k], t);
+    if (m > _a + .85 * _span) _show(m - .85 * _span, _span);
+    if (m < _a + .15 * _span) _show(m - .15 * _span, _span);
+  }
+
+  void _seek(double px) {
+    final w = widget, all = w.loops.all, at = LoopsChart.loopAt(w.loops, w.cursorT);
+    final k = w.last ??
+        (at >= 0 && (w.hot.isEmpty || w.hot.contains(at))
+            ? at
+            : all.indexed
+                .firstWhere((e) => w.hot.isEmpty ? e.$2.whole : w.hot.contains(e.$1) && (e.$2.whole || w.hot.length == 1),
+                    orElse: () => (w.hot.isEmpty ? 0 : w.hot.first, all.first))
+                .$1);
+    final u = ((px - LoopsChart.left) / _w).clamp(0.0, 1.0);
+    final t = LoopsChart.timeOf(w.series, all[k], _a + u * _span);
+    _sought = t;
+    w.onSeek(t);
+  }
+
+  // ---- one finger: the cursor; at the edge of a stretched chart the chart moves on under it ----
+  void _drag(Offset p) {
+    if (_two) return;
+    _finger = p.dx;
+    _seek(p.dx);
+    if (_push() != 0 && !_edge.isActive) {
+      _last = Duration.zero;
+      _edge.start();
+    }
+  }
+
+  /// How hard the finger pushes the edge, -1..1.
+  double _push() {
+    const zone = 28.0;
+    final x = _finger - LoopsChart.left;
+    if (x < zone && _a > 0) return -((zone - x) / zone).clamp(0.0, 1.0);
+    if (x > _w - zone && _a + _span < _len) return ((x - _w + zone) / zone).clamp(0.0, 1.0);
+    return 0;
+  }
+
+  void _slide(Duration el) {
+    final ms = _last == Duration.zero ? 8.0 : ((el - _last).inMicroseconds / 1000).clamp(0.0, 50.0);
+    _last = el;
+    final v = _at.length == 1 && !_two ? _push() : 0.0;
+    if (v == 0) {
+      _edge.stop();
+      return;
+    }
+    setState(() => _show(_a + v * _span * ms / 1100, _span));
+    _seek(_finger);
+  }
+
+  // ---- two fingers: wider, narrower, aside ----
+  void _down(PointerDownEvent e) {
+    if (_at.isEmpty) _two = false;
+    _at[e.pointer] = e.localPosition;
+    if (_at.length == 2) {
+      _two = true;
+      _hold();
+    }
+  }
+
+  (double, double) _pair() {
+    final p = _at.values.take(2).toList();
+    return ((p[0].dx + p[1].dx) / 2, math.max((p[0] - p[1]).distance, 40));
+  }
+
+  void _hold() {
+    final (mid, gap) = _pair();
+    _gap0 = gap;
+    _span0 = _span;
+    _under = _a + (mid - LoopsChart.left) / _w * _span;
+  }
+
+  void _move(PointerMoveEvent e) {
+    _at[e.pointer] = e.localPosition;
+    if (_at.length != 2) return;
+    final (mid, gap) = _pair();
+    setState(() {
+      final span = (_span0 * _gap0 / gap).clamp(_least, _len).toDouble();
+      _show(_under - (mid - LoopsChart.left) / _w * span, span);
     });
   }
+
+  void _up(PointerEvent e) {
+    _at.remove(e.pointer);
+    if (_at.length == 2) _hold();
+    if (_at.isEmpty && _two) setState(() {}); // the chart stands still: its picture may be kept
+  }
+
+  void _onTap(TapUpDetails d) {
+    if (_two) return;
+    // the scales, a little wider than they look
+    final px = d.localPosition.dx;
+    if (px < LoopsChart.left + 4 || px > LoopsChart.left + _w) {
+      _tap = DateTime(0);
+      widget.onScale?.call(px < LoopsChart.left + 4);
+      return;
+    }
+    final now = DateTime.now();
+    if (now.difference(_tap).inMilliseconds < 300 && (d.localPosition - _tapAt).distance < 40) {
+      _tap = DateTime(0);
+      setState(() => _show(0, _len));
+      return;
+    }
+    _tap = now;
+    _tapAt = d.localPosition;
+    _seek(d.localPosition.dx);
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (_, box) {
+        final w = widget, view = (_a, _a + _span);
+        _w = math.max(1, box.maxWidth - LoopsChart.left - LoopsChart.right);
+        final at = LoopsChart.loopAt(w.loops, w.cursorT);
+        double? x, m;
+        if (at >= 0) {
+          m = LoopsChart.metres(w.series, w.loops.all[at], w.cursorT!);
+          x = LoopsChart.left + (m - _a) / _span * _w;
+          if (x < LoopsChart.left - .5 || x > LoopsChart.left + _w + .5) x = null;
+        }
+        return Listener(
+          onPointerDown: _down,
+          onPointerMove: _move,
+          onPointerUp: _up,
+          onPointerCancel: _up,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: _onTap,
+            onHorizontalDragUpdate: (d) => _drag(d.localPosition),
+            child: Stack(fit: StackFit.expand, children: [
+              RepaintBoundary(
+                  child: CustomPaint(
+                      painter: _LoopsPainter(w.series, w.loops, w.zones, w.pal, w.hot, speedMode, Lang.code.value, view, w.shown,
+                          moving: _at.length > 1 || _edge.isActive || _span < _len && _sought == null))),
+              CustomPaint(painter: _LinePainter(x, w.pal.cursor.withOpacity(.4))),
+              if (x != null) CustomPaint(painter: _ValuesPainter(w.series, w.loops, w.hot, w.pal, speedMode, w.shown, m!, x, at)),
+            ]),
+          ),
+        );
+      });
+}
+
+/// The readings of the loops and the scales they need: worked out once for a group.
+class _Curves {
+  final List<Float64List> way = [], hr = [], pace = []; // of every loop; NaN: no reading
+  bool hasHr = false, hasPace = false;
+  (double, double) hrFit = (0, 1), paceFit = (0, 1);
+  final bool speed;
+
+  static final _kept = Expando<(bool, _Curves)>();
+  static _Curves of(ProcessedSeries s, Loops g, bool speed) {
+    final hit = _kept[g];
+    if (hit != null && hit.$1 == speed) return hit.$2;
+    final v = _Curves._(s, g, speed);
+    _kept[g] = (speed, v);
+    return v;
+  }
+
+  _Curves._(ProcessedSeries s, Loops g, this.speed) {
+    final hs = <double>[], ps = <double>[];
+    for (final q in g.all) {
+      final a = math.min(s.lowerBound(q.t0), s.length - 1), b = math.min(s.lowerBound(q.t1), s.length - 1);
+      final n = b - a + 1, w = Float64List(n), h = Float64List(n), p = Float64List(n);
+      for (var i = a; i <= b; i++) {
+        w[i - a] = LoopsChart.metres(s, q, s.t[i].clamp(q.t0, q.t1).toDouble());
+        var sum = 0.0;
+        var many = 0;
+        for (var k = math.max(0, i - 3); k <= i + 3 && k < s.hr.length; k++) {
+          if (s.hr[k].isFinite) {
+            sum += s.hr[k];
+            many++;
+          }
+        }
+        h[i - a] = many > 0 ? sum / many : double.nan;
+        if (many > 0) hs.add(sum / many);
+        final v = s.paceMin[i];
+        final ok = v.isFinite && v > 0;
+        p[i - a] = ok ? (speed ? 60 / v : v) : double.nan;
+        if (ok) ps.add(p[i - a]);
+      }
+      way.add(w);
+      hr.add(h);
+      pace.add(p);
+    }
+    hasHr = hs.isNotEmpty;
+    hasPace = ps.isNotEmpty;
+    if (hasHr) hrFit = _fit(hs, 0, 1, 3, 20);
+    if (hasPace) paceFit = speed ? _fit(ps, .03, .995, 1, 5) : _fit(ps, .005, .97, .15, 1);
+  }
+
+  // the scale takes what the loops hold, a share of the readings at each end aside
+  static (double, double) _fit(List<double> o, double a, double b, double room, double least) {
+    o.sort();
+    var lo = o[((o.length - 1) * a).round()] - room, hi = o[((o.length - 1) * b).round()] + room;
+    if (hi - lo < least) {
+      final m = (lo + hi) / 2;
+      lo = m - least / 2;
+      hi = m + least / 2;
+    }
+    return (lo, hi);
+  }
+
+  /// The reading of the loop [k] at [m] metres of the way, where its line goes; null: none there.
+  double? at(int k, double m, {required bool hr}) {
+    final w = way[k], v = hr ? this.hr[k] : pace[k];
+    if (w.isEmpty || m < w.first - 3 || m > w.last + 3) return null;
+    var lo = 0, hi = w.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (w[mid] < m) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    final i = math.max(lo - 1, 0), a = v[i], b = v[lo];
+    if (a.isNaN || b.isNaN) return a.isNaN ? (b.isNaN ? null : b) : a;
+    final d = w[lo] - w[i];
+    return d <= 0 ? b : a + (b - a) * ((m - w[i]) / d).clamp(0.0, 1.0);
+  }
+
+  /// The two fields, one over the other.
+  (Rect, Rect) fields(Size size, (bool, bool) shown) {
+    final all = Rect.fromLTRB(LoopsChart.left, 0, size.width - LoopsChart.right, size.height - chartBottomBand);
+    return hasHr && shown.$1 && hasPace && shown.$2
+        ? (Rect.fromLTRB(all.left, all.top, all.right, all.center.dy - 2), Rect.fromLTRB(all.left, all.center.dy + 2, all.right, all.bottom))
+        : (all, all);
+  }
+
+  double yHr(Rect r, double v) => r.bottom - (v - hrFit.$1) / (hrFit.$2 - hrFit.$1) * r.height;
+  double yPace(Rect r, double v) {
+    final (lo, hi) = paceFit;
+    final u = (v.clamp(lo - (hi - lo), hi + (hi - lo)) - lo) / (hi - lo);
+    return speed ? r.bottom - u * r.height : r.top + u * r.height;
+  }
+}
+
+/// Where the cursor crosses the loops that are on: a dot on the line and the figure beside it.
+class _ValuesPainter extends CustomPainter {
+  final ProcessedSeries s;
+  final Loops group;
+  final Set<int> hot;
+  final Palette pal;
+  final bool speed;
+  final (bool, bool) shown;
+  final double m, x; // the place on the way and on the screen
+  final int at; // the loop of the runner: its dot is larger
+  _ValuesPainter(this.s, this.group, this.hot, this.pal, this.speed, this.shown, this.m, this.x, this.at);
+
+  static final _text = <(String, int), TextPainter>{};
+  static TextPainter _tp(String t, Color col) => _text[(t, col.toARGB32())] ??= () {
+        if (_text.length > 600) _text.clear();
+        return TextPainter(
+            text: TextSpan(text: t, style: TextStyle(fontSize: 10.5, height: 1, fontWeight: FontWeight.w800, color: col)),
+            textDirection: TextDirection.ltr)
+          ..layout();
+      }();
+
+  @override
+  void paint(Canvas c, Size size) {
+    final v = _Curves.of(s, group, speed);
+    final (hrBox, paceBox) = v.fields(size, shown);
+    if (v.hasHr && shown.$1) _field(c, hrBox, v, true);
+    if (v.hasPace && shown.$2) _field(c, paceBox, v, false);
+  }
+
+  void _field(Canvas c, Rect box, _Curves v, bool hr) {
+    final n = group.all.length, list = <(int, double, TextPainter, Color)>[];
+    for (final k in hot) {
+      final q = v.at(k, m, hr: hr);
+      if (q == null) continue;
+      final col = loopColor(pal.dark, k, n, hr: hr);
+      final t = hr ? '${q.round()}' : speed ? Lang.num(q.toStringAsFixed(1)) : fmtPace(q);
+      list.add((k, (hr ? v.yHr(box, q) : v.yPace(box, q)).clamp(box.top + 2, box.bottom - 2).toDouble(), _tp(t, pal.dark ? col : Color.lerp(col, Colors.black, .35)!), col)); // the pale ones by day too
+    }
+    if (list.isEmpty) return;
+    list.sort((a, b) => a.$2 != b.$2 ? a.$2.compareTo(b.$2) : a.$1.compareTo(b.$1));
+    // the boxes: as near to their dots as they can be, none over another
+    const gap = 2.0;
+    final h = math.min(16.0, (box.height - 4) / list.length - gap);
+    final ys = [for (final e in list) e.$2], lo = box.top + 2 + h / 2, hi = box.bottom - 2 - h / 2;
+    for (var turn = 0; turn < 40; turn++) {
+      var moved = false;
+      for (var i = 0; i + 1 < ys.length; i++) {
+        final d = h + gap - (ys[i + 1] - ys[i]);
+        if (d > .05) {
+          ys[i] -= d / 2;
+          ys[i + 1] += d / 2;
+          moved = true;
+        }
+      }
+      if (ys.first < lo) ys.first = lo;
+      if (ys.last > hi) ys.last = hi;
+      if (!moved) break;
+    }
+    final wide = list.fold(0.0, (a, e) => math.max(a, e.$3.width)) + 9, right = x + 9 + wide < box.right;
+    for (final (i, (_, y, tp, col)) in list.indexed) {
+      final b = Rect.fromLTWH(right ? x + 9 : x - 9 - wide, ys[i] - h / 2, wide, h);
+      c.drawLine(
+          Offset(x, y),
+          Offset(right ? b.left : b.right, ys[i]),
+          Paint()
+            ..color = col.withOpacity(.7)
+            ..strokeWidth = 1);
+      final rr = RRect.fromRectAndRadius(b, const Radius.circular(4));
+      c.drawRRect(rr, Paint()..color = pal.dark ? const Color(0xF0222222) : const Color(0xF5FFFFFF));
+      c.drawRRect(
+          rr.deflate(.5),
+          Paint()
+            ..color = col
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1);
+      tp.paint(c, b.center - Offset(tp.width / 2, tp.height / 2));
+    }
+    for (final (k, y, _, col) in list) {
+      final big = k == at;
+      c.drawCircle(Offset(x, y), big ? 4.6 : 3.6, Paint()..color = pal.dark ? Colors.black : Colors.white);
+      c.drawCircle(Offset(x, y), big ? 3.4 : 2.6, Paint()..color = col);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ValuesPainter o) =>
+      o.x != x || o.m != m || o.shown != shown || o.at != at || o.group != group || o.pal != pal || o.speed != speed || !setEquals(o.hot, hot);
 }
 
 class _LinePainter extends CustomPainter {
@@ -203,28 +557,33 @@ class _LoopsPainter extends CustomPainter {
   final Loops group;
   final HrZones zones;
   final Palette pal;
-  final Set<int> hot; // empty: all are bright
+  final Set<int> hot; // the ones that are on
   final bool speed;
   final String lang;
+  final (double, double) view; // the part of the way on the screen, metres
+  final (bool, bool) shown; // heart rate, pace
+  final bool moving; // no picture of it is kept
 
   /// The zones are made anew at every build: told apart by their bounds.
   late final String _bands = [for (final z in zones.bands) '${z.low}-${z.high}'].join(',');
-  _LoopsPainter(this.s, this.group, this.zones, this.pal, this.hot, this.speed, this.lang);
+  _LoopsPainter(this.s, this.group, this.zones, this.pal, this.hot, this.speed, this.lang, this.view, this.shown, {this.moving = false});
 
   // painted once, then the ready picture lies under the cursor
   @override
-  void paint(Canvas c, Size size) => ready(c, Offset.zero & size, ('loops', s, group, _bands, pal, hot.join(' '), speed, lang),
-      (c) => _draw(c, size),
-      pad: 0);
+  void paint(Canvas c, Size size) => moving
+      ? _draw(c, size)
+      : ready(c, Offset.zero & size, ('loops', s, group, _bands, pal, hot.join(' '), speed, lang, view, shown), (c) => _draw(c, size),
+          pad: 0);
 
   void _draw(Canvas c, Size size) {
     const l = LoopsChart.left, r = LoopsChart.right, band = chartBottomBand;
-    final loops = group.all, len = group.length;
+    final (m0, m1) = view;
+    final loops = group.all, curves = _Curves.of(s, group, speed), span = m1 - m0;
     c.drawRect(Offset.zero & size, Paint()..color = pal.gap);
     c.drawRect(Rect.fromLTRB(0, 0, size.width, size.height - band), Paint()..color = pal.bg);
     paintVol(c, Rect.fromLTRB(0, size.height - band + 2, size.width, size.height), VolDeco.panel(pal.dark));
     final all = Rect.fromLTRB(l, 0, size.width - r, size.height - band);
-    double x(double m) => all.left + m / len * all.width;
+    double x(double m) => all.left + (m - m0) / span * all.width;
 
     void text(String t, Offset at, Color col, double fs, {double ax = .5, double ay = .5}) {
       final tp = TextPainter(
@@ -246,41 +605,9 @@ class _LoopsPainter extends CustomPainter {
       tp.dispose();
     }
 
-    // the points of a loop: metres and values
-    final spans = [
-      for (final q in loops) (math.min(s.lowerBound(q.t0), s.length - 1), math.min(s.lowerBound(q.t1), s.length - 1))
-    ];
-    final hr = <int, double>{}, pace = <int, double>{};
-    for (final (a, b) in spans) {
-      for (var i = a; i <= b; i++) {
-        var sum = 0.0;
-        var n = 0;
-        for (var k = math.max(0, i - 3); k <= i + 3 && k < s.hr.length; k++) {
-          if (s.hr[k].isFinite) {
-            sum += s.hr[k];
-            n++;
-          }
-        }
-        if (n > 0) hr[i] = sum / n;
-        final p = s.paceMin[i];
-        if (p.isFinite && p > 0) pace[i] = speed ? 60 / p : p;
-      }
-    }
-
-    // the scale takes what the loops hold, a share of the readings at each end aside
-    (double, double) fit(Iterable<double> v, double a, double b, double room, double least) {
-      final o = v.toList()..sort();
-      var lo = o[((o.length - 1) * a).round()] - room, hi = o[((o.length - 1) * b).round()] + room;
-      if (hi - lo < least) {
-        final m = (lo + hi) / 2;
-        lo = m - least / 2;
-        hi = m + least / 2;
-      }
-      return (lo, hi);
-    }
-
     // round steps of the way: about six figures, twice to five times as many thin lines
-    final (mark, thin) = switch (len) {
+    final (mark, thin) = switch (span) {
+      <= 130 => (20.0, 10.0),
       <= 260 => (50.0, 10.0),
       <= 700 => (100.0, 50.0),
       <= 1500 => (200.0, 50.0),
@@ -289,8 +616,8 @@ class _LoopsPainter extends CustomPainter {
       _ => (2000.0, 500.0),
     };
 
-    void lines(Rect box, Map<int, double> v, double Function(double) y, {required bool hr}) {
-      for (var k = 0; k * thin <= len; k++) {
+    void lines(Rect box, List<Float64List> v, double Function(double) y, {required bool hr}) {
+      for (var k = (m0 / thin - 1e-6).ceil(); k * thin <= m1 + 1e-6; k++) {
         final m = k * thin;
         c.drawLine(
             Offset(x(m), box.top),
@@ -301,26 +628,27 @@ class _LoopsPainter extends CustomPainter {
       }
       c.save();
       c.clipRect(box);
-      // the bright one over the others
+      // the ones that are on over the others
       for (final k in [
         for (var i = 0; i < loops.length; i++)
           if (!hot.contains(i)) i,
         ...hot
       ]) {
-        final (a, b) = spans[k];
-        final p = Path();
+        final p = Path(), way = curves.way[k], vals = v[k];
         var on = false;
-        for (var i = a; i <= b; i++) {
-          final q = v[i];
-          if (q == null) continue;
-          final ox = x(LoopsChart.metres(s, loops[k], s.t[i].clamp(loops[k].t0, loops[k].t1).toDouble())), oy = y(q);
+        for (var i = 0; i < way.length; i++) {
+          final q = vals[i];
+          // one point beyond each edge is enough
+          if (q.isNaN || i + 1 < way.length && way[i + 1] < m0) continue;
+          final ox = x(way[i]), oy = y(q);
           on ? p.lineTo(ox, oy) : p.moveTo(ox, oy);
           on = true;
+          if (way[i] > m1) break;
         }
         c.drawPath(
             p,
             Paint()
-              ..color = loopColor(pal.dark, k, loops.length, hr: hr).withOpacity(hot.isEmpty || hot.contains(k) ? 1 : .28)
+              ..color = loopColor(pal.dark, k, loops.length, hr: hr).withOpacity(hot.contains(k) ? 1 : .28)
               ..style = PaintingStyle.stroke
               ..strokeWidth = 2
               ..strokeJoin = StrokeJoin.round);
@@ -328,12 +656,16 @@ class _LoopsPainter extends CustomPainter {
       c.restore();
     }
 
-    final both = hr.isNotEmpty && pace.isNotEmpty;
-    final hrBox = both ? Rect.fromLTRB(all.left, all.top, all.right, all.center.dy - 2) : all;
-    final paceBox = both ? Rect.fromLTRB(all.left, all.center.dy + 2, all.right, all.bottom) : all;
-    if (hr.isNotEmpty) {
-      final (lo, hi) = fit(hr.values, 0, 1, 3, 20);
-      double y(double v) => hrBox.bottom - (v - lo) / (hi - lo) * hrBox.height;
+    final seeHr = curves.hasHr && shown.$1, seePace = curves.hasPace && shown.$2, both = seeHr && seePace;
+    final (hrBox, paceBox) = curves.fields(size, shown);
+    // a chart that is off leaves its sign where its scale was: a tap there brings it back
+    if (curves.hasHr && !shown.$1) icon(Icons.favorite, Offset(l / 2, all.center.dy), pal.hr.withOpacity(.45));
+    if (curves.hasPace && !shown.$2) {
+      icon(Icons.timer_outlined, Offset(all.right + r / 2, all.center.dy), pal.pace.withOpacity(.45));
+    }
+    if (seeHr) {
+      final (lo, hi) = curves.hrFit;
+      double y(double v) => curves.yHr(hrBox, v);
       c.save();
       c.clipRect(hrBox);
       for (var k = 0; k < zones.bands.length; k++) {
@@ -343,7 +675,7 @@ class _LoopsPainter extends CustomPainter {
             Paint()..color = zoneColorOf(pal.zones, k, zones.bands.length));
       }
       c.restore();
-      lines(hrBox, hr, y, hr: true);
+      lines(hrBox, curves.hr, y, hr: true);
       final step = hrBox.height / (hi - lo) * 10 < 13 ? 20.0 : 10.0;
       for (var v = (lo / step).ceil() * step; v < hi; v += step) {
         if (y(v) > hrBox.top + 5 && y(v) < hrBox.bottom - 5) {
@@ -352,14 +684,10 @@ class _LoopsPainter extends CustomPainter {
       }
       icon(Icons.favorite, Offset(hrBox.left + 11, hrBox.top + 11), pal.hr);
     }
-    if (pace.isNotEmpty) {
-      final (lo, hi) = speed ? fit(pace.values, .03, .995, 1, 5) : fit(pace.values, .005, .97, .15, 1);
-      double y(double v) {
-        final u = (v.clamp(lo - (hi - lo), hi + (hi - lo)) - lo) / (hi - lo);
-        return speed ? paceBox.bottom - u * paceBox.height : paceBox.top + u * paceBox.height;
-      }
-
-      lines(paceBox, pace, y, hr: false);
+    if (seePace) {
+      final (lo, hi) = curves.paceFit;
+      double y(double v) => curves.yPace(paceBox, v);
+      lines(paceBox, curves.pace, y, hr: false);
       var step = speed ? 1.0 : .5;
       for (final k in speed ? const [2.0, 5.0, 10.0, 20.0] : const [1.0, 2.0, 5.0]) {
         if (paceBox.height / (hi - lo) * step < 13) step = k;
@@ -374,7 +702,7 @@ class _LoopsPainter extends CustomPainter {
     if (both) c.drawRect(Rect.fromLTRB(0, hrBox.bottom, size.width, paceBox.top), Paint()..color = pal.gap);
 
     final low = size.height - band / 2 + 1;
-    for (var k = 0; k * mark < len - 30; k++) {
+    for (var k = (m0 / mark - 1e-6).ceil(); k * mark < m1 - .012 * span; k++) {
       final m = k * mark / 1000;
       final t = k == 0 ? '0' : Lang.num(mark >= 1000 ? '${m.round()}' : m.toStringAsFixed(mark < 100 ? 2 : 1));
       if (x(k * mark) < size.width - r - 6) text(t, Offset(x(k * mark), low), pal.distAxis, 10);
@@ -384,5 +712,5 @@ class _LoopsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_LoopsPainter o) =>
-      o.s != s || o.group != group || o._bands != _bands || o.pal != pal || o.hot.join(' ') != hot.join(' ') || o.speed != speed || o.lang != lang;
+      o.view != view || o.shown != shown || o.moving != moving || o.s != s || o.group != group || o._bands != _bands || o.pal != pal || o.hot.join(' ') != hot.join(' ') || o.speed != speed || o.lang != lang;
 }

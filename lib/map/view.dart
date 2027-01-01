@@ -105,6 +105,7 @@ class MapPainter extends CustomPainter {
       : super(repaint: Listenable.merge([pictures, moved]));
 
   late MapCam cam;
+  static Object? _at; // the camera of the frame before
 
   @override
   void paint(Canvas c, Size size) {
@@ -117,7 +118,10 @@ class MapPainter extends CustomPainter {
     final p = Paint()..filterQuality = FilterQuality.medium;
     // in 3D the lines have one width over the whole picture, as wide as the streets are
     final Look look = (ink.dark, !d3, d3 ? _style(cam.zoom) : 0);
-    pictures.begin();
+    final at = (cam.cx, cam.cy, cam.zoom, cam.bearing, cam.pitch);
+    _new = at == _at ? 1000 : 3;
+    pictures.begin(at != _at);
+    _at = at;
     // the middle of the screen is drawn first
     tiles.sort((a, b) => _away(a).compareTo(_away(b)));
     for (final id in tiles) {
@@ -136,7 +140,11 @@ class MapPainter extends CustomPainter {
     }
     _labels(c, size, data);
     c.restore();
+    if (_new < 0) pictures.again();
   }
+
+  /// Names that may be laid out in this frame: it takes long, in a moving map a few at a time.
+  static int _new = 0;
 
   static int _last = 17;
   static int _style(double z) {
@@ -239,27 +247,54 @@ class MapPainter extends CustomPainter {
   }
 
   // ---- houses: every wall and roof is put on the screen here, the far ones first ----
-  static const _cap = 60000;
+  static const _cap = 60000, _steps = 4096;
   static final _pos = Float32List(_cap * 2), _col = Int32List(_cap), _idx = Uint16List(_cap * 3);
+  static final _few = Int32List(_steps + 1); // houses at every distance
+  static var _far = Float32List(4096), _who = Int32List(4096), _row = Int32List(4096);
 
   void _houses(Canvas c, List<MapTile> data) {
     if (cam.zoom < 14.2) return;
-    final list = <(double, House, double, double, double)>[];
     final cb = cam._cb, sb = cam._sb, cp = cam._cp, sp = cam._sp, d = cam.dist, w2 = cam.size.width / 2, h2 = cam.size.height / 2;
     final wide = cam.size.width, high = cam.size.height;
-    for (final t in data) {
+    // the houses on the screen and how far they are: (tile, house) in one number
+    final n0 = data.length, oxs = Float64List(n0), oys = Float64List(n0), ks = Float64List(n0);
+    var many = 0;
+    for (var ti = 0; ti < n0; ti++) {
+      final t = data[ti];
       if (t.z < MapData.deep) continue;
-      final n = math.pow(2, t.z).toDouble(), k = cam.world / n / 4096;
-      final ox = (t.x / n - cam.cx) * cam.world, oy = (t.y / n - cam.cy) * cam.world;
-      for (final h in t.houses) {
-        final dx = ox + h.cx * k, dy = oy + h.cy * k, x = dx * cb + dy * sb, y = -dx * sb + dy * cb, w = d - y * sp;
+      final n = math.pow(2, t.z).toDouble(), k = ks[ti] = cam.world / n / 4096;
+      final ox = oxs[ti] = (t.x / n - cam.cx) * cam.world, oy = oys[ti] = (t.y / n - cam.cy) * cam.world;
+      final hs = t.houses;
+      for (var i = 0; i < hs.length; i++) {
+        final h = hs[i], dx = ox + h.cx * k, dy = oy + h.cy * k, y = -dx * sb + dy * cb, w = d - y * sp;
         if (w < d * .1) continue;
-        final q = d / w, r = (h.r * k + 4) * q, sx = w2 + x * q, sy = h2 + y * cp * q;
-        if (q < .28 || sx + r < 0 || sx - r > wide || sy - h.hi * cam.metre * q - r > high || sy + r < 0) continue;
-        list.add((w, h, ox, oy, k));
+        final q = d / w;
+        if (q < .28) continue;
+        final r = (h.r * k + 4) * q, sx = w2 + (dx * cb + dy * sb) * q, sy = h2 + y * cp * q;
+        if (sx + r < 0 || sx - r > wide || sy - h.hi * cam.metre * q - r > high || sy + r < 0) continue;
+        if (many == _far.length) {
+          _far = Float32List(many * 2)..setAll(0, _far);
+          _who = Int32List(many * 2)..setAll(0, _who);
+          _row = Int32List(many * 2);
+        }
+        _far[many] = w;
+        _who[many++] = ti << 20 | i;
       }
     }
-    list.sort((a, b) => b.$1.compareTo(a.$1));
+    if (many == 0) return;
+    // put in order by counting: w goes from d * .1 to d / .28
+    final few = _few..fillRange(0, _steps + 1, 0), far = _far, who = _who, row = _row, per = _steps / (d * 3.6);
+    int step(int i) => _steps - 1 - (far[i] * per).toInt().clamp(0, _steps - 1);
+    for (var i = 0; i < many; i++) {
+      few[step(i) + 1]++;
+    }
+    for (var i = 0; i < _steps; i++) {
+      few[i + 1] += few[i];
+    }
+    for (var i = 0; i < many; i++) {
+      row[few[step(i)]++] = i;
+    }
+    final eye = d * sp; // the place on the ground under the eye: (0, eye)
     final dark = ink.dark;
     final roof = dark ? const Color(0xFF7B7874) : const Color(0xFFDDD2C6);
     final lit = dark ? const Color(0xFF6B6865) : const Color(0xFFBBB1A5), dim = dark ? const Color(0xFF4E4C49) : const Color(0xFF8C847B);
@@ -278,7 +313,8 @@ class MapPainter extends CustomPainter {
       v = e = 0;
     }
 
-    for (final (_, h, ox, oy, k) in list) {
+    for (var g = 0; g < many; g++) {
+      final id = who[row[g]], ti = id >> 20, h = data[ti].houses[id & 0xFFFFF], ox = oxs[ti], oy = oys[ti], k = ks[ti];
       final m = h.ring.length ~/ 4, rn = h.roof.length ~/ 2;
       if (m * 4 + rn > _cap || m * 6 + h.tri.length > _cap * 3) continue;
       if (v + m * 4 + rn > _cap || e + m * 6 + h.tri.length > _cap * 3) flush();
@@ -286,12 +322,13 @@ class MapPainter extends CustomPainter {
       for (var i = 0; i < m; i++) {
         final ax = ox + h.ring[i * 4] * k, ay = oy + h.ring[i * 4 + 1] * k, bx = ox + h.ring[i * 4 + 2] * k, by = oy + h.ring[i * 4 + 3] * k;
         final x0 = ax * cb + ay * sb, y0 = -ax * sb + ay * cb, x1 = bx * cb + by * sb, y1 = -bx * sb + by * cb;
+        // the back of the house is not seen
+        if ((x1 - x0) * (eye - y0) + (y1 - y0) * x0 >= 0) continue;
         final wa = d - y0 * sp - z0 * cp, wb = d - y1 * sp - z0 * cp, wA = d - y0 * sp - z1 * cp, wB = d - y1 * sp - z1 * cp;
         if (wa < 20 || wb < 20 || wA < 20 || wB < 20) continue;
         final pax = x0 / wa, pay = (y0 * cp - z0 * sp) / wa, pbx = x1 / wb, pby = (y1 * cp - z0 * sp) / wb;
         final pBx = x1 / wB, pBy = (y1 * cp - z1 * sp) / wB, pAx = x0 / wA, pAy = (y0 * cp - z1 * sp) / wA;
-        // the back of the house is not seen
-        if ((pbx - pax) * (pAy - pay) - (pby - pay) * (pAx - pax) <= 0) continue;
+        /*OLD*/
         final lx = x1 - x0, ly = y1 - y0, l = math.sqrt(lx * lx + ly * ly);
         final shade = ((.5 - .5 * (ly / l)) * 16).round().clamp(0, 16);
         pos
@@ -453,8 +490,13 @@ class MapPainter extends CustomPainter {
 
   // ---- names and signs: the important ones first, none over another ----
   static final _text = <(String, double, int, int, bool), (TextPainter, TextPainter)>{};
-  (TextPainter, TextPainter) _tp(String s, double size, Color col, Color halo, {bool bold = false, String? font, double? wide}) =>
-      _text[(s, size, col.toARGB32(), halo.toARGB32(), bold)] ??= () {
+  /// The name and its halo; null: not in this frame any more.
+  (TextPainter, TextPainter)? _tp(String s, double size, Color col, Color halo, {bool bold = false, String? font, double? wide}) {
+    final key = (s, size, col.toARGB32(), halo.toARGB32(), bold);
+    final hit = _text[key];
+    if (hit != null) return hit;
+    if (--_new < 0) return null;
+    return _text[key] = () {
         if (_text.length > 1500) _text.clear();
         TextPainter make(Paint? stroke) => TextPainter(
             text: TextSpan(
@@ -478,6 +520,7 @@ class MapPainter extends CustomPainter {
           make(null)
         );
       }();
+  }
 
   // the names of the same tiles at the same zoom: put in order once
   static Object? _tagsKey;
@@ -510,7 +553,12 @@ class MapPainter extends CustomPainter {
         if (b == null) continue;
         var a = (b.$1 - at).direction;
         if (a.abs() > math.pi / 2) a += a > 0 ? -math.pi : math.pi;
-        final (h, t) = _tp(g.text, g.rank <= 4 ? 12 : 11, ink.dark ? const Color(0xFFD8D4CE) : const Color(0xFF222222), halo);
+        final name = _tp(g.text, g.rank <= 4 ? 12 : 11, ink.dark ? const Color(0xFFD8D4CE) : const Color(0xFF222222), halo);
+        if (name == null) {
+          taken.add(Rect.fromCircle(center: at, radius: 8)); // the place stays its own
+          continue;
+        }
+        final (h, t) = name;
         final stretch = (b.$1 - at).distance / (1e-7 * cam.world); // tilted streets are shorter on the screen
         if (t.width > g.room * cam.world * stretch * 1.05) continue;
         if (said[g.text]?.any((o) => (o - at).distance < 230) ?? false) continue;
@@ -532,7 +580,12 @@ class MapPainter extends CustomPainter {
       if (g.kind == 'house' || g.kind == 'lake' || g.kind == 'place' || g.kind == 'peak') {
         final col = switch (g.kind) { 'house' => 0x666666, 'lake' => 0x4D80B3, 'peak' => 0xD08F55, _ => 0x555555 };
         final ic = ink.dark ? Color.lerp(MapInk.night(Color(0xFF000000 | col)), const Color(0xFFFFFFFF), .25)! : Color(0xFF000000 | col);
-        final (h, t) = _tp(g.text, switch (g.kind) { 'house' => 9.5, 'place' => 13, _ => 11.5 }, ic, halo, bold: g.kind == 'place', wide: 110);
+        final name = _tp(g.text, switch (g.kind) { 'house' => 9.5, 'place' => 13, _ => 11.5 }, ic, halo, bold: g.kind == 'place', wide: 110);
+        if (name == null) {
+          taken.add(Rect.fromCenter(center: at, width: 30, height: 12));
+          continue;
+        }
+        final (h, t) = name;
         final r = Rect.fromCenter(center: at, width: t.width + 4, height: t.height + 2);
         if (!free(r)) continue;
         taken.add(r);
@@ -543,25 +596,60 @@ class MapPainter extends CustomPainter {
       final k = Poi.all[g.kind];
       if (k == null) continue;
       final col = ink.dark ? Color.lerp(MapInk.night(Color(0xFF000000 | k.color)), const Color(0xFFFFFFFF), .2)! : Color(0xFF000000 | k.color);
-      if (k.icon == 0) {
+      final icon = k.icon;
+      final swing = g.kind == 'playground'; // the font has none
+      if (icon == null && !swing) {
         final r = Rect.fromCenter(center: at, width: 4, height: 4);
         if (free(r)) c.drawRect(r, Paint()..color = col);
         continue;
       }
       final ir = Rect.fromCenter(center: at, width: 15, height: 15);
       if (!free(ir)) continue;
+      // a shop of any kind says nothing without its name: it comes with the name or not at all
+      final shop = icon == Icons.storefront;
+      final named = g.text.isNotEmpty && (shop || z >= k.from + .4);
+      final name = named ? _tp(g.text, 10, col, halo, wide: 84) : null;
+      final nr = name == null ? null : Rect.fromLTWH(at.dx - name.$2.width / 2, at.dy + 8, name.$2.width, name.$2.height);
+      if (shop && (nr == null || !free(nr))) continue;
       taken.add(ir);
-      final (ih, it) = _tp(String.fromCharCode(k.icon), 13.5, col, halo, font: 'MaterialIcons');
-      ih.paint(c, at - Offset(it.width / 2, it.height / 2));
-      it.paint(c, at - Offset(it.width / 2, it.height / 2));
-      if (g.text.isEmpty || z < k.from + .4) continue;
-      final (h, t) = _tp(g.text, 10, col, halo, wide: 84);
-      final r = Rect.fromLTWH(at.dx - t.width / 2, at.dy + 8, t.width, t.height);
-      if (!free(r)) continue;
-      taken.add(r);
-      h.paint(c, r.topLeft);
-      t.paint(c, r.topLeft);
+      if (icon == null) {
+        _swing(c, at, col, halo);
+      } else {
+        final sign = _tp(String.fromCharCode(icon.codePoint), 13.5, col, halo, font: icon.fontFamily);
+        if (sign == null) continue;
+        final (ih, it) = sign;
+        ih.paint(c, at - Offset(it.width / 2, it.height / 2));
+        it.paint(c, at - Offset(it.width / 2, it.height / 2));
+      }
+      if (!named) continue;
+      if (name == null || nr == null) {
+        taken.add(Rect.fromLTWH(at.dx - 30, at.dy + 8, 60, 12));
+        continue;
+      }
+      if (!free(nr)) continue;
+      taken.add(nr);
+      name.$1.paint(c, nr.topLeft);
+      name.$2.paint(c, nr.topLeft);
     }
+  }
+
+  /// A swing: two legs on each side, the bar, the seat on its ropes.
+  void _swing(Canvas c, Offset at, Color col, Color halo) {
+    final frame = Path()
+      ..addPolygon([at + const Offset(-6, 5.5), at + const Offset(-3.6, -5), at + const Offset(3.6, -5), at + const Offset(6, 5.5)], false)
+      ..addPolygon([at + const Offset(-1.9, -5), at + const Offset(-1.9, 2)], false)
+      ..addPolygon([at + const Offset(1.9, -5), at + const Offset(1.9, 2)], false);
+    final seat = Path()..addPolygon([at + const Offset(-2.6, 2.2), at + const Offset(2.6, 2.2)], false);
+    Paint pen(Color col, double w) => Paint()
+      ..color = col
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    c.drawPath(frame, pen(halo, 3.6));
+    c.drawPath(seat, pen(halo, 4));
+    c.drawPath(frame, pen(col, 1.3));
+    c.drawPath(seat, pen(col, 2));
   }
 
   @override

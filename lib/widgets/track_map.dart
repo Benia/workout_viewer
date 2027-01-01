@@ -30,6 +30,9 @@ class TrackMap extends StatefulWidget {
   final double segT1;
   /// Picked laps apart from each other: only these stretches are marked.
   final List<ViewRange> marks;
+
+  /// Loops are compared: only the stretches are in colour, the rest of the way is a thin grey line.
+  final bool loops;
   final double? cursorT;
   final int fitToken;
   final bool satellite;
@@ -101,6 +104,7 @@ class TrackMap extends StatefulWidget {
     required this.segT0,
     required this.segT1,
     this.marks = const [],
+    this.loops = false,
     this.cursorT,
     this.fitToken = 0,
     this.satellite = true,
@@ -586,6 +590,23 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   }
 
   /// The same widths and colours as on the ordinary map.
+  /// All the loops are off: nothing is chosen on the map.
+  bool get _noLoop => widget.loops && widget.marks.isEmpty;
+
+  /// Colour and width of the thin line of the whole way; null: the whole way is in its own colours.
+  (Color, double)? _thin(bool sat) => widget.loops
+      ? (sat ? Colors.white.withOpacity(.5) : (widget.dark ? Colors.white : Colors.black).withOpacity(.28), 1.6)
+      : widget.colorMode != 'none'
+          ? null
+          : (
+              sat
+                  ? Colors.white.withOpacity(0.7)
+                  : widget.dark
+                      ? const Color(0xFF4FD8FF)
+                      : const Color(0xFF00A3FF),
+              2.5
+            );
+
   MapTrack _track3() {
     final plain = widget.colorMode == 'none', dark = widget.dark, seg = _segment();
     final shape = plain ? _redShape() : _colorShape();
@@ -593,7 +614,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         shape,
         MapCam.xOf(_all.first.longitude),
         MapCam.yOf(_all.first.latitude),
-        plain ? (dark ? const Color(0xFF4FD8FF) : const Color(0xFF00A3FF), 2.5) : null,
+        _thin(false),
         _stretches(seg),
         plain ? 5 : 4.5,
         plain ? 6.5 : 4.5 + 2 * 1.5,
@@ -641,8 +662,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     return [
       for (final m in _flags())
         if (put(m.point, m.width, m.height, m.alignment ?? Alignment.center, m.child) case final w?) w,
-      if (seg.length > 1) end(seg.first, _course(seg.first, seg[math.min(4, seg.length - 1)])),
-      if (seg.length > 1) end(seg.last, _course(seg[math.max(0, seg.length - 5)], seg.last)),
+      if (seg.length > 1 && !_noLoop) end(seg.first, _course(seg.first, seg[math.min(4, seg.length - 1)])),
+      if (seg.length > 1 && !_noLoop) end(seg.last, _course(seg[math.max(0, seg.length - 5)], seg.last)),
       if (cur != null && widget.showRunner) ...[
         if (put(cur, 50, 50, Alignment.center, _runner(cam)) case final w?) w,
         if (widget.bubble)
@@ -1313,14 +1334,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
               TrackLayer(
                   shape: _redShape(),
                   // the whole track, thin
-                  thin: (
-                    sat
-                        ? Colors.white.withOpacity(0.7)
-                        : dark
-                            ? const Color(0xFF4FD8FF)
-                            : const Color(0xFF00A3FF),
-                    2.5
-                  ),
+                  thin: _thin(sat),
                   stretches: _stretches(seg),
                   width: 5,
                   contour: 6.5,
@@ -1330,7 +1344,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
               // like the rim of the red stretch (white at night and on the satellite, grey by day)
               TrackLayer(
                   shape: _colorShape(),
-                  base: true,
+                  base: !widget.loops,
+                  thin: _thin(sat),
                   stretches: _stretches(seg),
                   width: 4.5,
                   contour: 4.5 + 2 * 1.5,
@@ -1339,7 +1354,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
             MarkerLayer(markers: _flags()),
             MarkerLayer(
               markers: [
-                if (seg.length > 1)
+                if (seg.length > 1 && !_noLoop)
                   Marker(
                       point: seg.first,
                       width: 18,
@@ -1347,7 +1362,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                       child: Transform.rotate(
                           angle: _course(seg.first, seg[math.min(4, seg.length - 1)]) * math.pi / 180,
                           child: const CustomPaint(painter: _EndMark()))),
-                if (seg.length > 1)
+                if (seg.length > 1 && !_noLoop)
                   Marker(
                       point: seg.last,
                       width: 18,
@@ -1508,6 +1523,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     _stretchSeg = seg;
     _stretchMarks = marks;
     Stretch of(double t0, double t1) => (t0: t0, t1: t1, p0: _pointAt(t0), p1: _pointAt(t1));
+    if (_noLoop) return _stretchCache = const []; // all of them are off
     return _stretchCache = marks.isEmpty
         ? [if (seg.length >= 2) of(widget.segT0, widget.segT1)]
         : [for (final m in [...marks]..sort((a, b) => a.t0.compareTo(b.t0))) of(m.t0, m.t1)];

@@ -1,6 +1,9 @@
 import 'dart:math' as math;
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:workout_viewer/models/hr_zones.dart';
+import 'package:workout_viewer/models/palette.dart';
 import 'package:workout_viewer/models/workout_point.dart';
 import 'package:workout_viewer/services/workout_stats.dart';
 import 'package:workout_viewer/services/series_processor.dart';
@@ -44,6 +47,79 @@ void main() {
   // 300 x 200 m: a loop of 1000 m
   const ring = [(300.0, 0.0), (300.0, 200.0), (0.0, 200.0), (0.0, 0.0)];
   const there = [(-900.0, -400.0), (0.0, 0.0)], back = [(-900.0, -400.0)];
+
+  test('two loops joined from a side path and left by it', () {
+    // a square of 2000 m; the path comes to its corner from outside
+    const sq = [(0.0, 0.0), (0.0, 500.0), (-500.0, 500.0), (-500.0, 0.0), (0.0, 0.0)];
+    final g = run([(90, -70), ...sq, ...sq.skip(1), (90, -70)]).loops;
+    expect(g, hasLength(1));
+    expect(g.single.all.where((q) => q.whole), hasLength(2));
+    expect(g.single.length, closeTo(2000, 60));
+  });
+
+  testWidgets('the loops: two fingers stretch them, a double tap brings all back, a finger moves the cursor', (w) async {
+    const sq = [(0.0, 0.0), (0.0, 500.0), (-500.0, 500.0), (-500.0, 0.0), (0.0, 0.0)];
+    final s = run([...sq, ...sq.skip(1), ...sq.skip(1)]), g = s.loops.single;
+    double? at = g.all.first.t0 + 200;
+    var shown = (true, true);
+    await w.pumpWidget(MaterialApp(
+        home: StatefulBuilder(
+            builder: (_, set) => LoopsChart(
+                series: s,
+                loops: g,
+                zones: const HrZones(),
+                pal: Palette.of(true),
+                hot: const {0, 1},
+                cursorT: at,
+                shown: shown,
+                onScale: (l) => set(() => shown = l ? (!shown.$1, shown.$2) : (shown.$1, !shown.$2)),
+                onSeek: (t) => set(() => at = t)))));
+    (double, double) view() => (w
+            .widgetList<CustomPaint>(find.descendant(of: find.byType(LoopsChart), matching: find.byType(CustomPaint)))
+            .first
+            .painter as dynamic)
+        .view as (double, double);
+    expect(view(), (0.0, g.length));
+    final c = w.getCenter(find.byType(LoopsChart));
+    final a = await w.startGesture(c - const Offset(60, 0), pointer: 1), b = await w.startGesture(c + const Offset(60, 0), pointer: 2);
+    await a.moveBy(const Offset(-60, 0));
+    await b.moveBy(const Offset(60, 0));
+    await a.up();
+    await b.up();
+    await w.pump();
+    final (from, to) = view();
+    expect(to - from, closeTo(g.length / 2, 5));
+    expect((from + to) / 2, closeTo(g.length / 2, 60));
+    // the same place of the screen is another moment now: the cursor is under the finger
+    await w.tapAt(Offset(LoopsChart.left + 10, c.dy));
+    await w.pump();
+    final wide = w.getSize(find.byType(LoopsChart)).width - LoopsChart.left - LoopsChart.right;
+    expect(LoopsChart.metres(s, g.all.first, at!), closeTo(from + 10 / wide * (to - from), 8));
+    await w.pump(const Duration(milliseconds: 50));
+    await w.tapAt(Offset(LoopsChart.left + 10, c.dy));
+    await w.pump();
+    expect(view(), (0.0, g.length));
+    // the scales: each switches its own chart, the cursor stays
+    final was = at;
+    await w.tapAt(Offset(8, c.dy));
+    await w.pump();
+    expect(shown, (false, true));
+    await w.tapAt(Offset(c.dx * 2 - 8, c.dy));
+    await w.pump();
+    expect(shown, (false, false));
+    await w.tapAt(Offset(8, c.dy));
+    await w.pump();
+    expect(shown, (true, false));
+    expect(at, was);
+    expect(w.takeException(), isNull);
+  });
+
+  test('strides of 73 m there and back: every one apart', () {
+    final g = run([(-300, 0), for (var i = 0; i < 6; i++) ...[(0.0, 0.0), (0.0, 73.0)], (0, 0), (-300, 0)]).loops;
+    expect(g, hasLength(1));
+    expect(g.single.length, closeTo(146, 10));
+    expect(g.single.all.length, greaterThanOrEqualTo(5));
+  });
 
   test('three loops with a way there and back', () {
     final l = run([...there, ...ring, ...ring, ...ring, ...back]).loops.single;

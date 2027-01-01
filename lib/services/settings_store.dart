@@ -133,6 +133,10 @@ class SettingsStore {
       (await SharedPreferences.getInstance()).setBool('show_eff', v);
 
   /// Track colouring on the map: 'none', 'hr' or 'pace'.
+  /// The tilt of the 3D map, degrees: as it was left.
+  static Future<double?> loadTilt() async => (await SharedPreferences.getInstance()).getDouble('map3d_tilt');
+  static Future<void> saveTilt(double v) async => (await SharedPreferences.getInstance()).setDouble('map3d_tilt', v);
+
   static Future<String> loadTrackColor() async =>
       (await SharedPreferences.getInstance()).getString('track_color') ?? 'none'; // red stretch until the user picks another
   static Future<void> saveTrackColor(String v) async =>
@@ -143,6 +147,8 @@ class SettingsStore {
     'overview_pace': false,
     'trail': true,
     'bubble': false,
+    'loops_hr': true, // the two charts of the loops
+    'loops_pace': true,
     'own_map': true, // Lab: the map the app draws by itself
     'follow_runner': true,
     'rename_files': true,

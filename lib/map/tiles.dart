@@ -173,10 +173,12 @@ class MapPictures extends ChangeNotifier {
   /// Dots of a picture per px of a tile (256 px).
   final double density;
   final int most; // pictures kept
+  static const _part = 2500; // how much of a tile is drawn in one frame, in the units of [MapPen.work]
   final _img = <TileId, Map<Look, ui.Image>>{};
   final _use = <(TileId, Look)>{}; // in the order of use
   final _want = <(TileId, Look)>[];
-  bool _due = false, _gone = false;
+  bool _due = false, _gone = false, _moving = false;
+  _Job? _job;
 
   void _told() {
     if (!_gone) notifyListeners();
@@ -192,11 +194,17 @@ class MapPictures extends ChangeNotifier {
       }
     }
     _img.clear();
+    _job?.sofar?.dispose();
+    _job = null;
     super.dispose();
   }
 
   /// A new frame asks for its tiles anew: what is no longer on the screen is not drawn.
-  void begin() => _want.clear();
+  /// [moving]: the map moves, every frame has to be in time.
+  void begin(bool moving) {
+    _moving = moving;
+    _want.clear();
+  }
 
   ui.Image? find(TileId id, Look look) {
     final m = _img[id]?[look];
@@ -226,18 +234,35 @@ class MapPictures extends ChangeNotifier {
     return (vz, id.$2 ~/ n, id.$3 ~/ n);
   }
 
+  /// One more frame, please: something has been left for it.
+  void again() => SchedulerBinding.instance.addPostFrameCallback((_) => _told());
+
   void _later() {
     if (_due || _gone) return;
     _due = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _due = false;
       if (_gone) return;
-      for (final (id, look) in _want) {
-        final t = MapData.it.tile(source(id));
-        if (t == null && !MapData.it.has(source(id))) continue; // on its way
-        _keep(id, look, _draw(id, look, t));
+      var job = _job;
+      if (job != null && !_want.contains((job.id, job.look))) {
+        job.sofar?.dispose(); // not on the screen any more
+        job = _job = null;
+      }
+      if (job == null) {
+        for (final (id, look) in _want) {
+          final t = MapData.it.tile(source(id));
+          if (t == null && !MapData.it.has(source(id))) continue; // on its way
+          job = _job = _start(id, look, t);
+          break;
+        }
+      }
+      if (job == null) return;
+      if (_go(job, _moving ? _part : _part * 4)) {
+        _job = null;
+        _keep(job.id, job.look, job.sofar!);
         notifyListeners();
-        return;
+      } else {
+        _later();
       }
     });
     SchedulerBinding.instance.ensureVisualUpdate();
@@ -255,22 +280,58 @@ class MapPictures extends ChangeNotifier {
     }
   }
 
-  ui.Image _draw(TileId id, Look look, MapTile? t) {
+  _Job _start(TileId id, Look look, MapTile? t) {
     final (z, x, y) = id;
     final (dark, houses, style) = look;
-    final ink = MapInk(dark), px = (256 * density).round();
-    final rec = ui.PictureRecorder(), c = Canvas(rec)..scale(px / 256);
-    c.drawRect(const Rect.fromLTWH(0, 0, 256, 256), Paint()..color = ink(MapInk.land));
-    if (t != null) {
-      final n = 1 << (z - t.z), k = 256.0 * n / 4096, u = 4096.0 / n;
-      final seen = Rect.fromLTWH(x % n * u, y % n * u, u, u);
-      c.scale(k);
-      c.translate(-seen.left, -seen.top);
-      t.paint(c, ink, style == 0 ? z.toDouble() : style.toDouble(), style == 0 ? k : k * math.pow(2, style - z), seen,
-          flatHouses: houses, trees: style == 0);
-    }
-    final pic = rec.endRecording(), img = pic.toImageSync(px, px);
-    pic.dispose();
-    return img;
+    final ink = MapInk(dark), pen = MapPen();
+    if (t == null) return _Job(id, look, pen, (Canvas c) {}, const <void>[].iterator);
+    final n = 1 << (z - t.z), k = 256.0 * n / 4096, u = 4096.0 / n;
+    final seen = Rect.fromLTWH(x % n * u, y % n * u, u, u);
+    final steps = t.steps(
+        pen, ink, style == 0 ? z.toDouble() : style.toDouble(), style == 0 ? k : k * math.pow(2, style - z), seen,
+        flatHouses: houses, trees: style == 0);
+    return _Job(
+        id,
+        look,
+        pen,
+        (c) => c
+          ..scale(k)
+          ..translate(-seen.left, -seen.top),
+        steps.iterator);
   }
+
+  /// Draws the next part of the tile over what is there, [most] of work; true: ready.
+  bool _go(_Job job, int most) {
+    final px = (256 * density).round(), rec = ui.PictureRecorder(), c = Canvas(rec), was = job.sofar;
+    if (was == null) {
+      c.drawRect(Rect.fromLTWH(0, 0, px.toDouble(), px.toDouble()), Paint()..color = MapInk(job.look.$1)(MapInk.land));
+    } else {
+      c.drawImage(was, Offset.zero, Paint()..blendMode = BlendMode.src);
+    }
+    c.scale(px / 256);
+    job.place(c);
+    job.pen.c = c;
+    // the iterator stops before an element: what it has drawn is whole
+    var ready = false;
+    do {
+      ready = !job.steps.moveNext();
+    } while (!ready && job.pen.work < most);
+    job.pen.work = 0;
+    final pic = rec.endRecording();
+    job.sofar = pic.toImageSync(px, px);
+    pic.dispose();
+    was?.dispose();
+    return ready;
+  }
+}
+
+/// A tile being drawn.
+class _Job {
+  final TileId id;
+  final Look look;
+  final MapPen pen;
+  final void Function(Canvas c) place;
+  final Iterator<void> steps;
+  ui.Image? sofar;
+  _Job(this.id, this.look, this.pen, this.place, this.steps);
 }
