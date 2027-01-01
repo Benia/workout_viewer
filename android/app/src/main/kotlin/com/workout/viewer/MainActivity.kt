@@ -135,6 +135,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        flutterEngine.platformViewsController.registry
+            .registerViewFactory("runkee/map3d", Map3dFactory(flutterEngine.dartExecutor.binaryMessenger))
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "runkee/shake").setStreamHandler(
             object : EventChannel.StreamHandler {
                 override fun onListen(args: Any?, sink: EventChannel.EventSink) {

@@ -24,7 +24,17 @@ class FrameMeter {
     if (to.length > 4000) to.removeRange(0, to.length - 4000);
   }
 
-  static void clear() => _all.clear();
+  /// The 3D map draws by itself, in its own window: ms between two of its pictures on the move.
+  static final _page = <double>[];
+  static void page(List<double> ms) {
+    _page.addAll(ms);
+    if (_page.length > 4000) _page.removeRange(0, _page.length - 4000);
+  }
+
+  static void clear() {
+    _all.clear();
+    _page.clear();
+  }
 
   static double _at(List<double> sorted, double share) => sorted[((sorted.length - 1) * share).round()];
 
@@ -42,6 +52,13 @@ class FrameMeter {
             return '${e.key}: ${e.value.length} · ${n(_at(b, .5))}/${n(_at(b, .95))} · '
                 '${n(_at(r, .5))}/${n(_at(r, .95))} · ${late.round()} %';
           }(),
+      if (_page.length >= 60)
+        () {
+          final l = [..._page]..sort();
+          final late = l.where((v) => v > 25).length * 100 / l.length;
+          return '3D: ${l.length} · ${_at(l, .5).toStringAsFixed(1)}/${_at(l, .95).toStringAsFixed(1)} · '
+              '>25: ${late.round()} %';
+        }(),
     ];
   }
 }

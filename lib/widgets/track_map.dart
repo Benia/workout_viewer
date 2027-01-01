@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 import 'dart:async';
+import 'dart:convert' show base64Encode;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -11,6 +12,7 @@ import 'package:latlong2/latlong.dart';
 import '../flavor.dart';
 import '../l10n.dart';
 import 'lap_flag.dart';
+import 'map3d.dart';
 import '../models/hr_zones.dart';
 import '../services/series_processor.dart';
 import 'night_map.dart';
@@ -32,6 +34,11 @@ class TrackMap extends StatefulWidget {
   final bool satellite;
   final bool bare; // for a picture: without the buttons and the dials
   final VoidCallback? onToggleSatellite;
+
+  /// The map with houses, turned and tilted with two fingers (Premium).
+  final bool map3d;
+  final VoidCallback? onToggle3d;
+  final VoidCallback? on3dFail;
   final VoidCallback? onClose;
   final String? title;
   final ValueChanged<double>? onPickTime;
@@ -95,6 +102,9 @@ class TrackMap extends StatefulWidget {
     this.satellite = true,
     this.bare = false,
     this.onToggleSatellite,
+    this.map3d = false,
+    this.onToggle3d,
+    this.on3dFail,
     this.onClose,
     this.title,
     this.onPickTime,
@@ -200,6 +210,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     _runTicker.dispose();
     _syncTimer?.cancel();
     _confetti.dispose();
+    _pose.dispose();
     super.dispose();
   }
 
@@ -340,7 +351,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     }
     return RunnerMarker(
       mode: mode,
-      bearing: deg,
+      bearing: _onScreen(deg),
       lean: lean,
       color: _ramp[zone.clamp(0, _ramp.length - 1)],
       cadence: s.cad[i].isNaN ? 160 : s.cad[i],
@@ -549,7 +560,190 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     return out;
   }
 
-  final _ctrl = MapController();
+  var _ctrl = MapController();
+
+  // ---- the 3D map: it has its own camera, here is only what to show ------------
+  final _k3 = GlobalKey<Map3DState>();
+  final _pose = ValueNotifier<Map3DPose?>(null);
+  int _go = 0;
+
+  Map3DTrack? _track3;
+  Object? _track3Key;
+
+  /// The track for the 3D map, a point every metre or more.
+  Map3DTrack _trackFor3d() {
+    final shape = widget.colorMode == 'none' ? _redShape() : _colorShape();
+    if (_track3 != null && identical(_track3Key, shape)) return _track3!;
+    _track3Key = shape;
+    final coloured = widget.colorMode != 'none';
+    final t = <double>[], lat = <double>[], lon = <double>[];
+    final rgb = coloured ? <int>[] : null;
+    var r = 0, last = -1;
+    for (var k = 0; k < _all.length; k++) {
+      if (last >= 0 && k < _all.length - 1 && _dM(_all[last], _all[k]) < 1) continue;
+      last = k;
+      t.add(widget.series.t[_idx[k]]);
+      lat.add(_all[k].latitude);
+      lon.add(_all[k].longitude);
+      if (rgb != null) {
+        while (r < _runs.length - 1 && k >= _keep[_runs[r].b]) {
+          r++;
+        }
+        final c = _runs.isEmpty ? Colors.grey : _runs[r].c;
+        rgb.addAll([c.red, c.green, c.blue]);
+      }
+    }
+    return _track3 = Map3DTrack(t, lat, lon, rgb);
+  }
+
+  /// The same widths and colours as on the ordinary map.
+  Map3DLook _look3() => widget.colorMode == 'none'
+      ? Map3DLook((2.5, widget.dark ? const Color(0xFF4FD8FF) : const Color(0xFF00A3FF)),
+          const (6.5, Colors.white), const (5, Color(0xFFE53935)))
+      : Map3DLook(const (4.5, null), (4.5 + 2 * 1.5, widget.dark ? Colors.white : const Color(0xFF616161)),
+          const (4.5, null));
+
+  List<Map3DFlag> _flags3 = const [];
+  Object? _flags3Of;
+
+  /// Lap flags and the finish as pictures, in the same places as [_buildFlags] puts them.
+  Future<void> _drawFlags3() async {
+    final s = widget.series, laps = widget.lapFlags, key = Object.hash(s, laps);
+    if (key == _flags3Of) return;
+    _flags3Of = key;
+    const size = Size(30, 30), k = 3.0;
+    final scale = MediaQuery.textScalerOf(context);
+    Future<String> png(void Function(Canvas c) draw) async {
+      final rec = ui.PictureRecorder();
+      draw(Canvas(rec)..scale(k));
+      final pic = rec.endRecording();
+      final img = await pic.toImage((size.width * k).round(), (size.height * k).round());
+      pic.dispose();
+      final data = await img.toByteData(format: ui.ImageByteFormat.png);
+      img.dispose();
+      return base64Encode(data!.buffer.asUint8List());
+    }
+
+    void text(Canvas c, TextSpan t, Offset mid, TextScaler scale) {
+      final tp = TextPainter(text: t, textDirection: TextDirection.ltr, textScaler: scale)..layout();
+      tp.paint(c, mid - Offset(tp.width / 2, tp.height / 2));
+      tp.dispose();
+    }
+
+    void icon(Canvas c, IconData i, double size, Color col) => text(
+        c,
+        TextSpan(
+            text: String.fromCharCode(i.codePoint),
+            style: TextStyle(fontSize: size, height: 1, color: col).copyWith(fontFamily: i.fontFamily)),
+        const Offset(15, 15),
+        TextScaler.noScaling);
+    final out = <Map3DFlag>[];
+    for (final l in laps ? s.laps.skip(1) : const <LapStats>[]) {
+      out.add((
+        t: l.startSec,
+        png: await png((c) {
+          c.drawRect(const Rect.fromLTRB(4, 2, 6, 29), Paint()..color = const Color(0xFF37474F));
+          c.drawRect(const Rect.fromLTWH(6, 2, 15, 11), Paint()..color = const Color(0xFFE53935));
+          text(
+              c,
+              TextSpan(
+                  text: '${l.index}',
+                  style: const TextStyle(
+                      fontSize: 8.5, height: 1, color: Colors.white, fontWeight: FontWeight.w800)),
+              const Offset(13.5, 7.5),
+              scale);
+        }),
+        size: size,
+        at: const Offset(-6, -24),
+      ));
+    }
+    out.add((
+      t: s.tMax,
+      png: await png((c) => icon(c, Icons.sports_score, 24, Colors.black87)),
+      size: size,
+      at: const Offset(-6, -24),
+    ));
+    if (s.dist.isNotEmpty && s.dist.last >= 21097.5) {
+      out.add((
+        t: s.tMax,
+        png: await png((c) => icon(c, Icons.military_tech, 26, const Color(0xFFFFB300))),
+        size: size,
+        at: const Offset(-28.5, -18),
+      ));
+    }
+    if (mounted && key == _flags3Of) setState(() => _flags3 = out);
+  }
+
+  Widget _map3d() {
+    _drawFlags3();
+    return Stack(children: [
+      Positioned.fill(
+        child: Map3D(
+          key: _k3,
+          dark: widget.dark,
+          track: _trackFor3d(),
+          look: _look3(),
+          t0: widget.segT0,
+          t1: widget.segT1,
+          cursorT: widget.cursorT,
+          marks: widget.marks,
+          flags: _flags3,
+          go: _go,
+          pose: _pose,
+          onTap: _pick,
+          onHold: _onLongPress,
+          onHoldMove: _selectTo,
+          onHoldEnd: _onPointerUp,
+          onMoved: () => _userMoved = true,
+          onSeen: (r) {
+            if (widget.syncZoom && !_selecting) _emitPass(r);
+          },
+          onFail: () => widget.on3dFail?.call(),
+        ),
+      ),
+      // the runner lies over the map, where the map says
+      Positioned.fill(
+        child: IgnorePointer(
+          child: ValueListenableBuilder<Map3DPose?>(
+            valueListenable: _pose,
+            builder: (_, v, __) {
+              final p = v?.at;
+              if (p == null || !widget.showRunner || widget.cursorT == null) return const SizedBox.shrink();
+              return Stack(clipBehavior: Clip.hardEdge, children: [
+                Positioned(left: p.dx - 25, top: p.dy - 25, width: 50, height: 50, child: _runner()),
+                if (widget.bubble)
+                  Positioned(left: p.dx - 60, top: p.dy - 52, width: 120, height: 52, child: _bubble()),
+              ]);
+            },
+          ),
+        ),
+      ),
+    ]);
+  }
+
+  /// A course on the map as it is seen on the screen: turned and tilted.
+  double _onScreen(double deg) {
+    final v = widget.map3d ? _pose.value : null;
+    if (v == null) return deg;
+    final a = (deg - v.bearing) * math.pi / 180;
+    return math.atan2(math.sin(a), math.cos(a) * math.cos(v.pitch * math.pi / 180)) * 180 / math.pi;
+  }
+
+  /// The compass: seen while the map is turned, a tap turns it north again.
+  Widget _compass() => ValueListenableBuilder<Map3DPose?>(
+        valueListenable: _pose,
+        builder: (_, v, __) {
+          final b = v?.bearing ?? 0;
+          if (b.abs() < 1) return const SizedBox.shrink();
+          return _round(
+            () => _k3.currentState?.north(),
+            Transform.rotate(
+                angle: -b * math.pi / 180,
+                child: CustomPaint(size: const Size.square(34), painter: _Needle(widget.dark))),
+          );
+        },
+      );
+
   bool _ready = false;
   bool _userMoved = false; // the person moved the map by hand: no more automatic fitting on start
   DateTime _openedAt = DateTime.now();
@@ -596,6 +790,17 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       _buildAll();
       _userMoved = false; // a new workout: fit it again
       _openedAt = DateTime.now();
+      if (widget.map3d) _fitSegment();
+    }
+    if (old.map3d != widget.map3d) {
+      // the other map starts anew, on the stretch
+      _stopGlide();
+      _ready = false;
+      _ctrl = MapController();
+      _userMoved = false;
+      _openedAt = DateTime.now();
+      _wholeShown = false;
+      _pose.value = null;
     }
     if (old.cursorT != widget.cursorT) {
       _moveRunner();
@@ -610,6 +815,10 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       _scheduleCenterRunner();
     }
     final segMoved = old.segT0 != widget.segT0 || old.segT1 != widget.segT1;
+    if (widget.map3d) {
+      final zoom = segMoved && widget.syncZoom && !_selecting && DateTime.now().isAfter(_suppressFitUntil);
+      _go = (zoom || old.cursorT != widget.cursorT && widget.followRunner ? 1 : 0) + (zoom ? 2 : 0);
+    }
     if (old.fitToken != widget.fitToken) {
       _fitSegment();
     } else if (segMoved && !_selecting && DateTime.now().isBefore(_suppressFitUntil)) {
@@ -739,6 +948,12 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       }
     }
     if (start != null) runs.add((s.t[_idx[start]], s.t[_idx[last]]));
+    _emitPass(runs);
+  }
+
+  void _emitPass(List<(double, double)> runs) {
+    final cb = widget.onMapRange;
+    if (cb == null) return;
     runs.removeWhere((r) => r.$2 - r.$1 < 20);
     if (runs.isEmpty) return;
     final ct = widget.cursorT;
@@ -846,7 +1061,11 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
 
   void _onPointerMove(PointerMoveEvent e) {
     if (!_selecting || !_ready) return;
-    final ll = _ctrl.camera.pointToLatLng(math.Point(e.localPosition.dx, e.localPosition.dy));
+    _selectTo(_ctrl.camera.pointToLatLng(math.Point(e.localPosition.dx, e.localPosition.dy)));
+  }
+
+  void _selectTo(LatLng ll) {
+    if (!_selecting) return;
     final t = _timeNear(ll, _selB);
     if (t == null) return;
     _selB = t;
@@ -920,6 +1139,11 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   }
 
   void _fitSegment() {
+    if (widget.map3d) {
+      // after the new stretch has gone to the map
+      WidgetsBinding.instance.addPostFrameCallback((_) => _k3.currentState?.fit(false));
+      return;
+    }
     if (!_ready) return;
     final seg = _segment();
     final pts = seg.length >= 2 ? seg : _all;
@@ -932,6 +1156,10 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   }
 
   void _fitAll() {
+    if (widget.map3d) {
+      _k3.currentState?.fit(true);
+      return;
+    }
     if (!_ready || _all.length < 2) return;
     _ctrl.fitCamera(CameraFit.bounds(
       bounds: LatLngBounds.fromPoints(_all),
@@ -1028,22 +1256,27 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     final seg = _segment();
     final cur = _shown();
     final dark = widget.dark;
-    final sat = widget.satellite;
+    final d3 = widget.map3d;
+    final sat = widget.satellite && !d3;
 
     return LayoutBuilder(builder: (context, box) {
     // the map changes size (it opens, the panels below settle, the screen turns): fit the stretch again
     final size = box.biggest;
+    _room(size.height);
     if (_lastSize != size) {
       final first = _lastSize == null;
       _lastSize = size;
       if (!first && !_userMoved) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && !_userMoved) _fitSegment();
+          if (mounted && !_userMoved && !(d3 && _selecting)) _fitSegment();
         });
       }
     }
     return Stack(
       children: [
+        if (d3)
+          Positioned.fill(child: _map3d())
+        else
         Listener(
           onPointerDown: (_) => _ptrDown(),
           onPointerMove: _onPointerMove,
@@ -1236,18 +1469,30 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
           top: 4,
           child: _buttons(sat),
         ),
-        Positioned(left: 6, bottom: 16, child: _wind()),
+        // beside the "3D" button
+        if (d3 && !widget.bare) Positioned(right: 4 + 34 + 6, top: 4 + (34 + _gap) * 5, child: _compass()),
+        Positioned(
+            left: 6,
+            bottom: 16,
+            child: d3
+                ? ValueListenableBuilder<Map3DPose?>(
+                    valueListenable: _pose, builder: (_, v, __) => _wind(v?.bearing ?? 0))
+                : _wind()),
         if (_confetti.isAnimating)
           Positioned.fill(
               child: IgnorePointer(child: CustomPaint(painter: _ConfettiPainter(_confetti.value)))),
-        if (_esri)
+        if (_esri && !d3)
           _esriCredit(sat)
         else
         Positioned(
-          right: 4,
+          right: _low ? 42 : 4,
           bottom: 2,
           child: Text(
-            sat ? '© Esri World Imagery' : '© OpenStreetMap',
+            d3
+                ? 'OpenFreeMap © OpenMapTiles, OpenStreetMap'
+                : sat
+                    ? '© Esri World Imagery'
+                    : '© OpenStreetMap',
             style: TextStyle(
                 fontSize: 9, color: (sat || widget.dark) ? Colors.white70 : Colors.black54),
           ),
@@ -1410,7 +1655,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         _ => Icons.timeline,
       };
 
-  Widget _wind() {
+  Widget _wind([double turned = 0]) {
     final from = widget.windFrom, sp = widget.windSpeed;
     if (from == null || sp == null) return const SizedBox.shrink();
     final txt = _ink;
@@ -1424,7 +1669,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         Row(mainAxisSize: MainAxisSize.min, children: [
           Text('${tr('Ветер', 'Wind')} ', style: st),
           Transform.rotate(
-            angle: (from + 180) * math.pi / 180,
+            angle: (from + 180 - turned) * math.pi / 180,
             child: const SizedBox(width: 15, height: 15, child: CustomPaint(painter: WindArrow())),
           ),
         ]),
@@ -1443,7 +1688,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
 
   /// Attribution the Esri licence asks for.
   Widget _esriCredit(bool sat) => Positioned(
-        right: 4,
+        right: _low ? 42 : 4,
         bottom: 2,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
@@ -1480,6 +1725,17 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   Color get _ink => widget.dark ? const Color(0xFF90CAF9) : const Color(0xFF1565C0);
   Color get _hrInk => widget.dark ? const Color(0xFFFF6B6B) : const Color(0xFFC62828);
 
+  /// Between the round buttons. A low map (landscape with a chosen stretch): closer, so that the
+  /// last one is not cut; then the credit of the map stands to the left of them.
+  double _gap = 4;
+  bool _low = false;
+
+  void _room(double height) {
+    final n = [widget.onColorMode, widget.onSyncZoom, widget.onToggle3d].where((f) => f != null).length + 3;
+    _gap = ((height - 8 - 34 * n) / (n - 1)).clamp(0.0, 4.0);
+    _low = 4 + (34 + _gap) * n > height - 16;
+  }
+
   Object? _buttonsKey;
   Widget? _buttonsCache;
 
@@ -1487,7 +1743,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
   /// are not built anew in every frame the runner moves.
   Widget _buttons(bool sat) {
     final key = (
-      sat, _wholeShown, widget.colorMode, widget.syncZoom, widget.dark, Lang.code.value, //
+      sat, _gap, widget.map3d, widget.onToggle3d == null, _wholeShown, widget.colorMode, widget.syncZoom, widget.dark, Lang.code.value, //
       widget.onClose == null, widget.onToggleSatellite == null, widget.onColorMode == null, widget.onSyncZoom == null,
     );
     if (key == _buttonsKey) return _buttonsCache!;
@@ -1523,25 +1779,63 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                 () => widget.onSyncZoom!(!widget.syncZoom),
                 widget.syncZoom ? const Color(0xFF8E24AA) : const Color(0xFF9E9E9E)),
           ),
+        if (widget.onToggle3d != null)
+          _round(
+              widget.onToggle3d,
+              Center(
+                  child: Text('3D',
+                      textScaler: TextScaler.noScaling,
+                      style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: widget.map3d
+                              ? VolDeco.onInk(widget.dark)
+                              : Color.lerp(const Color(0xFF1E88E5), Colors.white, 0.25)))),
+              on: widget.map3d),
       ],
     );
   }
 
-  Widget _btn(IconData i, VoidCallback? f, Color c) => Padding(
-        padding: const EdgeInsets.only(bottom: 4),
+  Widget _btn(IconData i, VoidCallback? f, Color c) =>
+      _round(f, Icon(i, size: 20, color: Color.lerp(c, Colors.white, 0.25)));
+
+  Widget _round(VoidCallback? f, Widget child, {bool on = false}) => Padding(
+        padding: EdgeInsets.only(bottom: _gap),
         child: DecoratedBox(
-          decoration: VolDeco.key(widget.dark).r(17).a(0.88),
+          decoration: on ? VolDeco.keyOn(widget.dark).r(17) : VolDeco.key(widget.dark).r(17).a(0.88),
           child: Material(
             type: MaterialType.transparency,
             child: InkWell(
               customBorder: const CircleBorder(),
               onTap: f,
-              child: SizedBox.square(
-                  dimension: 34, child: Icon(i, size: 20, color: Color.lerp(c, Colors.white, 0.25))),
+              child: SizedBox.square(dimension: 34, child: child),
             ),
           ),
         ),
       );
+}
+
+/// Needle of the compass: red to the north.
+class _Needle extends CustomPainter {
+  final bool dark;
+  const _Needle(this.dark);
+
+  @override
+  void paint(Canvas c, Size sz) {
+    final o = sz.center(Offset.zero);
+    void half(double y, Color col) => c.drawPath(
+        ui.Path()
+          ..moveTo(o.dx, o.dy + y)
+          ..lineTo(o.dx + 4.5, o.dy)
+          ..lineTo(o.dx - 4.5, o.dy)
+          ..close(),
+        Paint()..color = col);
+    half(-11, const Color(0xFFE53935));
+    half(11, dark ? const Color(0xFFB0BEC5) : const Color(0xFF90A4AE));
+  }
+
+  @override
+  bool shouldRepaint(covariant _Needle old) => old.dark != dark;
 }
 
 enum RunnerMode { run, walk, warmup, cooldown, rest, lounge }

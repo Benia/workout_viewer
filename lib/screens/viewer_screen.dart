@@ -34,6 +34,7 @@ import '../services/workout_loader.dart';
 import '../services/workout_stats.dart';
 import '../services/workout_naming.dart';
 import '../widgets/laps_table.dart';
+import '../widgets/map3d.dart';
 import '../widgets/owner_dialog.dart';
 import '../widgets/lap_flag.dart';
 import '../widgets/loops_view.dart';
@@ -129,6 +130,7 @@ class _ViewerScreenState extends State<ViewerScreen>
   }
   bool _showCadence = false;
   bool _satellite = true;
+  bool _map3d = false; // the map with houses: on by its button only, not kept
   bool _mapOpen = false;
   int _fitToken = 0;
   double? _cursorT;
@@ -772,6 +774,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     _stopPlay();
     setState(() => _shooting = true);
     try {
+      await Map3D.freeze();
       await WidgetsBinding.instance.endOfFrame;
       await WidgetsBinding.instance.endOfFrame;
       final img = await _picture(d, s);
@@ -791,6 +794,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             .showSnackBar(SnackBar(content: Text(tr('Не удалось поделиться.', 'Could not share.'))));
       }
     } finally {
+      Map3D.thaw();
       if (mounted) setState(() => _shooting = false);
     }
   }
@@ -1351,8 +1355,13 @@ class _ViewerScreenState extends State<ViewerScreen>
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () {
-                        _lapHelp.value = !_lapHelp.value;
-                        DefaultTabController.of(tc).animateTo(0);
+                        // from another tab it is a tap on the tab: the help stays as it was
+                        final c = DefaultTabController.of(tc);
+                        if (c.index == 0 && !c.indexIsChanging) {
+                          _lapHelp.value = !_lapHelp.value;
+                        } else {
+                          c.animateTo(0);
+                        }
                       },
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(6, 8, 2, 8),
@@ -1949,7 +1958,7 @@ class _ViewerScreenState extends State<ViewerScreen>
   Widget build(BuildContext context) {
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncShake());
     final s = _series;
-    if (isLab) _MeterTabs.look(map: _mapOpen, loops: _loopsOn);
+    if (isLab) _MeterTabs.look(map: _mapOpen, d3: _map3d, loops: _loopsOn);
     final pal = _pal;
     final dark = pal.dark;
     final landscape = MediaQuery.of(context).orientation == Orientation.landscape;
@@ -2343,6 +2352,18 @@ class _ViewerScreenState extends State<ViewerScreen>
             cursorT: _cursorT,
             fitToken: _fitToken,
             satellite: _satellite && Premium.pro.value,
+            map3d: _map3d && Premium.pro.value,
+            onToggle3d: () {
+              if (_gate()) setState(() => _map3d = !_map3d);
+            },
+            on3dFail: () {
+              if (!_map3d) return;
+              setState(() => _map3d = false);
+              ScaffoldMessenger.of(context)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(
+                    SnackBar(content: Text(tr('3D сейчас недоступно', '3D is not available right now'))));
+            },
             bare: _shooting,
             showRunner: Premium.pro.value,
             // time of day where the runner is
@@ -2380,7 +2401,11 @@ class _ViewerScreenState extends State<ViewerScreen>
             followRunner: true,
             onToggleSatellite: () {
               if (!_gate()) return;
-              setState(() => _satellite = !_satellite);
+              // from the 3D map: to the satellite, whatever lay under it
+              setState(() {
+                _satellite = _map3d || !_satellite;
+                _map3d = false;
+              });
               SettingsStore.saveSatellite(_satellite);
             },
           ));
@@ -2537,9 +2562,9 @@ class _MeterTabs extends StatefulWidget {
   /// The main screen counts apart with the map, without it and with the loops.
   static String _chart = '';
   static String get chart => _chart.isEmpty ? tr('График', 'Chart') : _chart;
-  static void look({required bool map, required bool loops}) {
+  static void look({required bool map, required bool d3, required bool loops}) {
     final was = chart;
-    _chart = [loops ? tr('Круги на графике', 'Loops') : tr('График', 'Chart'), if (map) tr('карта', 'map')].join(' + ');
+    _chart = [loops ? tr('Круги на графике', 'Loops') : tr('График', 'Chart'), if (map) d3 ? '3D' : tr('карта', 'map')].join(' + ');
     if (FrameMeter.place == was) FrameMeter.place = _chart;
   }
 

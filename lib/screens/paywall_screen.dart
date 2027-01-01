@@ -45,6 +45,7 @@ class _PaywallScreenState extends State<PaywallScreen> {
   List<String> get _features => [
         tr('Бегущий человечек и воспроизведение', 'Running figure and playback'),
         tr('Спутник и ось дистанции', 'Satellite map and distance axis'),
+        tr('3D-карта с домами', '3D map with buildings'),
         tr('Выбор участка и рабочие круги', 'Segment selection and working laps'),
         tr('Круги друг на друге', 'Loops over one another'),
         tr('Каденс, эффективность, мощность, высота', 'Cadence, efficiency, power, elevation'),

@@ -118,8 +118,10 @@ jobs:
       # so nothing reaches testers until it is sent for review in Play Console.
       # Skipped without the PLAY_SERVICE_ACCOUNT_JSON secret; a failure here never
       # fails the build (the AAB is still in the run's artifacts).
+      # An upload cancels what is in review in Play Console at that moment: with [lab] in the
+      # commit message the build is for Lab only. Later: run this workflow by hand.
       - name: Upload AAB to Google Play (closed testing, draft)
-        if: env.PLAY_SA != '' && github.ref == 'refs/heads/main'
+        if: env.PLAY_SA != '' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message || '', '[lab]')
         continue-on-error: true
         uses: r0adkll/upload-google-play@v1
         with:
