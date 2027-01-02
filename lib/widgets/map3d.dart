@@ -203,7 +203,10 @@ class Map3DState extends State<Map3D> with SingleTickerProviderStateMixin {
     if (c == null || old.turn == widget.turn || widget.go == 0 || _fingers > 0) return;
     _throw = Offset.zero;
     if (widget.go & 2 != 0) {
-      if (_fit(widget.stretch, c, _pad) case final f?) _zoomTo = f.$3;
+      if (_fit(widget.stretch, c, _pad) case final f?) {
+        _zoomTo = f.$3;
+        if (widget.go & 4 != 0) _to = (f.$1, f.$2);
+      }
     }
     if (widget.go & 1 != 0 && widget.aim != null) _to = _xy(widget.aim!);
     _wake();

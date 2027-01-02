@@ -181,6 +181,7 @@ class _ViewerScreenState extends State<ViewerScreen>
   bool _lock = true; // runner/cursor pinned to the middle of the chart
   int _smoothing = 1;
   bool _showHr = true, _showPace = true; // on at every start
+  bool _showEle = true; // the relief: on at every start too
   bool _showEff = false;
   bool _showPower = false;
   String _trackColor = 'hr';
@@ -248,6 +249,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     _lagSel.dispose();
     _shakeSub?.cancel();
     _viewport.dispose();
+    _loopView.dispose();
     _moved.dispose();
     _lapHelp.dispose();
     _reHide?.cancel();
@@ -611,7 +613,8 @@ class _ViewerScreenState extends State<ViewerScreen>
 
   /// Saves an opened workout into the folder under a readable name, once; returns the name:
   /// "2026-12-08 15-36 Порог 13,77 км · Chisinau Бег по пересеченной местности.zip".
-  Future<String?> _saveToFolder(String path, WorkoutData d, ProcessedSeries s, {required bool own}) async {
+  Future<String?> _saveToFolder(String path, WorkoutData d, ProcessedSeries s,
+      {required bool own, Set<int>? excluded, bool again = false}) async {
     final dir = own ? FolderStore.uri : FolderStore.guestsUri;
     // free too: the folder fills up for everyone; seeing the whole history (past the
     // latest 25) and the Analysis are what Premium adds
@@ -641,8 +644,15 @@ class _ViewerScreenState extends State<ViewerScreen>
       }
     }
     final rename = await SettingsStore.flag('rename_files');
-    final name = rename ? _folderName(path, d, s) : p.basename(path);
-    if (await FolderStore.find(name, dir: dir) != null) return name;
+    var name = rename ? WorkoutNaming.folderName(path, d, s, _zonesNow, excluded ?? _excluded) : p.basename(path);
+    final there = await FolderStore.find(name, dir: dir), size = await File(path).length();
+    if (there != null && (!again || there.size == size)) return name;
+    // the same file under another name (the kind and the words in it follow the zones and the language)
+    final twin = await FolderStore.twin(name, size, dir: dir);
+    if (twin != null) return twin;
+    for (var k = 2; there != null && await FolderStore.find(name, dir: dir) != null; k++) {
+      name = '${p.basenameWithoutExtension(there.name)} ($k)${p.extension(there.name)}';
+    }
     if (!await FolderStore.save(path, name, dir: dir)) return null;
     if (own) {
       _loadFolder();
@@ -650,9 +660,6 @@ class _ViewerScreenState extends State<ViewerScreen>
     }
     return name;
   }
-
-  String _folderName(String path, WorkoutData d, ProcessedSeries s) =>
-      WorkoutNaming.folderName(path, d, s, _zonesNow, _excluded);
 
   Future<void> _remember(String path, WorkoutData d, ProcessedSeries s) async {
     try {
@@ -1085,6 +1092,7 @@ class _ViewerScreenState extends State<ViewerScreen>
     setState(() {
       _lock = !_lock;
       if (!_lock) _slide = false; // a sliding selection needs the middle line
+      if (!_lock && _loopsOn && _mapOpen) _fitToken++; // the map stays: the whole loop on it
     });
     SettingsStore.saveLock(_lock);
     if (_lock) _onViewport();
@@ -1116,6 +1124,18 @@ class _ViewerScreenState extends State<ViewerScreen>
   }
 
   // ---- the loops over one another -------------------------------------------
+  final _loopView = ValueNotifier<(double, double)?>(null); // the part of the way on the stretched chart
+
+  /// The same part in the time of the loop the runner is in: for the map.
+  ViewRange? _loopFocus(ProcessedSeries s) {
+    final v = _loopView.value;
+    if (!_loopsOn || v == null) return null;
+    final g = s.loops[_loopSet], at = LoopsChart.loopAt(g, _cursorT);
+    final q = g.all[at >= 0 ? at : (_loopHot.isEmpty ? 0 : _loopHot.reduce(math.min))];
+    final a = LoopsChart.timeOf(s, q, v.$1), b = LoopsChart.timeOf(s, q, v.$2);
+    return b > a ? ViewRange(a, b) : null;
+  }
+
   bool _loopsOn = false;
   int _loopSet = 0; // which group of loops
   bool _loopsHr = true, _loopsPace = true; // the scales unfolded
@@ -1144,6 +1164,7 @@ class _ViewerScreenState extends State<ViewerScreen>
         _loopHot = _every(s.loops[k]);
       }
       _loopLast = null;
+      _loopView.value = null;
       if (_mapOpen) _fitToken++;
     });
   }
@@ -1166,12 +1187,27 @@ class _ViewerScreenState extends State<ViewerScreen>
         if (_mapOpen) _fitToken++;
       });
 
+  /// A long press on any loop: all of them on; once they are, all off.
+  void _pickLoops() => setState(() {
+        final all = _every(_series!.loops[_loopSet]);
+        _loopHot = _loopHot.length == all.length ? {} : all;
+        _loopLast = null;
+        if (_mapOpen) _fitToken++;
+      });
+
   /// What the strip and the map show meanwhile: from the first loop that is on to the last one; none
   /// is on: the group.
   ViewRange _loopRange(ProcessedSeries s) {
     final g = s.loops[_loopSet];
     if (_loopHot.isEmpty) return ViewRange(g.t0, g.t1);
     return ViewRange(g.all[_loopHot.reduce(math.min)].t0, g.all[_loopHot.reduce(math.max)].t1);
+  }
+
+  /// The number of the loop the runner is in, for his plate on the map.
+  Widget? _nowChip(ProcessedSeries s, bool dark) {
+    if (!_loopsOn) return null;
+    final g = s.loops[_loopSet], k = LoopsChart.loopAt(g, _cursorT);
+    return k < 0 ? null : LoopChip(k, g.all.length, dark);
   }
 
   List<ViewRange> _loopMarksNow = const [];
@@ -1941,8 +1977,22 @@ class _ViewerScreenState extends State<ViewerScreen>
 
   Future<void> _openGarmin() async {
     final pick = await Navigator.push<GarminPick>(
-        context, MaterialPageRoute(builder: (_) => const GarminScreen()));
-    if (pick != null) _openPath(pick.path, name: pick.name, own: true);
+        context, MaterialPageRoute(builder: (_) => GarminScreen(keep: _keepGarmin)));
+    if (pick == null) return;
+    if (pick.file case final f?) {
+      _openFolderFile(f);
+    } else {
+      _openPath(pick.path, name: pick.name, own: true);
+    }
+  }
+
+  /// A workout downloaded and not opened: into the folder; the name of the file, null: not saved.
+  /// [again]: downloaded once more, lies beside the old one unless it is the very same file.
+  Future<String?> _keepGarmin(String path, bool again) async {
+    final r = await _loadInIsolate(path, 0);
+    if (r.data.device != null) await Owners.mark([r.data.device!], mine: true);
+    final out = await SettingsStore.loadExcluded(_keyOf(r.data));
+    return _saveToFolder(path, r.data, r.series, own: true, excluded: out ?? const {}, again: again);
   }
 
   void _setFull(bool v) {
@@ -2313,13 +2363,15 @@ class _ViewerScreenState extends State<ViewerScreen>
   Widget _readout(ProcessedSeries s, Palette pal) => _loopsOn
       ? RepaintBoundary(
           key: _barShot,
-          child: LoopsBar(
+          child: ListenableBuilder(listenable: Listenable.merge([_moved, _viewport]), builder: (context, _) => LoopsBar(
             loops: s.loops[_loopSet],
             pal: pal,
             hot: _loopHot,
             onTap: _pickLoop,
+            onHold: _pickLoops,
+            now: LoopsChart.loopAt(s.loops[_loopSet], _cursorT),
             land: MediaQuery.of(context).orientation == Orientation.landscape,
-          ))
+          )))
       : _figures(s, pal);
 
   Widget _figures(ProcessedSeries s, Palette pal) => _Readout(
@@ -2329,10 +2381,12 @@ class _ViewerScreenState extends State<ViewerScreen>
         cadence: _showCadence,
         hr: _showHr,
         pace: _showPace,
+        ele: _showEle,
         eff: _showEff,
         power: _showPower,
         onHr: () => setState(() => _showHr = !_showHr),
         onPace: () => setState(() => _showPace = !_showPace),
+        onEle: () => setState(() => _showEle = !_showEle),
         onCadence: () {
           if (_gate()) setState(() => _showCadence = !_showCadence);
         },
@@ -2367,7 +2421,8 @@ class _ViewerScreenState extends State<ViewerScreen>
               scales: (_loopsHr, _loopsPace),
               onScale: _loopsScale,
               cursorT: _cursorT,
-              onSeek: _loopSeek)
+              onSeek: _loopSeek,
+              onView: (v) => _loopView.value = v)
           : null,
       overRange: _loopsOn ? _loopRange(s) : null,
       overOthers: _loopsOn
@@ -2410,6 +2465,7 @@ class _ViewerScreenState extends State<ViewerScreen>
       bare: _shooting,
       showHr: _showHr,
       showPace: _showPace,
+      showEle: _showEle || !Premium.pro.value, // free: the figure is not there to bring it back
       showEff: _showEff,
       showPower: _showPower,
       curve: _smoothing,
@@ -2447,9 +2503,10 @@ class _ViewerScreenState extends State<ViewerScreen>
     ]);
     Widget main = chartW;
     if (_mapOpen) {
-      final map = ValueListenableBuilder<ViewRange>(
-        valueListenable: _viewport,
-        builder: (_, vr, __) {
+      final map = ListenableBuilder(
+        listenable: Listenable.merge([_viewport, _loopView]),
+        builder: (_, __) {
+          final vr = _viewport.value;
           final seg = _loopsOn
               ? _loopRange(s)
               : _sel ?? (_marks.isNotEmpty ? ViewRange(_marks.first.t0, _marks.last.t1) : vr);
@@ -2462,6 +2519,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             segT1: b,
             marks: _loopsOn ? _loopMarks(s) : _marks,
             loops: _loopsOn,
+            loopChip: _nowChip(s, pal.dark),
             cursorT: _cursorT,
             fitToken: _fitToken,
             satellite: _satellite && Premium.pro.value,
@@ -2488,6 +2546,7 @@ class _ViewerScreenState extends State<ViewerScreen>
             onSelectEnd: _onMapSelectEnd,
             follow: true,
             syncZoom: _syncZoom,
+            focus: _loopFocus(s),
             onSyncZoom: (v) {
               setState(() => _syncZoom = v);
               SettingsStore.setFlag('sync_zoom', v);
@@ -2513,8 +2572,9 @@ class _ViewerScreenState extends State<ViewerScreen>
             flipToken: _flipToken,
             start: _data?.startTime,
             playRate: _playing ? _speeds[_speedIdx].toDouble() : 1,
-            // the map always keeps the runner (free: the visible stretch) in the middle
-            followRunner: true,
+            // the map keeps the runner (free: the visible stretch) in the middle; in the loops it
+            // stays where it is while the pin is off
+            followRunner: !_loopsOn || _lock,
             onToggleSatellite: () {
               if (!_gate()) return;
               // from the 3D map: to the satellite, whatever lay under it
@@ -2718,8 +2778,8 @@ class _Readout extends StatelessWidget {
   final ProcessedSeries series;
   final double? t;
   final Palette pal;
-  final bool hr, pace, cadence, eff, power; // the lines that are on; a value whose line is off is paler
-  final VoidCallback? onHr, onPace, onCadence, onEff, onPower; // a tap on the value: its line on / off
+  final bool hr, pace, ele, cadence, eff, power; // the lines that are on; a value whose line is off is paler
+  final VoidCallback? onHr, onPace, onEle, onCadence, onEff, onPower; // a tap on the value: its line on / off
   final bool lapFlags;
   final bool pro; // free: time, distance, heart rate and pace only
   final VoidCallback? onLapFlags;
@@ -2739,6 +2799,8 @@ class _Readout extends StatelessWidget {
       this.pace = true,
       this.onHr,
       this.onPace,
+      this.ele = true,
+      this.onEle,
       this.cadence = false,
       this.eff = false,
       this.power = false,
@@ -2781,7 +2843,7 @@ class _Readout extends StatelessWidget {
     final top = <Widget?>[
       _item(fmtHms(tt), pal.text, pal),
       _item(fmtKm(series.dist[i]), pal.text, pal, tr('км', 'km')),
-      !pro ? null : _item('${series.ele[i].round()}', pal.eleText, pal, tr('м', 'm')),
+      !pro ? null : _item('${series.ele[i].round()}', pal.eleText, pal, tr('м', 'm'), null, false, !ele),
       !pro ? null : hasEff ? _item(Lang.num(series.eff[i].toStringAsFixed(2)), amber, pal, tr('м/уд', 'm/beat'), null, false, !eff) : null,
     ];
     final bottom = <Widget?>[
@@ -2816,7 +2878,7 @@ class _Readout extends StatelessWidget {
         _tap(onHr, tr('Пульс', 'Heart rate'), slot('000', pal.hr, tr('уд', 'bpm'), hrNow.isNaN ? null : bottom[1])),
         if (pro && series.hasCadence)
           _tap(onCadence, tr('Каденс', 'Cadence'), slot('000', pal.cad, cadUnit(), cad.isNaN ? null : bottom[2])),
-        if (pro) slot('000', pal.eleText, tr('м', 'm'), top[2]),
+        if (pro) _tap(onEle, tr('Высота', 'Elevation'), slot('000', pal.eleText, tr('м', 'm'), top[2])),
         if (pro && series.hasEffAny)
           _tap(onEff, tr('Линия эффективности', 'Efficiency line'),
               slot('0,00', amber, tr('м/уд', 'm/beat'), hasEff ? top[3] : null)),
@@ -2880,6 +2942,7 @@ class _Readout extends StatelessWidget {
       if (pro)
         column(slot(digits(eleMax), pal.eleText, tr('м', 'm'), top[2]),
             series.hasCadence ? slot('000', pal.cad, cadUnit(), bottom[2]) : const SizedBox(),
+            onUp: _tap(onEle, tr('Высота', 'Elevation'), whole),
             onDown: series.hasCadence ? _tap(onCadence, tr('Каденс', 'Cadence'), whole) : null),
       if (pro && (series.hasEffAny || series.hasPower))
         column(series.hasEffAny ? slot('0,00', amber, tr('м/уд', 'm/beat'), top[3]) : const SizedBox(),

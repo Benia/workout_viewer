@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter/scheduler.dart' show Ticker;
 
 import '../l10n.dart';
@@ -23,6 +24,29 @@ Color loopColor(bool dark, int k, int n, {required bool hr}) {
   return Color.lerp(a, b, n <= 1 ? 1 : k / (n - 1))!;
 }
 
+/// The number of the loop [k] of [n], half in the colour of its heart rate, half in that of its pace.
+class LoopChip extends StatelessWidget {
+  final int k, n;
+  final bool dark;
+  const LoopChip(this.k, this.n, this.dark, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 26,
+        height: 16,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+            gradient: LinearGradient(colors: [
+              for (final hr in [true, true, false, false]) loopColor(dark, k, n, hr: hr)
+            ], stops: const [0, .5, .5, 1]),
+            borderRadius: BorderRadius.circular(4)),
+        child: Text('${k + 1}',
+            textScaler: TextScaler.noScaling,
+            style: TextStyle(
+                fontSize: 12.5, height: 1, fontWeight: FontWeight.w800, color: dark ? Colors.black87 : Colors.white)),
+      );
+}
+
 /// Stands in place of the data row: number and time of every loop; of one left early or joined on
 /// the way its length. A tap on a loop switches it on or off ([hot]: those that are on).
 class LoopsBar extends StatelessWidget {
@@ -30,12 +54,14 @@ class LoopsBar extends StatelessWidget {
   final Palette pal;
   final Set<int> hot; // the ones that are on, the others are pale
   final ValueChanged<int> onTap;
+  final VoidCallback? onHold; // a long press on any of them
   final bool land; // one row
-  const LoopsBar({super.key, required this.loops, required this.pal, required this.hot, required this.onTap, this.land = false});
+  final int now; // the loop the runner is in: in a frame; -1: none
+  const LoopsBar({super.key, required this.loops, required this.pal, required this.hot, required this.onTap, this.onHold, this.land = false, this.now = -1});
 
   @override
   Widget build(BuildContext context) =>
-      Still((loops, pal, hot.join(' '), land, Lang.code.value, MediaQuery.textScalerOf(context)), () => _bar());
+      Still((loops, pal, hot.join(' '), land, now, Lang.code.value, MediaQuery.textScalerOf(context)), () => _bar());
 
   Widget _bar() {
     final all = loops.all, n = all.length;
@@ -45,24 +71,7 @@ class LoopsBar extends StatelessWidget {
           ? fmtHms(l.seconds)
           : '${Lang.num(((l.to - l.from) / 1000).toStringAsFixed(1))} ${tr('км', 'km')}';
       final parts = [
-        Container(
-          width: 26,
-          height: 16,
-          alignment: Alignment.center,
-          // half in the colour of its heart rate, half in that of its pace
-          decoration: BoxDecoration(
-              gradient: LinearGradient(colors: [
-                for (final hr in [true, true, false, false]) loopColor(pal.dark, k, n, hr: hr)
-              ], stops: const [0, .5, .5, 1]),
-              borderRadius: BorderRadius.circular(4)),
-          child: Text('${k + 1}',
-              textScaler: TextScaler.noScaling,
-              style: TextStyle(
-                  fontSize: 12.5,
-                  height: 1,
-                  fontWeight: FontWeight.w800,
-                  color: pal.dark ? Colors.black87 : Colors.white)),
-        ),
+        LoopChip(k, n, pal.dark),
         if (land) const SizedBox(width: 5),
         Text(what,
             maxLines: 1,
@@ -77,11 +86,30 @@ class LoopsBar extends StatelessWidget {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => onTap(k),
+          onLongPress: onHold == null
+              ? null
+              : () {
+                  HapticFeedback.vibrate(); // the phone's own "long press"
+                  onHold!();
+                },
           child: Opacity(
             opacity: hot.contains(k) ? 1 : .4,
-            child: land
-                ? Row(mainAxisAlignment: MainAxisAlignment.center, children: parts)
-                : Column(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: parts),
+            child: Center(
+              child: Container(
+                // the frame of the strip above the chart: the same colour
+                height: land ? 26 : 42,
+                padding: EdgeInsets.symmetric(horizontal: land ? 6 : 8),
+                foregroundDecoration: k == now
+                    ? BoxDecoration(
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(
+                            width: 1.5, color: pal.dark ? const Color(0xFF90CAF9) : const Color(0xFF1565C0)))
+                    : null,
+                child: land
+                    ? Row(mainAxisSize: MainAxisSize.min, children: parts)
+                    : Column(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: parts),
+              ),
+            ),
           ),
         ),
       );
@@ -123,6 +151,9 @@ class LoopsChart extends StatefulWidget {
   /// A finger on the chart: that moment of the loop switched on last, else of the one the cursor is in
   /// if it is on.
   final ValueChanged<double> onSeek;
+
+  /// The part of the way on the stretched chart, metres; null: the whole of it.
+  final ValueChanged<(double, double)?>? onView;
   const LoopsChart(
       {super.key,
       required this.series,
@@ -134,7 +165,8 @@ class LoopsChart extends StatefulWidget {
       this.cursorT,
       this.scales = (true, true),
       this.onScale,
-      required this.onSeek});
+      required this.onSeek,
+      this.onView});
 
   static const left = 24.0, right = 33.0; // "12:00" has to go in
   static const folded = 7.0; // as on the ordinary chart
@@ -195,7 +227,15 @@ class _LoopsChartState extends State<LoopsChart> with SingleTickerProviderStateM
   void _show(double a, double span) {
     _span = span.clamp(_least, _len).toDouble();
     _a = a.clamp(0, _len - _span).toDouble();
+    if (_telling || widget.onView == null) return;
+    _telling = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _telling = false;
+      if (mounted) widget.onView?.call(_span > _len - .5 ? null : (_a, _a + _span));
+    });
   }
+
+  bool _telling = false; // once a frame, when it is over
 
   @override
   void didUpdateWidget(LoopsChart old) {
@@ -346,7 +386,7 @@ class _LoopsChartState extends State<LoopsChart> with SingleTickerProviderStateM
             child: Stack(fit: StackFit.expand, children: [
               RepaintBoundary(
                   child: CustomPaint(
-                      painter: _LoopsPainter(w.series, w.loops, w.zones, w.pal, w.hot, speedMode, Lang.code.value, view, w.scales,
+                      painter: _LoopsPainter(w.series, w.loops, w.zones, w.pal, w.hot, speedMode, Lang.code.value, view, w.scales, at,
                           moving: _at.length > 1 || _edge.isActive || _span < _len && _sought == null))),
               CustomPaint(painter: _LinePainter(x, w.pal.cursor.withOpacity(.4), _Curves.of(w.series, w.loops, speedMode), w.scales)),
               CustomPaint(
@@ -454,7 +494,8 @@ class _Curves {
   }
 }
 
-/// Where the cursor crosses the loops that are on: a dot on the line and the figure beside it.
+/// Where the cursor crosses the loops that are on: a dot on the line, beside it the figure and the
+/// number of the loop in a circle of its colour, as in the row of the loops.
 class _ValuesPainter extends CustomPainter {
   final ProcessedSeries s;
   final Loops group;
@@ -512,12 +553,17 @@ class _ValuesPainter extends CustomPainter {
       if (ys.last > hi) ys.last = hi;
       if (!moved) break;
     }
-    final wide = list.fold(0.0, (a, e) => math.max(a, e.$3.width)) + 9, right = x + 9 + wide < box.right;
+    final ink = pal.dark ? Colors.black87 : Colors.white;
+    final nums = [for (final e in list) _tp('${e.$1 + 1}', ink)];
+    final round = math.max(h, nums.fold(0.0, (a, e) => math.max(a, e.width)) + 5); // two digits: a little wider
+    final wide = list.fold(0.0, (a, e) => math.max(a, e.$3.width)) + 9, all = wide + 2 + round;
+    final right = x + 9 + all < box.right;
     for (final (i, (_, y, tp, col)) in list.indexed) {
-      final b = Rect.fromLTWH(right ? x + 9 : x - 9 - wide, ys[i] - h / 2, wide, h);
+      final b = Rect.fromLTWH(right ? x + 9 : x - 9 - all, ys[i] - h / 2, wide, h);
+      final o = Rect.fromLTWH(b.right + 2, b.top, round, h);
       c.drawLine(
           Offset(x, y),
-          Offset(right ? b.left : b.right, ys[i]),
+          Offset(right ? b.left : o.right, ys[i]),
           Paint()
             ..color = col.withOpacity(.7)
             ..strokeWidth = 1);
@@ -530,6 +576,8 @@ class _ValuesPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1);
       tp.paint(c, b.center - Offset(tp.width / 2, tp.height / 2));
+      c.drawRRect(RRect.fromRectAndRadius(o, Radius.circular(h / 2)), Paint()..color = col);
+      nums[i].paint(c, o.center - Offset(nums[i].width / 2, nums[i].height / 2));
     }
     for (final (k, y, _, col) in list) {
       final big = k == at;
@@ -655,17 +703,18 @@ class _LoopsPainter extends CustomPainter {
   final String lang;
   final (double, double) view; // the part of the way on the screen, metres
   final (bool, bool) scales; // heart rate, pace
+  final int now; // the loop the runner is in: its line is thicker and over the others
   final bool moving; // no picture of it is kept
 
   /// The zones are made anew at every build: told apart by their bounds.
   late final String _bands = [for (final z in zones.bands) '${z.low}-${z.high}'].join(',');
-  _LoopsPainter(this.s, this.group, this.zones, this.pal, this.hot, this.speed, this.lang, this.view, this.scales, {this.moving = false});
+  _LoopsPainter(this.s, this.group, this.zones, this.pal, this.hot, this.speed, this.lang, this.view, this.scales, this.now, {this.moving = false});
 
   // painted once, then the ready picture lies under the cursor
   @override
   void paint(Canvas c, Size size) => moving
       ? _draw(c, size)
-      : ready(c, Offset.zero & size, ('loops', s, group, _bands, pal, hot.join(' '), speed, lang, view, scales), (c) => _draw(c, size),
+      : ready(c, Offset.zero & size, ('loops', s, group, _bands, pal, hot.join(' '), speed, lang, view, scales, now), (c) => _draw(c, size),
           pad: 0);
 
   void _draw(Canvas c, Size size) {
@@ -717,7 +766,9 @@ class _LoopsPainter extends CustomPainter {
       for (final k in [
         for (var i = 0; i < loops.length; i++)
           if (!hot.contains(i)) i,
-        ...hot
+        for (final k in hot)
+          if (k != now) k,
+        if (hot.contains(now)) now
       ]) {
         final p = Path(), way = curves.way[k], vals = v[k];
         var on = false;
@@ -735,7 +786,7 @@ class _LoopsPainter extends CustomPainter {
             Paint()
               ..color = loopColor(pal.dark, k, loops.length, hr: hr).withOpacity(hot.contains(k) ? 1 : .28)
               ..style = PaintingStyle.stroke
-              ..strokeWidth = 2
+              ..strokeWidth = now < 0 ? 2 : k == now ? 2.2 : 1.5
               ..strokeJoin = StrokeJoin.round);
       }
       c.restore();
@@ -788,5 +839,5 @@ class _LoopsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_LoopsPainter o) =>
-      o.view != view || o.scales != scales || o.moving != moving || o.s != s || o.group != group || o._bands != _bands || o.pal != pal || o.hot.join(' ') != hot.join(' ') || o.speed != speed || o.lang != lang;
+      o.view != view || o.now != now || o.scales != scales || o.moving != moving || o.s != s || o.group != group || o._bands != _bands || o.pal != pal || o.hot.join(' ') != hot.join(' ') || o.speed != speed || o.lang != lang;
 }

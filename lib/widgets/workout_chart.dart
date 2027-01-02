@@ -105,6 +105,7 @@ class WorkoutChart extends StatefulWidget {
   final List<ViewRange> overOthers; // may be gone to with a finger on the strip: pale frames
   final ValueChanged<double>? onOverSeek;
   final bool showHr, showPace; // their lines, tags and scales
+  final bool showEle; // the relief with its figures
   final bool showEff; // efficiency line (metres per heartbeat)
   final bool showPower; // running power line (watts)
   final int curve; // line smoothness 0..4 (drawing only, data untouched)
@@ -153,6 +154,7 @@ class WorkoutChart extends StatefulWidget {
     this.onOverSeek,
     this.showHr = true,
     this.showPace = true,
+    this.showEle = true,
     this.showEff = false,
     this.showPower = false,
     this.curve = 1,
@@ -764,6 +766,7 @@ class WorkoutChartState extends State<WorkoutChart>
                   lang: Lang.code.value,
                   showHr: widget.showHr,
                   showPace: widget.showPace,
+                  showEle: widget.showEle,
                   showEff: widget.showEff,
                   showPower: widget.showPower,
                   curve: widget.curve,
@@ -1163,7 +1166,7 @@ class _ChartPainter extends CustomPainter {
   final bool slide;
   final double left, right;
   final String lang;
-  final bool showHr, showPace;
+  final bool showHr, showPace, showEle;
   final bool showEff;
   final bool showPower;
   final int curve;
@@ -1195,6 +1198,7 @@ class _ChartPainter extends CustomPainter {
     required this.lang,
     this.showHr = true,
     this.showPace = true,
+    this.showEle = true,
     this.showEff = false,
     this.showPower = false,
     this.curve = 1,
@@ -1282,7 +1286,7 @@ class _ChartPainter extends CustomPainter {
   /// What goes along with the chart and depends on nothing but its place and zoom.
   void _moving(Canvas canvas) {
     _grid(canvas);
-    _elevation(canvas);
+    if (showEle) _elevation(canvas);
     _pauses(canvas);
     _laps(canvas);
     if (showHr) _hrMaxLine(canvas);
@@ -1319,6 +1323,7 @@ class _ChartPainter extends CustomPainter {
         lang: lang,
         showHr: showHr,
         showPace: showPace,
+        showEle: showEle,
         showEff: showEff,
         showPower: showPower,
         curve: curve,
@@ -1335,7 +1340,7 @@ class _ChartPainter extends CustomPainter {
   /// Everything the look of [_moving] depends on.
   List<Object?> _stripKey() => [
         series, series.byDistance, pal, lang, plot.top, plot.bottom, hrLo, hrHi, speedTop, pace, speedMode, zones.hrMax, //
-        showHr, showPace, showCadence, showEff, showPower, curve, lapFlags, GrainFade.now, rival,
+        showHr, showPace, showEle, showCadence, showEff, showPower, curve, lapFlags, GrainFade.now, rival,
       ];
 
   void _ground(Canvas canvas, Size size) {
@@ -2463,6 +2468,7 @@ class _ChartPainter extends CustomPainter {
       old.lang != lang ||
       old.showHr != showHr ||
       old.showPace != showPace ||
+      old.showEle != showEle ||
       old.showEff != showEff ||
       old.showPower != showPower ||
       old.curve != curve;
@@ -2718,7 +2724,7 @@ class _Labels {
   static List<Object?> _keyOf(_ChartPainter p) => [
         p.series, p.series.byDistance, p.pal, p.lang, p.plot.top, p.plot.bottom, p.plot.width, //
         p.hrLo, p.hrHi, p.paceLo, p.paceHi, p.speedTop, speedMode, p.showCadence, p.lapFlags,
-        p.showHr, p.showPace, p.effScale, p.powScale,
+        p.showHr, p.showPace, p.showEle, p.effScale, p.powScale,
       ];
 
   bool fits(_ChartPainter p, double a, double b) {
@@ -2832,7 +2838,7 @@ class _Labels {
       final i = s.indexNearTime(t);
       if ((s.t[i] - t).abs() > 5) continue;
       final e = s.ele[i];
-      if (!e.isNaN) {
+      if (p.showEle && !e.isNaN) {
         final dig = _ChartPainter._tp('${e.round()}', pal.eleText, 10, false);
         // a stop (distance axis) or tight zoom: skip digits that would cover the previous ones
         if (x - dig.width / 2 >= eleRight + 4) {

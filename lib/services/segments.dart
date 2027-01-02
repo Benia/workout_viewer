@@ -51,6 +51,10 @@ class SegRaw {
   const SegRaw(this.t, this.a0, this.a1, this.refLen, this.lastMs);
 }
 
+/// Two files with the same start: as long as each other (within 5 %), so one workout; not known: yes.
+bool sameWay(double? a, double? b) =>
+    a == null || b == null || (a - b).abs() <= math.max(.02, .05 * math.max(a, b));
+
 /// Thins the points of a workout to one per 10 m and writes them as JSON; null without a usable GPS track.
 String? trackJson(WorkoutData d) {
   final la = <int>[], lo = <int>[], di = <int>[], ts = <int>[], hr = <int>[];
@@ -171,11 +175,14 @@ class SegService {
   static Future<List<SegRaw>> find(List<String> paths) => Isolate.run(() async {
         final trs = <SegTrack>[];
         final idx = <int>[]; // index in [paths]
-        final seen = <int>{};
+        final seen = <int, List<double>>{}; // the minute of the start: metres
         for (var i = 0; i < paths.length; i++) {
           final t = SegTrack.fromJson(await File(paths[i]).readAsString());
-          // a copy of a workout that is there already (another file, the same minute of the start)
-          if (t != null && (t.startMs == 0 || seen.add(t.startMs ~/ 60000))) {
+          if (t == null) continue;
+          // a copy of a workout that is there already: another file, the same minute of the start, as long
+          final there = seen[t.startMs ~/ 60000] ??= [];
+          if (t.startMs == 0 || !there.any((m) => sameWay(m, t.dist.last))) {
+            there.add(t.dist.last);
             trs.add(t);
             idx.add(i);
           }
@@ -264,7 +271,25 @@ List<_PR> _along(_T a, _T b, int j) {
   var live = <_PR>[];
   void end(_PR r) {
     final la = a.tr.dist[r.k1] - a.tr.dist[r.k0], lb = b.tr.dist[r.m.last] - b.tr.dist[r.m.first];
-    if (la >= _minLen && lb / la > 0.75 && lb / la < 1.33) done.add(r);
+    if (la < _minLen) return;
+    if (lb / la > 0.75 && lb / la < 1.33) {
+      done.add(r);
+      return;
+    }
+    // one of them went round somewhere (a block, a loop more) and came back to the way: what is before
+    // that and what is after it are two stretches
+    var at = r.k0, most = 0.0;
+    final w = math.min(4, r.k1 - r.k0);
+    for (var k = r.k0; k + w <= r.k1; k++) {
+      final more = ((b.tr.dist[r.at(k + w)] - b.tr.dist[r.at(k)]) - (a.tr.dist[k + w] - a.tr.dist[k])).abs();
+      if (more > most) {
+        most = more;
+        at = k;
+      }
+    }
+    if (most < 60) return;
+    end(_PR(j, r.k0, at, r.m.sublist(0, at - r.k0 + 1)));
+    end(_PR(j, at + w, r.k1, r.m.sublist(at + w - r.k0)));
   }
 
   for (var k = 0; k < n; k++) {
@@ -356,6 +381,8 @@ List<SegRaw> _find(List<SegTrack> input) {
   }
   final covered = List.generate(ts.length, (_) => <List<double>>[]);
   final out = <SegRaw>[];
+  final met = <int>{}; // pairs of workouts that are together in some stretch
+  final n = ts.length;
 
   for (var r = 0; r < ts.length - 1; r++) {
     final R = ts[r];
@@ -395,18 +422,26 @@ List<SegRaw> _find(List<SegTrack> input) {
         final a = math.max(d0, c[0]), b = math.min(d1, c[1]);
         if (b > a) cov += b - a;
       }
-      if (cov / len >= 0.6) continue;
+      // (but not when a workout would be left without any stretch in common with this one)
+      if (cov / len >= 0.6 && mem.every((o) => met.contains(r * n + o.j))) continue;
       covered[r].add([d0, d1]);
+      final who = <int>[r];
       final tt = <int>[order[r]], a0 = <int>[g0], a1 = <int>[g1];
       for (final o in mem) {
         final x0 = o.at(g0), x1 = o.at(g1);
         if (x1 <= x0) continue;
         covered[o.j].add([ts[o.j].tr.dist[x0], ts[o.j].tr.dist[x1]]);
+        who.add(o.j);
         tt.add(order[o.j]);
         a0.add(x0);
         a1.add(x1);
       }
       if (tt.length < 2) continue;
+      for (final a in who) {
+        for (final b in who) {
+          met.add(a * n + b);
+        }
+      }
       out.add(SegRaw(tt, a0, a1, len, R.tr.startMs));
     }
   }

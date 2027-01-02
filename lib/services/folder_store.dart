@@ -218,6 +218,20 @@ class FolderStore {
     }
   }
 
+  /// The name of a file with the same start in its name and the very same size, if there is one.
+  static Future<String?> twin(String fileName, int size, {String? dir}) async {
+    final m = minuteOf(FolderFile(fileName, '', DateTime(0), size));
+    if (m == null || size <= 0) return null;
+    try {
+      for (final f in await list(dir: dir)) {
+        if (f.size == size && minuteOf(f) == m && p.extension(f.name) == p.extension(fileName)) return f.name;
+      }
+    } catch (e) {
+      Faults.add('folder', e);
+    }
+    return null;
+  }
+
   /// A file of the folder by exact name, if present.
   static Future<FolderFile?> find(String fileName, {String? dir}) async {
     try {

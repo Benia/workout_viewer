@@ -103,7 +103,7 @@ class SelfCheck {
         if (seen.length % 20 == 0) await write();
       }
       await write();
-      final groups = groupCopies(files, (f) => seen[f]!.start);
+      final groups = groupCopies(files, (f) => seen[f]!.start, (f) => seen[f]!.item?.km);
       final missed = await _stretches(groups, seen, paths);
       if (stop()) return null;
       return _report(groups, seen, mended, missed, watch.elapsed.inSeconds);

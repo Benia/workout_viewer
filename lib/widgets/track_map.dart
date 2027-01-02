@@ -67,6 +67,7 @@ class TrackMap extends StatefulWidget {
   final bool trail;
   /// Bubble with current HR and pace next to the runner.
   final bool bubble;
+  final Widget? loopChip; // the number of the loop the runner is in: in his plate
 
   /// An older workout on a stretch of this one: a second runner, [rivalDay] over it.
   final Rival? rival;
@@ -77,6 +78,9 @@ class TrackMap extends StatefulWidget {
   /// Chart and map scale follow each other: a chart zoom fits the visible stretch into the map,
   /// a map zoom reports the part of the route on screen through [onMapRange].
   final bool syncZoom;
+
+  /// In the loops: the part of a loop on the stretched chart; null: the whole of it is there.
+  final ViewRange? focus;
   final void Function(double t0, double t1)? onMapRange;
 
   /// Runner figure, bubble and playback marker (a Premium feature in the Play build).
@@ -133,10 +137,12 @@ class TrackMap extends StatefulWidget {
     this.windSpeed,
     this.trail = true,
     this.bubble = false,
+    this.loopChip,
     this.rival,
     this.rivalDay = '',
     this.followRunner = false,
     this.syncZoom = false,
+    this.focus,
     this.onMapRange,
     this.showRunner = true,
     this.female = false,
@@ -509,6 +515,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         decoration: VolDeco.key(widget.dark).r(8).a(0.82),
         child: Text.rich(TextSpan(children: [
+          if (widget.loopChip case final c?)
+            WidgetSpan(alignment: PlaceholderAlignment.middle, child: Padding(padding: const EdgeInsets.only(right: 6), child: c)),
           TextSpan(
               text: fmtPace(pace),
               style: TextStyle(
@@ -671,8 +679,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
               sat
                   ? Colors.white.withOpacity(0.7)
                   : widget.dark
-                      ? const Color(0xFF4FD8FF)
-                      : const Color(0xFF00A3FF),
+                      ? const Color(0xFF64B5F6) // as the pace on the chart
+                      : const Color(0xFF1565C0),
               2.5
             );
 
@@ -696,9 +704,9 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         pictures: _ground(true),
         track: _track3,
         ahead: () => _ahead(_pose.value?.zoom),
-        stretch: _segment(),
+        stretch: _goal(),
         whole: _all,
-        aim: _cursor(),
+        aim: widget.loops && !widget.followRunner ? null : _cursor(),
         go: _go,
         turn: _turn,
         view: _pose,
@@ -741,7 +749,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       if (cur != null && widget.showRunner) ...[
         if (put(cur, 50, 50, Alignment.center, _runner(cam)) case final w?) w,
         if (widget.bubble)
-          if (put(cur, 120, 52, Alignment.topCenter, _bubble()) case final w?) w,
+          if (put(cur, 170, 52, Alignment.topCenter, _bubble()) case final w?) w,
       ],
     ];
   }
@@ -824,17 +832,27 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       if (widget.followRunner && widget.showRunner) _scheduleCenterRunner();
     }
     // the button pressed: centre at once
-    if (widget.followRunner && !old.followRunner) _scheduleCenterRunner();
+    final pinned = widget.followRunner && !old.followRunner;
+    if (pinned) _scheduleCenterRunner();
     // free (no runner figure): keep the moving stretch in the middle
     if (widget.followRunner &&
         !widget.showRunner &&
         (old.segT0 != widget.segT0 || old.segT1 != widget.segT1)) {
       _scheduleCenterRunner();
     }
-    final segMoved = old.segT0 != widget.segT0 || old.segT1 != widget.segT1;
+    final was = old.focus, now = widget.focus;
+    final segMoved = old.segT0 != widget.segT0 ||
+        old.segT1 != widget.segT1 ||
+        // the loops: another part of them on the chart, or the chain has just been put on
+        old.loops &&
+            widget.loops &&
+            widget.syncZoom &&
+            (!old.syncZoom || was?.t0 != now?.t0 || was?.t1 != now?.t1);
     if (widget.map3d) {
       final zoom = segMoved && widget.syncZoom && !_selecting && DateTime.now().isAfter(_suppressFitUntil);
-      _go = (zoom || old.cursorT != widget.cursorT && widget.followRunner ? 1 : 0) + (zoom ? 2 : 0);
+      _go = (zoom || pinned || old.cursorT != widget.cursorT && widget.followRunner ? 1 : 0) +
+          (zoom ? 2 : 0) +
+          (zoom && widget.loops && !widget.followRunner ? 4 : 0);
       if (_go != 0) _turn++;
     }
     if (old.fitToken != widget.fitToken) {
@@ -886,7 +904,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncQueued = false;
       if (!mounted || !_ready) return;
-      final seg = _segment();
+      final seg = _goal();
       if (seg.length < 2) return;
       if (!identical(_segBoundsOf, seg) || _segBounds == null) {
         _segBounds = LatLngBounds.fromPoints(seg);
@@ -903,6 +921,8 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
         _glideTo(c, zoom: z);
       } else if (z != null) {
         _glideTo(cam.center, zoom: z);
+      } else if (widget.loops) {
+        _glideTo(cam.center);
       } else {
         _follow();
       }
@@ -1159,6 +1179,22 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
     return _segCache = out;
   }
 
+  /// What the map is to show: the stretch; while the chain is on and the loops are stretched on the
+  /// chart, the part of a loop that is there.
+  List<LatLng> _goal() {
+    final f = widget.focus, s = widget.series;
+    if (f == null || !widget.loops || !widget.syncZoom) return _segment();
+    final key = (s, f.t0, f.t1);
+    if (key != _goalKey) {
+      _goalKey = key;
+      _goalWas = [for (var i = 0; i <= 40; i++) _pointAt(f.t0 + (f.t1 - f.t0) * i / 40)].whereType<LatLng>().toList();
+    }
+    return _goalWas.length < 2 ? _segment() : _goalWas;
+  }
+
+  Object? _goalKey;
+  List<LatLng> _goalWas = const [];
+
   void _fitSegment() {
     if (widget.map3d) {
       // after the new stretch has gone to the map
@@ -1166,7 +1202,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
       return;
     }
     if (!_ready) return;
-    final seg = _segment();
+    final seg = _goal();
     final pts = seg.length >= 2 ? seg : _all;
     if (pts.length < 2) return;
     _ctrl.fitCamera(CameraFit.bounds(
@@ -1453,7 +1489,7 @@ class _TrackMapState extends State<TrackMap> with TickerProviderStateMixin {
                 if (cur != null && widget.showRunner && widget.bubble)
                   Marker(
                       point: cur,
-                      width: 120,
+                      width: 170,
                       height: 52,
                       alignment: Alignment.topCenter,
                       child: _bubble()),

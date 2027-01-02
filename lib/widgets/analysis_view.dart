@@ -16,6 +16,7 @@ import '../models/hr_zones.dart';
 import '../models/palette.dart';
 import '../models/workout_point.dart';
 import '../services/folder_store.dart';
+import '../services/segments.dart' show sameWay;
 import '../services/series_processor.dart';
 import '../services/workout_loader.dart';
 import '../services/workout_naming.dart';
@@ -289,7 +290,8 @@ class _AnalysisViewState extends State<AnalysisView> {
           final e = p.extension(f.name).toLowerCase();
           return e == '.fit' || e == '.gpx' || e == '.tcx' || e == '.gz';
         }),
-        (f) => _cache[_key(f)]?.start);
+        (f) => _cache[_key(f)]?.start,
+        (f) => _cache[_key(f)]?.km);
     for (final g in groups) {
       // a copy that cannot be read does not stand for the good one
       final ok = _failed.isEmpty ? 0 : g.indexWhere((f) => !_failed.contains(_key(f)));
@@ -623,18 +625,26 @@ class _AnalysisViewState extends State<AnalysisView> {
 }
 
 /// Files of one workout together: the same start to the minute, by the figures ([startOf], ms)
-/// or by the date in the file name. The newest file goes first in its group; the groups keep
-/// the order of [files]. A file with neither stands alone.
-List<List<FolderFile>> groupCopies(Iterable<FolderFile> files, int? Function(FolderFile) startOf) {
-  final groups = <Object, List<FolderFile>>{};
+/// or by the date in the file name, and the same way ([kmOf], where it is known). The newest file goes
+/// first in its group; the groups keep the order of [files]. A file with neither stands alone.
+List<List<FolderFile>> groupCopies(Iterable<FolderFile> files, int? Function(FolderFile) startOf,
+    [double? Function(FolderFile)? kmOf]) {
+  final at = <Object, List<List<FolderFile>>>{}; // by the minute
+  final groups = <List<FolderFile>>[];
   for (final f in files) {
-    final ms = startOf(f);
-    (groups[ms != null ? ms ~/ 60000 : FolderStore.minuteOf(f) ?? f.uri] ??= []).add(f);
+    final ms = startOf(f), km = kmOf?.call(f);
+    final there = at[ms != null ? ms ~/ 60000 : FolderStore.minuteOf(f) ?? f.uri] ??= [];
+    var g = there.where((g) => g.every((o) => sameWay(km, kmOf?.call(o)))).firstOrNull;
+    if (g == null) {
+      there.add(g = []);
+      groups.add(g);
+    }
+    g.add(f);
   }
-  for (final g in groups.values) {
+  for (final g in groups) {
     if (g.length > 1) g.sort((a, b) => b.modified.compareTo(a.modified));
   }
-  return groups.values.toList();
+  return groups;
 }
 
 /// VO₂max of the workout before, by key, from (key, kind, start in ms, VO₂max): of the same kind
